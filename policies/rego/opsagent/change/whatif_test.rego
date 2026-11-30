@@ -13,11 +13,11 @@ kv_change(props, tags, loc) := {
 }
 
 test_compliant_change_passes if {
-	count(change.deny) == 0 with input as {"changes": [kv_change({"publicNetworkAccess": "Disabled"}, good_tags, "swedencentral")]}
+	count(change.deny) == 0 with input as {"changes": [kv_change({"publicNetworkAccess": "Disabled"}, good_tags, "canadacentral")]}
 }
 
 test_missing_tag_is_denied if {
-	msgs := change.deny with input as {"changes": [kv_change({"publicNetworkAccess": "Disabled"}, object.remove(good_tags, ["owner"]), "swedencentral")]}
+	msgs := change.deny with input as {"changes": [kv_change({"publicNetworkAccess": "Disabled"}, object.remove(good_tags, ["owner"]), "canadacentral")]}
 	some m in msgs
 	contains(m, "missing required tag 'owner'")
 }
@@ -29,13 +29,13 @@ test_disallowed_region_is_denied if {
 }
 
 test_public_access_is_denied if {
-	msgs := change.deny with input as {"changes": [kv_change({"publicNetworkAccess": "Enabled"}, good_tags, "swedencentral")]}
+	msgs := change.deny with input as {"changes": [kv_change({"publicNetworkAccess": "Enabled"}, good_tags, "canadacentral")]}
 	some m in msgs
 	contains(m, "publicNetworkAccess")
 }
 
 test_missing_public_access_is_denied if {
-	msgs := change.deny with input as {"changes": [kv_change({}, good_tags, "swedencentral")]}
+	msgs := change.deny with input as {"changes": [kv_change({}, good_tags, "canadacentral")]}
 	some m in msgs
 	contains(m, "publicNetworkAccess")
 }

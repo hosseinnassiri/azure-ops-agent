@@ -11,7 +11,7 @@ def test_probes() -> None:
 
 
 def test_version_reports_open_decisions() -> None:
-    c = TestClient(create_app(Settings(region="swedencentral")))
+    c = TestClient(create_app(Settings(region="canadacentral")))
     body = c.get("/version").json()
-    assert body["region"] == "swedencentral"
+    assert body["region"] == "canadacentral"
     assert body["pilot_workload"] is None

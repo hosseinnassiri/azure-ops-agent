@@ -1,7 +1,7 @@
 name: deploy-pilot
 
-# Pilot workload: what-if + policy check on PRs, Deployment Stack deploy to dev on merge (FR-16).
-# Test and prod are out of scope for the POC. Skips until vars.AZURE_CLIENT_ID is set on "dev".
+# Pilot reference workload (refapi): what-if + policy check on PRs, Deployment Stack deploy to
+# dev on merge (FR-16). Test is read-only for the agent in the POC (drift checks only). Skips until vars.AZURE_CLIENT_ID is set on "dev".
 
 on:
   workflow_dispatch:
@@ -22,6 +22,10 @@ concurrency:
 env:
   OPA_VERSION: 1.23.0
   OPSAGENT_LOCATION: ${{ vars.OPSAGENT_LOCATION }}
+  REFAPI_VNET_PREFIX: ${{ vars.REFAPI_VNET_PREFIX }}
+  OPSAGENT_HUB_VNET_ID: ${{ vars.OPSAGENT_HUB_VNET_ID }}
+  OPSAGENT_OWNER: ${{ vars.OPSAGENT_OWNER }}
+  OPSAGENT_COST_CENTER: ${{ vars.OPSAGENT_COST_CENTER }}
 
 jobs:
   dev:
@@ -41,7 +45,7 @@ jobs:
       - name: What-if
         run: |
           az deployment sub what-if --location "$OPSAGENT_LOCATION" \
-            --name "pilot-dev-${{ github.run_id }}" \
+            --name "refapi-dev-${{ github.run_id }}" \
             --template-file workloads/pilot/main.bicep \
             --parameters workloads/pilot/dev.bicepparam \
             --no-pretty-print > whatif.json
@@ -59,7 +63,7 @@ jobs:
       - name: Deploy stack
         if: github.event_name != 'pull_request'
         run: |
-          az stack sub create --name stk-pilot-dev --location "$OPSAGENT_LOCATION" \
+          az stack sub create --name stk-refapi-dev --location "$OPSAGENT_LOCATION" \
             --template-file workloads/pilot/main.bicep \
             --parameters workloads/pilot/dev.bicepparam \
             --action-on-unmanage detachAll --deny-settings-mode none --yes

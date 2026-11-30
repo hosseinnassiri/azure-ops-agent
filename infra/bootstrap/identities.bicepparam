@@ -1,6 +1,6 @@
 using 'identities.bicep'
 
-param location = readEnvironmentVariable('OPSAGENT_LOCATION', 'swedencentral') // OPEN: region
+param location = readEnvironmentVariable('OPSAGENT_LOCATION', 'canadacentral')
 param githubRepository = 'hosseinnassiri/azure-ops-agent'
 param workloadEnvironments = ['dev']
 param tags = {

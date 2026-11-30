@@ -3,7 +3,7 @@ using 'main.bicep'
 // Values marked OPEN are POC decisions not made yet (docs/open-decisions.md).
 // Secrets come from GitHub environment secrets through readEnvironmentVariable, never from Git.
 
-param location = readEnvironmentVariable('OPSAGENT_LOCATION', 'swedencentral') // OPEN: region
+param location = readEnvironmentVariable('OPSAGENT_LOCATION', 'canadacentral')
 param envName = 'poc'
 param vnetAddressPrefix = readEnvironmentVariable('OPSAGENT_VNET_PREFIX', '10.250.0.0/22') // OPEN: IPAM from the platform team
 param hubVirtualNetworkResourceId = readEnvironmentVariable('OPSAGENT_HUB_VNET_ID', '')

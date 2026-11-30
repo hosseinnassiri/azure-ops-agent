@@ -14,8 +14,9 @@ on CI before the next starts.
 - [x] Sandbox subscription guardrails: budget, `id-opsagent-sbx` rights, TTL cleanup job
 - [x] OIDC identities (`id-deploy-dev`, `id-deploy-opsagent`) and the GitHub `dev` environment
   (Bicep + scripts; to run once)
-- [ ] Choose the pilot workload and bring it into `workloads/` as a stack per environment
-  (placeholder in place; blocked on the decision)
+- [x] Pilot workload: reference workload `refapi` in `workloads/pilot` as a stack per
+  environment (dev, test); region Canada Central
+- [ ] Deploy refapi to dev and test, and give `id-opsagent` Reader on both subscriptions
 - [x] Policies: AVM only, required tags, no public endpoints, allowed regions, plus tests;
   tool authorization (`opsagent.authz`) as a head start on M2
 - [ ] Run the bootstrap and the first `deploy-agent-lz` (needs subscriptions and region)
