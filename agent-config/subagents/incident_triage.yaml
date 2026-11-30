@@ -1,0 +1,7 @@
+name: incident_triage
+description: >
+  Correlates an Azure Monitor alert with recent changes, logs and the graph, and proposes the
+  likely root cause with KQL evidence. Read-only.
+model_role: strong
+prompt: prompts/incident_triage.md
+tools: [log_query, graph_query, impact_of, similar_episodes, upsert_issue]

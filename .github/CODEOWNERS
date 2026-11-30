@@ -1,0 +1,8 @@
+# Default owner. OPEN: add the POC team and the policy reviewers once named.
+*                       @hosseinnassiri
+
+# Changes here alter what the agent may do or how it behaves: always need a human review.
+/policies/              @hosseinnassiri
+/agent-config/          @hosseinnassiri
+/infra/                 @hosseinnassiri
+/.github/               @hosseinnassiri

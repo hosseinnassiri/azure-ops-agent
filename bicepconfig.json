@@ -1,0 +1,22 @@
+{
+  "analyzers": {
+    "core": {
+      "enabled": true,
+      "rules": {
+        "no-hardcoded-env-urls": { "level": "error" },
+        "no-unused-params": { "level": "error" },
+        "no-unused-vars": { "level": "error" },
+        "secure-secrets-in-params": { "level": "error" },
+        "outputs-should-not-contain-secrets": { "level": "error" },
+        "use-recent-api-versions": { "level": "warning" },
+        "use-recent-module-versions": { "level": "warning" },
+        "explicit-values-for-loc-params": { "level": "warning" }
+      }
+    }
+  },
+  "moduleAliases": {
+    "br": {
+      "public": { "registry": "mcr.microsoft.com", "modulePath": "bicep" }
+    }
+  }
+}

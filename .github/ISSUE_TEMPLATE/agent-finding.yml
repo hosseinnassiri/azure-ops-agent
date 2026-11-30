@@ -1,0 +1,21 @@
+name: Agent finding
+description: Drift, compliance or alert triage finding (normally filed by Ops Agent)
+labels: [agent-finding]
+body:
+  - type: input
+    id: fingerprint
+    attributes:
+      label: Fingerprint
+      description: Dedupe key (FR-17)
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Evidence
+      description: What-if diff, policy state or KQL output
+  - type: textarea
+    id: fix
+    attributes:
+      label: Proposed fix
+      description: Comment /fix to start a change run

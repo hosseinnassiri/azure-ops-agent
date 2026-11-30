@@ -1,0 +1,16 @@
+[project]
+name = "opsagent-policy"
+version = "0.1.0"
+description = "OPA client, authorization input builders and decision logging."
+requires-python = ">=3.12,<3.14"
+dependencies = ["opsagent-core", "httpx>=0.28"]
+
+[tool.uv.sources]
+opsagent-core = { workspace = true }
+
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/opsagent_policy"]

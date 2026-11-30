@@ -1,0 +1,9 @@
+# Raw (non-AVM) Bicep resources allowed by exception (FR-11).
+# Each entry needs: type (lower case), reason, approvedBy, and optionally path (file the
+# resource is declared in). An agent PR that adds an entry needs human review.
+opsagent_exceptions:
+  raw_resources: []
+  # - type: microsoft.example/widgets
+  #   path: workloads/pilot/main.bicep
+  #   reason: No AVM module exists yet (tracked in Azure/bicep-registry-modules#1234)
+  #   approvedBy: platform-team
