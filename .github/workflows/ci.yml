@@ -57,10 +57,12 @@ jobs:
           version: ${{ env.OPA_VERSION }}
       - name: Install Bicep CLI
         run: |
-          curl -sSLo /usr/local/bin/bicep \
+          mkdir -p "$HOME/.local/bin"
+          curl -sSLo "$HOME/.local/bin/bicep" \
             "https://github.com/Azure/bicep/releases/download/${BICEP_VERSION}/bicep-linux-x64"
-          chmod +x /usr/local/bin/bicep
-          bicep --version
+          chmod +x "$HOME/.local/bin/bicep"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/bicep" --version
       - name: Build, lint and policy-check (AVM only)
         run: ./scripts/check-bicep.sh
 
