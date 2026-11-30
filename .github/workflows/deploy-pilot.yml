@@ -1,0 +1,65 @@
+name: deploy-pilot
+
+# Pilot workload: what-if + policy check on PRs, Deployment Stack deploy to dev on merge (FR-16).
+# Test and prod are out of scope for the POC. Skips until vars.AZURE_CLIENT_ID is set on "dev".
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [workloads/pilot/**]
+  pull_request:
+    paths: [workloads/pilot/**]
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: deploy-pilot-dev
+  cancel-in-progress: false
+
+env:
+  OPA_VERSION: 1.23.0
+  OPSAGENT_LOCATION: ${{ vars.OPSAGENT_LOCATION }}
+
+jobs:
+  dev:
+    if: vars.AZURE_CLIENT_ID != ''
+    runs-on: ubuntu-latest
+    environment: dev
+    steps:
+      - uses: actions/checkout@v4
+      - uses: open-policy-agent/setup-opa@v2
+        with:
+          version: ${{ env.OPA_VERSION }}
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: What-if
+        run: |
+          az deployment sub what-if --location "$OPSAGENT_LOCATION" \
+            --name "pilot-dev-${{ github.run_id }}" \
+            --template-file workloads/pilot/main.bicep \
+            --parameters workloads/pilot/dev.bicepparam \
+            --no-pretty-print > whatif.json
+      - name: Policy check on what-if
+        run: |
+          labels='{}'
+          if [[ "${{ contains(github.event.pull_request.labels.*.name, 'allow-delete') }}" == "true" ]]; then
+            labels='{"opsagent_change_labels": {"allow-delete": true}}'
+          fi
+          echo "$labels" > labels.json
+          denies=$(opa eval --format raw -d policies/rego -d policies/data -d labels.json -i whatif.json \
+            'concat("\n", sort([m | some m in data.opsagent.change.deny]))')
+          if [[ -n "$denies" ]]; then echo "$denies"; exit 1; fi
+          echo "what-if passes policy"
+      - name: Deploy stack
+        if: github.event_name != 'pull_request'
+        run: |
+          az stack sub create --name stk-pilot-dev --location "$OPSAGENT_LOCATION" \
+            --template-file workloads/pilot/main.bicep \
+            --parameters workloads/pilot/dev.bicepparam \
+            --action-on-unmanage detachAll --deny-settings-mode none --yes

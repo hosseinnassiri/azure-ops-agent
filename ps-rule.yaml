@@ -1,0 +1,13 @@
+# PSRule for Azure: expand Bicep through the .bicepparam files.
+configuration:
+  AZURE_BICEP_PARAMS_FILE_EXPANSION: true
+  AZURE_BICEP_FILE_EXPANSION: true
+  AZURE_PARAMETER_FILE_EXPANSION: false
+input:
+  pathIgnore:
+    - '.venv/'
+    - '**/modules/*.bicep'
+    - 'packages/'
+include:
+  module:
+    - PSRule.Rules.Azure

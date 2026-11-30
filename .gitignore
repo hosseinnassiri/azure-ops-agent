@@ -1,0 +1,20 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+htmlcov/
+dist/
+build/
+*.egg-info/
+.env
+.env.*
+!.env.example
+# Bicep build output
+infra/**/*.json
+!infra/**/bicepconfig.json
+workloads/**/*.json
+!workloads/**/bicepconfig.json
+.scratch/

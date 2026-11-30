@@ -1,0 +1,19 @@
+[project]
+name = "opsagent-api"
+version = "0.1.0"
+description = "FastAPI app: chat, runs, webhooks and approvals."
+requires-python = ">=3.12,<3.14"
+dependencies = ["opsagent-core", "fastapi>=0.115", "uvicorn[standard]>=0.32"]
+
+[project.scripts]
+opsagent-api = "opsagent_api.main:run"
+
+[tool.uv.sources]
+opsagent-core = { workspace = true }
+
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/opsagent_api"]

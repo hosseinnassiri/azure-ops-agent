@@ -1,0 +1,31 @@
+# Values the change rules read. Placeholders marked OPEN are POC decisions still to make.
+opsagent_config:
+  # OPEN: region for the agent LZ, sandbox and pilot. Keep the list short.
+  allowed_locations:
+    - global
+    - swedencentral   # placeholder until the region decision
+  required_tags:
+    - workload
+    - environment
+    - owner
+    - costCenter
+    - managedBy
+  # Resource types whose publicNetworkAccess must be Disabled.
+  private_only_types:
+    - microsoft.keyvault/vaults
+    - microsoft.storage/storageaccounts
+    - microsoft.dbforpostgresql/flexibleservers
+    - microsoft.servicebus/namespaces
+    - microsoft.containerregistry/registries
+    - microsoft.documentdb/databaseaccounts
+    - microsoft.sql/servers
+    - microsoft.cognitiveservices/accounts
+  # Types that carry no tags of their own or inherit them (skipped by required_tags).
+  untaggable_types:
+    - microsoft.authorization/roleassignments
+    - microsoft.resources/deployments
+    - microsoft.insights/diagnosticsettings
+    - microsoft.authorization/locks
+  # Environments the agent identity may write to directly.
+  agent_writable_environments:
+    - sandbox

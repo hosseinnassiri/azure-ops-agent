@@ -1,0 +1,77 @@
+[project]
+name = "azure-ops-agent"
+version = "0.1.0"
+description = "Ops Agent: a deep agent that provisions, operates and maintains Azure workload landing zones through Bicep and pull requests."
+readme = "README.md"
+requires-python = ">=3.12,<3.14"
+dependencies = [
+    "opsagent-core",
+    "opsagent-policy",
+    "opsagent-tools",
+    "opsagent-agent",
+    "opsagent-api",
+    "opsagent-cli",
+]
+
+[tool.uv]
+package = false
+
+[tool.uv.workspace]
+members = ["packages/*"]
+
+[tool.uv.sources]
+opsagent-core = { workspace = true }
+opsagent-policy = { workspace = true }
+opsagent-tools = { workspace = true }
+opsagent-agent = { workspace = true }
+opsagent-api = { workspace = true }
+opsagent-cli = { workspace = true }
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "pytest-cov>=6.0",
+    "pytest-asyncio>=0.25",
+    "ruff>=0.8",
+    "pyright>=1.1.390",
+    "httpx>=0.28",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["packages/*/src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "N", "S", "SIM", "RUF", "PL", "PT", "C4", "ASYNC"]
+ignore = ["PLR0913"]
+
+[tool.ruff.lint.per-file-ignores]
+"packages/*/tests/**" = ["S101", "PLR2004"]
+"tests/**" = ["S101", "PLR2004"]
+
+[tool.pyright]
+typeCheckingMode = "strict"
+pythonVersion = "3.12"
+include = ["packages"]
+exclude = ["**/.venv", "**/__pycache__"]
+venvPath = "."
+venv = ".venv"
+# Third-party LangChain/deepagents types are partially unknown; keep strict on our code.
+reportMissingTypeStubs = false
+reportUnknownMemberType = false
+
+[tool.pytest.ini_options]
+testpaths = ["packages"]
+addopts = "-q --import-mode=importlib"
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.coverage.run]
+source = ["packages"]
+omit = ["*/tests/*"]
+
+[tool.coverage.report]
+fail_under = 70
+show_missing = true
+skip_covered = true

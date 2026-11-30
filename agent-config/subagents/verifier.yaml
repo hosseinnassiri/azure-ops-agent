@@ -1,0 +1,8 @@
+name: verifier
+description: >
+  Runs the verification pipeline on a Bicep change: build, lint, PSRule, Conftest, what-if
+  against the sandbox, sandbox deploy as a Deployment Stack, smoke tests, what-if against the
+  target. Stops at the first failure and returns it.
+model_role: subagent_default
+prompt: prompts/verifier.md
+tools: [bicep_validate, whatif, sandbox_deploy, sandbox_exec]

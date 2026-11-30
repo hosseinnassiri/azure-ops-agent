@@ -1,0 +1,21 @@
+name: POC task
+description: A task from the POC work breakdown
+labels: [poc]
+body:
+  - type: dropdown
+    id: milestone
+    attributes:
+      label: Milestone
+      options: [M0 Foundations, M1 Estate graph, M2 Read-only agent, M3 Read-only ops, M4 Changes in dev, M5 POC review]
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What
+    validations:
+      required: true
+  - type: textarea
+    id: done
+    attributes:
+      label: Done when
