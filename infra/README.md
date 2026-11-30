@@ -11,7 +11,7 @@ fails the build on any raw resource without an exception in `policies/data/excep
 | `bootstrap/role-assignments.bicep` | each target subscription | a human, once | none |
 | `agent-lz/main.bicep` | agent LZ subscription | `deploy-agent-lz` as `id-deploy-opsagent` | `stk-opsagent-poc` |
 | `sandbox/main.bicep` | sandbox subscription | `deploy-agent-lz` as `id-deploy-opsagent` | `stk-opsagent-sandbox` |
-| `../workloads/pilot/main.bicep` | pilot dev subscription | `deploy-pilot` as `id-deploy-dev` | `stk-pilot-dev` |
+| `../workloads/pilot/main.bicep` | pilot dev subscription | `deploy-pilot` as `id-deploy-dev` | `stk-refapi-dev` |
 
 ## Agent landing zone (`agent-lz`)
 

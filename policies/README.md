@@ -9,7 +9,7 @@ Principles as code. Each rule set says what it enforces and why; CODEOWNERS revi
 | `opsagent.change` | what-if JSON (`--no-pretty-print`) | deploy workflow and the verifier | required tags, allowed regions, no public network access on data services, deletes need the `allow-delete` label |
 
 Data:
-- `data/config.yaml`: allowed regions (OPEN: region), required tags, private-only types.
+- `data/config.yaml`: allowed regions (Canada Central), required tags, private-only types.
 - `data/exceptions.yaml`: raw resources allowed by exception, each with a reason and approver.
 
 ```bash

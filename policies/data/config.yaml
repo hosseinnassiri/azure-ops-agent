@@ -1,9 +1,9 @@
 # Values the change rules read. Placeholders marked OPEN are POC decisions still to make.
 opsagent_config:
-  # OPEN: region for the agent LZ, sandbox and pilot. Keep the list short.
+  # Region for the agent LZ, sandbox and pilot. Keep the list short.
   allowed_locations:
     - global
-    - swedencentral   # placeholder until the region decision
+    - canadacentral   # decided 2026-11-30 ("Canada Central for now")
   required_tags:
     - workload
     - environment

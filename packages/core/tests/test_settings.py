@@ -18,10 +18,10 @@ def test_defaults_leave_open_decisions_unset() -> None:
 
 
 def test_env_overrides(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("OPSAGENT_REGION", "swedencentral")
+    monkeypatch.setenv("OPSAGENT_REGION", "canadacentral")
     monkeypatch.setenv("OPSAGENT_MODEL_ORCHESTRATOR", "azure_ai:big")
     s = Settings()
-    assert s.region == "swedencentral"
+    assert s.region == "canadacentral"
     assert s.models.for_role(ModelRole.ORCHESTRATOR) == "azure_ai:big"
 
 

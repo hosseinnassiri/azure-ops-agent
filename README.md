@@ -23,7 +23,7 @@ together. They can be split later without changing their contents.
 | `infra/agent-lz/` | Bicep (AVM) for the agent's own landing zone |
 | `infra/sandbox/` | Sandbox subscription guardrails: budget, sandbox identity rights |
 | `infra/bootstrap/` | One-time OIDC deploy identities and role assignments |
-| `workloads/` | Workload Bicep the agent owns (pilot placeholder) |
+| `workloads/` | Workload Bicep the agent owns: the `refapi` pilot reference workload |
 | `scripts/` | Bootstrap, Bicep checks, sandbox TTL cleanup |
 | `.github/` | CI, deploy workflows, CODEOWNERS, PR and issue templates |
 
@@ -44,8 +44,8 @@ Tools: [uv](https://docs.astral.sh/uv/), [Bicep CLI](https://github.com/Azure/bi
 
 ## First deploy
 
-1. Decide the open items in [docs/open-decisions.md](docs/open-decisions.md), at least region
-   and subscriptions.
+1. Pick the subscriptions (agent LZ, sandbox, refapi dev and test) and review the remaining
+   items in [docs/open-decisions.md](docs/open-decisions.md). Region: Canada Central.
 2. `scripts/bootstrap-azure.sh` (Azure admin): OIDC identities and role assignments.
 3. `scripts/bootstrap-github.sh` (repo admin): environments, labels, branch protection.
 4. Set the printed variables and the secrets listed in
