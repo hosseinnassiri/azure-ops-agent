@@ -1,8 +1,8 @@
 """Builds the orchestrator deep agent (FR-1).
 
-M0 wires config, models and human-in-the-loop settings. The OPA, token-budget, offload and
-audit middleware, the Postgres checkpointer and store, and the composite filesystem backend
-arrive in M2 and M4 (see docs/backlog.md).
+Config, models, human-in-the-loop settings and middleware (the OPA authorization middleware
+from M2) come in as arguments; ``opsagent_agent.runtime`` wires the real ones. The same
+middleware list runs on the orchestrator and on every subagent.
 """
 
 import logging
@@ -41,6 +41,7 @@ def build_subagents(
     config: AgentConfig,
     model_for: ModelFactory,
     tool_registry: Mapping[str, Any],
+    middleware: Sequence[Any] = (),
 ) -> list[SubAgent]:
     """Turn subagent definitions into deepagents ``SubAgent`` specs.
 
@@ -60,6 +61,7 @@ def build_subagents(
                 system_prompt=sub.system_prompt,
                 tools=tools,
                 model=model_for(sub.model_role),
+                middleware=list(middleware),
             )
         )
     return out
@@ -74,6 +76,7 @@ def create_orchestrator(
     tool_registry: Mapping[str, Any] | None = None,
     checkpointer: Any = None,
     store: Any = None,
+    middleware: Sequence[Any] = (),
 ) -> Any:
     """Create the orchestrator graph. Returns a compiled LangGraph graph."""
     model_for = model_for or default_model_factory(settings)
@@ -82,7 +85,8 @@ def create_orchestrator(
         model=model_for(ModelRole.ORCHESTRATOR),
         tools=list(tools),
         system_prompt=config.orchestrator_prompt,
-        subagents=build_subagents(config, model_for, registry),
+        subagents=build_subagents(config, model_for, registry, middleware),
+        middleware=list(middleware),
         interrupt_on=dict(INTERRUPT_ON),
         checkpointer=checkpointer,
         store=store,

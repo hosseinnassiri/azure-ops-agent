@@ -3,7 +3,7 @@ name = "opsagent-cli"
 version = "0.1.0"
 description = "Typer CLI over the agent API."
 requires-python = ">=3.12,<3.14"
-dependencies = ["opsagent-core", "opsagent-graph", "typer>=0.15", "httpx>=0.28"]
+dependencies = ["opsagent-core", "opsagent-graph", "opsagent-agent", "typer>=0.15", "httpx>=0.28"]
 
 [project.scripts]
 opsagent = "opsagent_cli.main:app"
@@ -11,6 +11,7 @@ opsagent = "opsagent_cli.main:app"
 [tool.uv.sources]
 opsagent-core = { workspace = true }
 opsagent-graph = { workspace = true }
+opsagent-agent = { workspace = true }
 
 [build-system]
 requires = ["hatchling>=1.25"]

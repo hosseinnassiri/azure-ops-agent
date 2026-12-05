@@ -37,12 +37,14 @@ and one PR per milestone (or per two or three tasks), each PR green on CI before
 - [ ] Bicep sync on merge to main (today: run `opsagent graph sync --only bicep`)
 
 ## M2 Read-only agent (weeks 4 to 6)
-- [ ] Orchestrator and estate_analyst with Postgres checkpointer and store
+- [x] Orchestrator and subagents on Foundry (Entra sign-in) with Postgres checkpointer and store
+- [x] Read-only tools: graph_query, impact_of, similar_episodes, resource_graph_query, log_query
 - [ ] MCP wiring: Azure, Bicep, Microsoft Learn, GitHub
-- [ ] OPA authorization middleware and decision log (client in `packages/policy`), including
-  the prod approval interrupt from `requires_approval`
-- [ ] FastAPI threads/runs/resume, local chat UI, CLI commands
-- [ ] Langfuse tracing adapter
+- [x] OPA authorization middleware on the orchestrator and every subagent, fail closed,
+  JSON decision log, prod approval interrupt from `requires_approval`
+- [x] `opsagent ask` / `opsagent chat` in process, with approvals at the prompt
+- [ ] FastAPI threads/runs/resume and local chat UI (after the CLI proves the loop)
+- [x] Langfuse tracing adapter
 - [ ] Q&A golden set (40 items) and first eval run
 
 ## M3 to M5

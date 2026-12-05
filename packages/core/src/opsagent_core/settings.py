@@ -76,6 +76,7 @@ class Settings(BaseSettings):
     sandbox_resource_group: str = "rg-sandbox"
     sandbox_ttl_minutes: int = Field(default=60, gt=0)
     foundry_endpoint: HttpUrl | None = None
+    foundry_api_version: str = "2025-04-01-preview"
     servicebus_namespace: str | None = None
     servicebus_queue: str = "agent-triggers"
     keyvault_uri: HttpUrl | None = None
@@ -95,6 +96,8 @@ class Settings(BaseSettings):
     tracing_backend: str = Field(default="none", pattern="^(none|langfuse|langsmith)$")
 
     hitl_on_dev: bool = True
+    # Who runs the agent locally; goes into OPA input and traces.
+    requester: str = "local"
 
     models: ModelSettings = Field(default_factory=ModelSettings)
     budgets: BudgetSettings = Field(default_factory=BudgetSettings)
