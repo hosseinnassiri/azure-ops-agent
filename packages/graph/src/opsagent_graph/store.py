@@ -43,7 +43,12 @@ def assert_read_only(cypher: str) -> None:
 
 def open_driver(settings: Settings) -> Driver:
     password = settings.neo4j_password.get_secret_value() if settings.neo4j_password else ""
-    return GraphDatabase.driver(settings.neo4j_uri, auth=(settings.neo4j_user, password))
+    # Server notifications (e.g. "label does not exist yet" on an empty graph) are noise here.
+    return GraphDatabase.driver(
+        settings.neo4j_uri,
+        auth=(settings.neo4j_user, password),
+        notifications_min_severity="OFF",
+    )
 
 
 def _to_neo4j(value: object) -> object:

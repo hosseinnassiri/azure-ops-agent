@@ -4,6 +4,7 @@ These run in-process against Neo4j and Azure, because during the POC the agent a
 stores run on your machine. They move behind the API's /jobs endpoints with the worker.
 """
 
+import warnings
 from enum import StrEnum
 from pathlib import Path
 from typing import Annotated
@@ -11,6 +12,9 @@ from typing import Annotated
 import typer
 
 from opsagent_core import Settings
+
+# The deployment stacks SDK has a regex with an invalid escape; Python warns on every import.
+warnings.filterwarnings("ignore", message=r"invalid escape sequence", category=SyntaxWarning)
 
 app = typer.Typer(help="Estate graph: migrations and sync.", no_args_is_help=True)
 
