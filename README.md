@@ -20,7 +20,7 @@ together. They can be split later without changing their contents.
 
 | Path | Holds |
 | --- | --- |
-| `packages/` | uv workspace: `core`, `policy`, `tools`, `agent`, `api`, `cli` |
+| `packages/` | uv workspace: `core`, `policy`, `graph`, `tools`, `agent`, `api`, `cli` |
 | `agent-config/` | Prompts, subagent definitions, skills, AGENTS.md conventions, eval sets |
 | `policies/` | OPA Rego: `opsagent.authz` (tool calls) and `opsagent.change` (Bicep and what-if), tests, exceptions |
 | `infra/bootstrap/` | One-time: resource groups, OIDC deploy identities, role assignments |
@@ -42,6 +42,7 @@ opa test policies/rego policies/data
 ./scripts/check-bicep.sh    # bicep build + lint + AVM-only policy on compiled ARM
 uv run opsagent-api         # API on :8000 (/healthz, /readyz, /version)
 uv run opsagent --help
+uv run opsagent graph migrate && uv run opsagent graph sync --full   # estate graph (needs az access)
 ```
 
 Tools: [uv](https://docs.astral.sh/uv/), [Bicep CLI](https://github.com/Azure/bicep),

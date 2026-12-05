@@ -8,6 +8,7 @@ dependencies = [
     "opsagent-core",
     "opsagent-policy",
     "opsagent-tools",
+    "opsagent-graph",
     "opsagent-agent",
     "opsagent-api",
     "opsagent-cli",
@@ -23,6 +24,7 @@ members = ["packages/*"]
 opsagent-core = { workspace = true }
 opsagent-policy = { workspace = true }
 opsagent-tools = { workspace = true }
+opsagent-graph = { workspace = true }
 opsagent-agent = { workspace = true }
 opsagent-api = { workspace = true }
 opsagent-cli = { workspace = true }
@@ -47,7 +49,7 @@ select = ["E", "F", "W", "I", "B", "UP", "N", "S", "SIM", "RUF", "PL", "PT", "C4
 ignore = ["PLR0913"]
 
 [tool.ruff.lint.per-file-ignores]
-"packages/*/tests/**" = ["S101", "PLR2004"]
+"packages/*/tests/**" = ["S101", "PLR2004", "E501"]
 "tests/**" = ["S101", "PLR2004"]
 
 [tool.pyright]

@@ -1,0 +1,7 @@
+# Shell scripts and the Postgres init script must keep LF endings, also on Windows checkouts.
+*.sh text eol=lf
+*.bicep text eol=lf
+*.bicepparam text eol=lf
+*.rego text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf

@@ -36,3 +36,10 @@ class NullTracer:
     def trace_url(self, run_id: str) -> str | None:
         del run_id
         return None
+
+
+@runtime_checkable
+class Embedder(Protocol):
+    """Turns text into an embedding vector (Foundry text-embedding-3-small in the POC)."""
+
+    def embed(self, text: str) -> list[float]: ...

@@ -19,15 +19,22 @@ and one PR per milestone (or per two or three tasks), each PR green on CI before
 - [x] refapi on resource-group stacks in `rg-refapi-dev`, `-test`, `-prod`, promoted in order
 - [x] OPA: environment gates (prod needs approval), public-endpoint exceptions
 - [ ] Run the bootstrap, then `deploy-governance`, `deploy-agent-lz` and `deploy-refapi` (you)
-- [ ] Bring the local stack up on your machine and check Langfuse, Neo4j and OPA answer
+- [x] Bring the local stack up on your machine and check Langfuse, Neo4j and OPA answer
+  (2026-12-05, Windows; `.gitattributes` now keeps scripts on LF)
 - [ ] Tune PSRule baseline and make it blocking
 
 ## M1 Estate graph (weeks 2 to 4)
-- [ ] Neo4j schema migration script (constraints and vector indexes from the spec)
-- [ ] Resource Graph sync with DEPENDS_ON inference
-- [ ] Bicep code sync on merge to main
-- [ ] Policy compliance sync
-- [ ] Graph tools: graph_query, impact_of, similar_episodes
+- [x] Neo4j schema migrations: uniqueness constraints, lookup indexes, vector indexes for
+  Episode and Lesson (`opsagent graph migrate`)
+- [x] Resource Graph sync with generic DEPENDS_ON inference (any reference to another
+  resource's ID, with the property path as `via`), CONTAINS and PART_OF
+- [x] Bicep code and stack sync: BicepFile, BicepModule (AVM name@version), DeploymentStack,
+  DEFINED_IN and USES_MODULE (`opsagent graph sync`)
+- [x] Policy compliance sync: PolicyAssignment and NON_COMPLIANT_WITH, reconciled every run
+- [x] Graph tools: graph_query (read-only, 500 rows), impact_of (1 to 3 hops), similar_episodes
+- [ ] Schedules: sync every 15 minutes and a nightly `--full` reconcile (with the M2 worker)
+- [ ] Diagnostic settings as DEPENDS_ON (not in Resource Graph; needs the Monitor API)
+- [ ] Bicep sync on merge to main (today: run `opsagent graph sync --only bicep`)
 
 ## M2 Read-only agent (weeks 4 to 6)
 - [ ] Orchestrator and estate_analyst with Postgres checkpointer and store
