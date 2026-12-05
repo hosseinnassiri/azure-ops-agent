@@ -1,6 +1,6 @@
 # Values the change rules read. Placeholders marked OPEN are POC decisions still to make.
 opsagent_config:
-  # Region for the agent LZ, sandbox and pilot. Keep the list short.
+  # Region for the agent, the sandbox and workloads. Keep the list short.
   allowed_locations:
     - global
     - canadacentral   # decided 2026-11-30 ("Canada Central for now")
@@ -26,6 +26,14 @@ opsagent_config:
     - microsoft.resources/deployments
     - microsoft.insights/diagnosticsettings
     - microsoft.authorization/locks
-  # Environments the agent identity may write to directly.
+  # Environments the agent identity may write to directly. Everything else changes only
+  # through a PR and the pipeline identity of that environment.
   agent_writable_environments:
     - sandbox
+  # Promotion gate per environment (FR-14, decided 2026-12-05): dev and test promote on their
+  # own once checks pass; prod pauses for one approval in chat or the CLI.
+  environment_gates:
+    sandbox: auto
+    dev: auto
+    test: auto
+    prod: approval

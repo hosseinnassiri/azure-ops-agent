@@ -2,7 +2,8 @@
 # title: What-if checks
 # description: >
 #   Rules on the after-state of an `az deployment ... what-if --no-pretty-print` result:
-#   required tags, allowed regions, no public network access, no unlabelled deletes.
+#   required tags, allowed regions, no public network access (unless excepted), no unlabelled
+#   deletes.
 # custom:
 #   principle: Check the effect of a change, not only its source.
 package opsagent.change
@@ -41,12 +42,25 @@ deny contains msg if {
 	some c in changed
 	rtype(c) in {t | some t in cfg.private_only_types}
 	public_access(c.after) != "disabled"
+	not public_excepted(c)
 	msg := sprintf("%s must set publicNetworkAccess to Disabled", [c.resourceId])
 }
 
 public_access(after) := lower(after.properties.publicNetworkAccess)
 
 public_access(after) := "missing" if not after.properties.publicNetworkAccess
+
+resource_group(c) := lower(parts[4]) if {
+	parts := split(c.resourceId, "/")
+	lower(parts[3]) == "resourcegroups"
+}
+
+# data/exceptions.yaml: public_endpoints, by type and resource group.
+public_excepted(c) if {
+	some e in data.opsagent_exceptions.public_endpoints
+	lower(e.type) == rtype(c)
+	resource_group(c) in {lower(g) | some g in e.resource_groups}
+}
 
 # Deletes need the change to be explicitly labelled allow-delete (passed as data by CI).
 deny contains msg if {

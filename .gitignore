@@ -18,3 +18,6 @@ infra/**/*.json
 workloads/**/*.json
 !workloads/**/bicepconfig.json
 .scratch/
+# Local stack: generated secrets and the agent's certificate
+local/.env
+local/secrets/

@@ -1,0 +1,39 @@
+name: sandbox-cleanup
+
+# Deletes expired verification stacks in rg-sandbox (FR-13) every 30 minutes, as
+# id-deploy-opsagent through the "sandbox" environment (no reviewers, so the schedule runs
+# unattended). Runs whether or not the agent's machine is on.
+
+on:
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: sandbox-cleanup
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    if: vars.AZURE_SUBSCRIPTION_ID != ''
+    runs-on: ubuntu-latest
+    environment: sandbox
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Delete expired stacks
+        env:
+          DRY_RUN: ${{ inputs.dry-run && '1' || '0' }}
+        run: ./scripts/sandbox-cleanup.sh

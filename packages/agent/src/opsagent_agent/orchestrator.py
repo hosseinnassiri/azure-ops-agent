@@ -20,12 +20,13 @@ log = logging.getLogger(__name__)
 ModelFactory = Callable[[ModelRole], BaseChatModel | str]
 """Returns a chat model (or a ``provider:model`` string) for a role."""
 
-# Tools that always pause for a human (FR-14, architecture "Guardrails in the harness").
+# Tools that always pause for a human (architecture "Guardrails in the harness"). Pull
+# requests and dev/test promotion run on their own once checks pass (decided 2026-12-05);
+# the prod gate depends on the target environment, so the OPA authorization middleware (M2)
+# raises that interrupt from ``requires_approval`` instead of this static list.
 INTERRUPT_ON: dict[str, bool] = {
-    "open_pull_request": True,
     "delete_resource": True,
     "delete_stack": True,
-    "new_subscription": True,
 }
 
 

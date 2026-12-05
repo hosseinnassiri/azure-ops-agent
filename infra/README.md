@@ -1,53 +1,59 @@
 # Infrastructure
 
-All Bicep uses Azure Verified Modules pinned to exact versions. `scripts/check-bicep.sh`
-fails the build on any raw resource without an exception in `policies/data/exceptions.yaml`.
+One Azure subscription (Visual Studio Professional, 50 a month of credit), with resource groups
+standing in for landing zones. All Bicep uses Azure Verified Modules pinned to exact versions;
+`scripts/check-bicep.sh` fails the build on any raw resource without an exception in
+`policies/data/exceptions.yaml`.
 
 ## Deployments
 
 | Template | Scope | Deployed by | Stack |
 | --- | --- | --- | --- |
-| `bootstrap/identities.bicep` | agent LZ subscription | a human, once (`scripts/bootstrap-azure.sh`) | none |
-| `bootstrap/role-assignments.bicep` | each target subscription | a human, once | none |
-| `agent-lz/main.bicep` | agent LZ subscription | `deploy-agent-lz` as `id-deploy-opsagent` | `stk-opsagent-poc` |
-| `sandbox/main.bicep` | sandbox subscription | `deploy-agent-lz` as `id-deploy-opsagent` | `stk-opsagent-sandbox` |
-| `../workloads/pilot/main.bicep` | pilot dev subscription | `deploy-pilot` as `id-deploy-dev` | `stk-refapi-dev` |
+| `bootstrap/main.bicep` | subscription | you (Owner), once: `scripts/bootstrap-azure.sh` | none |
+| `governance/main.bicep` | subscription | `deploy-governance` as `id-vend` | `stk-governance` |
+| `agent-lz/main.bicep` | `rg-opsagent` | `deploy-agent-lz` as `id-deploy-opsagent` | `stk-opsagent` |
+| `../workloads/refapi/main.bicep` | `rg-refapi-<env>` | `deploy-refapi` as `id-deploy-refapi-<env>` | `stk-refapi-<env>` |
+| verification runs | `rg-sandbox` | the agent (`sp-opsagent-local`) | `stk-sbx-<runId>`, deleted on expiry by `sandbox-cleanup` |
 
-## Agent landing zone (`agent-lz`)
+## Resource groups and identities
 
-- VNet with `snet-aca` (Container Apps), `snet-pe` (private endpoints) and `snet-postgres`.
-  Optional spoke-side peering to the platform hub; the hub side stays with the platform team.
-- Private DNS zones created locally, or central zones reused with
-  `createPrivateDnsZones=false` and `existingPrivateDnsZoneIds`.
-- Log Analytics and workspace-based Application Insights.
-- Identities: `id-opsagent` (agent), `id-opsagent-sbx` (code sandbox and cleanup job, rights on
-  the sandbox subscription only), `id-opsagent-infra` (Neo4j and Langfuse apps read Key Vault).
-- Key Vault (RBAC, private), ACR Premium (private), Service Bus with the `agent-triggers` queue.
-- PostgreSQL Flexible 16, VNet-integrated, Entra auth plus a password login for Langfuse only.
-  Databases `opsagent` (checkpoints, store, ops schema) and `langfuse`.
-- Neo4j Community and Langfuse (web, worker, ClickHouse, Redis) on an internal Container Apps
-  environment, with NFS Azure Files for Neo4j and ClickHouse data.
-- ACA dynamic sessions pool (custom container) for the code sandbox. The image is a
-  placeholder until `sandbox-image/` is built in M4.
-- `caj-sandbox-cleanup`: a cron job every 30 minutes running `scripts/sandbox-cleanup.sh`.
+| Resource group | Holds | Who writes |
+| --- | --- | --- |
+| `rg-opsagent` | Key Vault, Service Bus `agent-triggers` queue, Foundry (AI Services) with model deployments, Log Analytics | `id-deploy-opsagent` |
+| `rg-opsagent-identity` | Deploy identities and their GitHub federated credentials | Owner, later `id-vend` |
+| `rg-sandbox` | Per-run verification stacks | the agent; `id-deploy-opsagent` for cleanup |
+| `rg-refapi-dev`, `-test`, `-prod` | refapi stacks and app identities | `id-deploy-refapi-<env>` |
 
-### GitHub environment `opsagent`
+| Identity | Rights | GitHub environment |
+| --- | --- | --- |
+| `id-vend` | Contributor, RBAC Administrator (condition: Reader, Contributor, AcrPull, Key Vault Secrets User, Key Vault Crypto User, Monitoring Metrics Publisher, Storage Blob Data Contributor; service principals only), Resource Policy Contributor, all on the subscription | `vend` |
+| `id-deploy-opsagent` | Contributor on `rg-opsagent` and `rg-sandbox` | `opsagent`, `sandbox` |
+| `id-deploy-refapi-<env>` | Contributor on `rg-refapi-<env>` | `refapi-<env>` |
+| `sp-opsagent-local` (agent, app registration with a certificate) | Reader on the subscription; Contributor and constrained RBAC Administrator on `rg-sandbox`; Key Vault Secrets User, Service Bus Data Receiver, Azure AI User and Cognitive Services OpenAI User on `rg-opsagent` | none (runs on your machine) |
 
-Variables: `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`,
-`OPSAGENT_SANDBOX_SUBSCRIPTION_ID`, `OPSAGENT_LOCATION`, `OPSAGENT_VNET_PREFIX`,
-`OPSAGENT_HUB_VNET_ID` (optional), `OPSAGENT_PG_ADMIN_GROUP_ID`, `OPSAGENT_PG_ADMIN_GROUP_NAME`,
-`OPSAGENT_OWNER`, `OPSAGENT_COST_CENTER`, `OPSAGENT_SANDBOX_BUDGET`, `OPSAGENT_BUDGET_EMAILS`,
-`OPSAGENT_BUDGET_START`.
+The agent never deploys a workload. It opens PRs, and each environment's pipeline identity
+deploys.
 
-Secrets (generate with `openssl rand -hex 32`): `PG_ADMIN_PASSWORD`, `NEO4J_PASSWORD`,
-`LANGFUSE_NEXTAUTH_SECRET`, `LANGFUSE_SALT`, `LANGFUSE_ENCRYPTION_KEY`, `CLICKHOUSE_PASSWORD`,
-`REDIS_PASSWORD`. They go straight into Key Vault; the agent never sees them.
+## Cost guardrails
 
-## Known gaps (tracked in docs/backlog.md)
+No NAT Gateway, VNet or private endpoints: public endpoints with Entra ID auth only, recorded
+as exceptions in `policies/data/exceptions.yaml`. Service Bus Basic, Log Analytics daily caps,
+Container Apps scale to zero, Azure SQL free offer, no Application Insights (not covered by the
+credit). Budgets: subscription (50, alerts at 50/80/100%) and `rg-sandbox` (10). Foundry Global
+Standard deployments are pay per token; token budgets per run are in `OPSAGENT_BUDGET_*`.
 
-- Not yet deployed to Azure: templates build, lint and pass policy, but have not run what-if
-  against a real subscription.
-- Langfuse event and media upload to private blob storage is a TODO.
-- Sandbox egress allow-list relies on the platform firewall; no NSG rules here yet.
-- Neo4j backup (nightly `neo4j-admin dump`) is not in place yet.
-- Service Bus Premium is the main fixed cost; Standard is cheaper but needs public access.
+## Azure Policy (`governance`)
+
+Allowed locations and allowed resource-group locations (Canada Central), enforced. Required
+tags on resource groups (`workload`, `environment`, `owner`, `costCenter`) in audit mode until
+Azure-created groups are tagged, and tag inheritance from the resource group (modify effect).
+
+## Known gaps
+
+- Not yet deployed: templates build, lint and pass policy, but have not run what-if against
+  the subscription.
+- The post-deploy check is a zero-change what-if plus an HTTP smoke test. Alerts, Resource
+  Health and automatic rollback come in M5.
+- Prod approval is a GitHub environment reviewer until the in-chat approval lands (M5).
+- No Foundry project yet: the agent calls model deployments on the account endpoint. Add one
+  when Foundry evaluations or agents are needed.

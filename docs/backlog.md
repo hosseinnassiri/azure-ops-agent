@@ -1,28 +1,26 @@
 # Backlog
 
-From the POC work breakdown. Each line should become a GitHub issue (template "POC task").
-A good rhythm: one thread and one PR per milestone (or per two or three tasks), each PR green
-on CI before the next starts.
+From the POC work breakdown (spec and plan, rewritten 2026-12-05 for one subscription and a
+local-first agent). Each line should become a GitHub issue (template "POC task"). One thread
+and one PR per milestone (or per two or three tasks), each PR green on CI before the next.
 
-## M0 Foundations (weeks 1 to 2) - this PR
+## M0 Foundations (weeks 1 to 2)
 
-- [x] Repo conventions: CODEOWNERS, PR and issue templates, labels and branch protection script
-  (`scripts/bootstrap-github.sh`, to run once). The four planned repos are folders here.
-- [x] uv workspace with Ruff, Pyright strict, pytest (70% coverage gate) and CI
-- [x] Bicep (AVM) for the agent LZ: ACA environment, Postgres Flexible, Neo4j CE on ACA,
-  Langfuse, Key Vault, Service Bus, dynamic sessions pool, private DNS
-- [x] Sandbox subscription guardrails: budget, `id-opsagent-sbx` rights, TTL cleanup job
-- [x] OIDC identities (`id-deploy-dev`, `id-deploy-opsagent`) and the GitHub `dev` environment
-  (Bicep + scripts; to run once)
-- [x] Pilot workload: reference workload `refapi` in `workloads/pilot` as a stack per
-  environment (dev, test); region Canada Central
-- [ ] Deploy refapi to dev and test, and give `id-opsagent` Reader on both subscriptions
-- [x] Policies: AVM only, required tags, no public endpoints, allowed regions, plus tests;
-  tool authorization (`opsagent.authz`) as a head start on M2
-- [ ] Run the bootstrap and the first `deploy-agent-lz` (needs subscriptions and region)
+- [x] Monorepo, uv workspace with Ruff, Pyright strict, pytest and CI; first policies (PR 1)
+- [x] Bootstrap for one subscription: resource groups, `id-vend` (constrained RBAC
+  Administrator + Resource Policy Contributor), `id-deploy-opsagent`, `id-deploy-refapi-<env>`
+  with GitHub OIDC, and `sp-opsagent-local` with a certificate (`scripts/bootstrap-azure.sh`)
+- [x] Local stack: Docker Compose with Postgres, Neo4j CE, OPA and Langfuse; settings read
+  `local/.env`
+- [x] `infra/agent-lz` shrunk to `rg-opsagent`: Key Vault, Service Bus Basic queue, Foundry
+  with model deployments, Log Analytics with a daily cap
+- [x] Sandbox: `rg-sandbox` with per-run stacks, its budget, and the cleanup schedule
+- [x] Subscription governance: allowed locations, required and inherited tags, budgets
+- [x] refapi on resource-group stacks in `rg-refapi-dev`, `-test`, `-prod`, promoted in order
+- [x] OPA: environment gates (prod needs approval), public-endpoint exceptions
+- [ ] Run the bootstrap, then `deploy-governance`, `deploy-agent-lz` and `deploy-refapi` (you)
+- [ ] Bring the local stack up on your machine and check Langfuse, Neo4j and OPA answer
 - [ ] Tune PSRule baseline and make it blocking
-- [ ] Langfuse blob storage for events and media; Neo4j nightly dump
-- [ ] Request Microsoft Foundry quota (risk: model availability in region)
 
 ## M1 Estate graph (weeks 2 to 4)
 - [ ] Neo4j schema migration script (constraints and vector indexes from the spec)
@@ -34,11 +32,13 @@ on CI before the next starts.
 ## M2 Read-only agent (weeks 4 to 6)
 - [ ] Orchestrator and estate_analyst with Postgres checkpointer and store
 - [ ] MCP wiring: Azure, Bicep, Microsoft Learn, GitHub
-- [ ] OPA authorization middleware and decision log (client in `packages/policy`)
-- [ ] FastAPI threads/runs/resume, Agent Chat UI with Entra ID, CLI commands
-- [ ] Langfuse tracing adapter and OTel to App Insights
+- [ ] OPA authorization middleware and decision log (client in `packages/policy`), including
+  the prod approval interrupt from `requires_approval`
+- [ ] FastAPI threads/runs/resume, local chat UI, CLI commands
+- [ ] Langfuse tracing adapter
 - [ ] Q&A golden set (40 items) and first eval run
 
 ## M3 to M5
-See the POC plan: drift and compliance jobs, alert triage, reflection; sandbox image, Bicep
-author and verifier, approvals, dev auto-merge, /fix; eval and audit review.
+See the POC plan: changes in dev (sandbox image, Bicep author, verifier), landing zone
+vending (`infra/vending`, `lz_vendor`), then promotion, post-deploy checks with rollback,
+drift and alert fix loops, and reflection.

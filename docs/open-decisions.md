@@ -1,19 +1,17 @@
 # Open decisions
 
-Decided 2026-11-30: region is **Canada Central** (for now), and the pilot is the
-**refapi reference workload** in `workloads/pilot` (internal API on Container Apps, PostgreSQL
-Flexible and Key Vault, private networking, dev and test). Swap in a real app later by
-replacing that folder.
+Decided: region **Canada Central** (for now); pilot is the **refapi** reference workload;
+one Visual Studio Professional subscription (you are Owner, 50 a month of credit) with
+resource groups as landing zones; the agent runs locally first; dev and test promote on their
+own, prod needs one approval.
 
-These were open when M0 was built. Each has a placeholder; search the repo for `OPEN` to
-find every spot that changes when it is decided.
+Still open. Each has a placeholder; search the repo for `OPEN` to find every spot that
+changes when it is decided.
 
 | Decision | Placeholder now | Where it is used |
 | --- | --- | --- |
-| Sandbox monthly cap | 500 | `OPSAGENT_SANDBOX_BUDGET` (budget alerts at 50/80/100%) |
-| LLM monthly cap | none | Token budgets per run are set (2M change, 300k Q&A) |
-| POC team and policy reviewers | `@hosseinnassiri` only | `.github/CODEOWNERS`, tags `owner` and `costCenter` |
+| Foundry models per role | gpt-5.4 (orchestrator, strong), gpt-5.4-mini (subagents, cheap), text-embedding-3-small | `infra/agent-lz/main.bicepparam`, `OPSAGENT_MODEL_<ROLE>` |
+| LLM monthly cap | none beyond the subscription budget | Token budgets per run (1M change, 200k Q&A) |
+| POC team and policy reviewers | `@hosseinnassiri` only | `.github/CODEOWNERS`, tag `owner` |
 | Success-criteria targets | as proposed in the spec | eval gates in M2 to M5 |
-| VNet address spaces | agent `10.250.0.0/22`, refapi dev `10.251.0.0/23`, test `10.251.2.0/23` | `OPSAGENT_VNET_PREFIX`, `REFAPI_VNET_PREFIX`; needs the platform team's IPAM |
-| Central private DNS zones | created locally | `createPrivateDnsZones` in `infra/agent-lz` |
-| Foundry models per role | `azure_ai:<strong-model>` etc. | `OPSAGENT_MODEL_<ROLE>` |
+| Enforce required tags | audit mode | `enforceRequiredTags` in `infra/governance` |

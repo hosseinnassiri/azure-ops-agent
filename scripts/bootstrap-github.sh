@@ -1,19 +1,48 @@
 #!/usr/bin/env bash
-# One-time GitHub setup for this repo, run by a repo admin with `gh` signed in.
-# Creates the deploy environments, labels and main-branch protection. Safe to re-run.
+# One-time GitHub setup for this repo, run by a repo admin with `gh` signed in. Creates the
+# deploy environments, sets the variables printed by scripts/bootstrap-azure.sh, and adds
+# labels and main-branch protection. Safe to re-run.
 #   REPO=owner/name (default: current repo)
+#   BOOTSTRAP_OUTPUTS, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID, OPSAGENT_LOCATION,
+#   OPSAGENT_OWNER: optional; when set, variables are written too.
 set -euo pipefail
 REPO=${REPO:-$(gh repo view --json nameWithOwner -q .nameWithOwner)}
+me=$(gh api user -q .id)
+
+# environment -> deploy identity
+declare -A identity=(
+  [vend]=id-vend
+  [opsagent]=id-deploy-opsagent
+  [sandbox]=id-deploy-opsagent
+  [refapi-dev]=id-deploy-refapi-dev
+  [refapi-test]=id-deploy-refapi-test
+  [refapi-prod]=id-deploy-refapi-prod
+)
+# Environments that wait for a human: the agent's own LZ, subscription governance, and prod
+# (until the in-chat prod approval lands in M5). dev and test promote on their own.
+reviewed=(vend opsagent refapi-prod)
 
 echo "== environments"
-for env in opsagent dev; do
-  gh api -X PUT "repos/$REPO/environments/$env" --silent
-done
-# dev auto-deploys on merge (FR-16); "opsagent" deploys the agent's own LZ, so require a review.
-me=$(gh api user -q .id)
-gh api -X PUT "repos/$REPO/environments/opsagent" --input - --silent <<JSON
+for env in "${!identity[@]}"; do
+  if [[ " ${reviewed[*]} " == *" $env "* ]]; then
+    gh api -X PUT "repos/$REPO/environments/$env" --input - --silent <<JSON
 {"reviewers": [{"type": "User", "id": $me}], "deployment_branch_policy": null}
 JSON
+  else
+    gh api -X PUT "repos/$REPO/environments/$env" --silent
+  fi
+done
+
+if [[ -n "${BOOTSTRAP_OUTPUTS:-}" ]]; then
+  echo "== variables"
+  for v in AZURE_TENANT_ID AZURE_SUBSCRIPTION_ID OPSAGENT_LOCATION OPSAGENT_OWNER; do
+    gh variable set "$v" --repo "$REPO" --body "${!v:?$v is required with BOOTSTRAP_OUTPUTS}"
+  done
+  for env in "${!identity[@]}"; do
+    cid=$(jq -r --arg n "${identity[$env]}" '.identities.value[] | select(.name == $n) | .clientId' <<<"$BOOTSTRAP_OUTPUTS")
+    gh variable set AZURE_CLIENT_ID --repo "$REPO" --env "$env" --body "$cid"
+  done
+fi
 
 echo "== labels"
 label() { gh api -X POST "repos/$REPO/labels" -f name="$1" -f color="$2" -f description="$3" --silent 2>/dev/null \
@@ -28,10 +57,10 @@ gh api -X PUT "repos/$REPO/branches/main/protection" --input - --silent <<'JSON'
 {
   "required_status_checks": {"strict": true, "contexts": ["python", "policies", "bicep"]},
   "enforce_admins": false,
-  "required_pull_request_reviews": {"required_approving_review_count": 1, "require_code_owner_reviews": true},
+  "required_pull_request_reviews": {"required_approving_review_count": 0, "require_code_owner_reviews": false},
   "restrictions": null,
   "allow_force_pushes": false,
   "allow_deletions": false
 }
 JSON
-echo "done. Note: with one maintainer, required reviews block self-merge; lower the count to 0 until the team is named."
+echo "done. Reviews are not required while there is one maintainer; raise the count when the team is named."

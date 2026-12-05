@@ -4,13 +4,18 @@ Principles as code. Each rule set says what it enforces and why; CODEOWNERS revi
 
 | Package | Input | Enforced at | Rules |
 | --- | --- | --- | --- |
-| `opsagent.authz` | tool call (run, tool, target, context) | agent middleware, before every tool call | allow-list of tools; `sandbox_deploy` only to sandbox; PRs to test and prod blocked in the POC; PRs, deletes and new subscriptions need approval; token budget |
+| `opsagent.authz` | tool call (run, tool, target, context) | agent middleware, before every tool call | allow-list of tools; `sandbox_deploy` only to sandbox; `promote` follows the environment gate in `data/config.yaml` (dev and test automatic, prod needs one approval); deletes always need approval; token budget |
 | `opsagent.change` | compiled ARM JSON (`bicep build`) | CI and the verifier | AVM modules only, unless excepted |
-| `opsagent.change` | what-if JSON (`--no-pretty-print`) | deploy workflow and the verifier | required tags, allowed regions, no public network access on data services, deletes need the `allow-delete` label |
+| `opsagent.change` | what-if JSON (`--no-pretty-print`) | deploy workflow and the verifier | required tags, allowed regions, no public network access on data services unless excepted, deletes need the `allow-delete` label |
 
 Data:
-- `data/config.yaml`: allowed regions (Canada Central), required tags, private-only types.
-- `data/exceptions.yaml`: raw resources allowed by exception, each with a reason and approver.
+- `data/config.yaml`: allowed regions (Canada Central), required tags, private-only types,
+  environment gates.
+- `data/exceptions.yaml`: raw resources and public endpoints allowed by exception, each with a
+  reason and approver. The POC's public endpoints are recorded here (no private endpoints on
+  the 50 a month credit).
+
+Azure Policy at subscription scope (`infra/governance`) backs up the region and tag rules.
 
 ```bash
 opa test policies/rego policies/data -v

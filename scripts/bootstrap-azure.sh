@@ -1,61 +1,72 @@
 #!/usr/bin/env bash
-# One-time Azure bootstrap, run by a human with Owner (or UAA + Contributor) on the
-# subscriptions involved. Creates the GitHub OIDC deploy identities and their role
-# assignments, then prints the GitHub variables to set. Safe to re-run.
+# One-time Azure bootstrap for the single POC subscription. Run by the subscription Owner,
+# signed in with `az login`. Safe to re-run.
 #
-# Required env:
-#   OPSAGENT_LOCATION            region (OPEN decision)
-#   AGENT_LZ_SUBSCRIPTION_ID     subscription for the agent landing zone (+ identities)
-#   SANDBOX_SUBSCRIPTION_ID      dedicated sandbox subscription
-#   PILOT_DEV_SUBSCRIPTION_ID    pilot workload dev subscription
+#  1. Creates the agent's app registration sp-opsagent-local with a certificate (no secret),
+#     so the agent can sign in from your machine. The certificate (private key included) is
+#     written to local/secrets/ and never leaves your machine.
+#  2. Deploys infra/bootstrap: resource groups, deploy identities with GitHub OIDC, and all
+#     role assignments (including id-vend's constrained RBAC Administrator).
+#  3. Prints the GitHub variables to set (scripts/bootstrap-github.sh sets them).
+#
+# Env: AZURE_SUBSCRIPTION_ID (required), OPSAGENT_LOCATION (default canadacentral),
+#      OPSAGENT_OWNER (tag value, default your UPN).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-: "${OPSAGENT_LOCATION:?}" "${AGENT_LZ_SUBSCRIPTION_ID:?}" "${SANDBOX_SUBSCRIPTION_ID:?}" "${PILOT_DEV_SUBSCRIPTION_ID:?}"
-
-echo "== identities (in $AGENT_LZ_SUBSCRIPTION_ID)"
-az account set --subscription "$AGENT_LZ_SUBSCRIPTION_ID"
-ids=$(az deployment sub create --location "$OPSAGENT_LOCATION" --name opsagent-bootstrap-identities \
-  --template-file infra/bootstrap/identities.bicep --parameters infra/bootstrap/identities.bicepparam \
-  --query properties.outputs.identities.value -o json)
-
-pid() { jq -r --arg n "$1" '.[] | select(.name == $n) | .principalId' <<<"$ids"; }
-cid() { jq -r --arg n "$1" '.[] | select(.name == $n) | .clientId' <<<"$ids"; }
-
-assign() { # subscription principalId purpose roles...
-  local sub=$1 principal=$2 purpose=$3; shift 3
-  local roles; roles=$(printf '%s\n' "$@" | jq -R . | jq -s -c .)
-  az account set --subscription "$sub"
-  az deployment sub create --location "$OPSAGENT_LOCATION" \
-    --name "opsagent-ra-$(echo "$principal$purpose" | sha1sum | cut -c1-8)" \
-    --template-file infra/bootstrap/role-assignments.bicep \
-    --parameters principalId="$principal" purpose="$purpose" roles="$roles" --output none
-}
-
-echo "== role assignments"
-for sub in "$AGENT_LZ_SUBSCRIPTION_ID" "$SANDBOX_SUBSCRIPTION_ID"; do
-  assign "$sub" "$(pid id-deploy-opsagent)" "Deploy Ops Agent LZ and sandbox guardrails" \
-    Contributor "Role Based Access Control Administrator"
-done
-assign "$PILOT_DEV_SUBSCRIPTION_ID" "$(pid id-deploy-dev)" "Deploy pilot workload to dev" \
-  Contributor "Role Based Access Control Administrator"
-
+: "${AZURE_SUBSCRIPTION_ID:?set AZURE_SUBSCRIPTION_ID}"
+export OPSAGENT_LOCATION=${OPSAGENT_LOCATION:-canadacentral}
+az account set --subscription "$AZURE_SUBSCRIPTION_ID"
 tenant=$(az account show --query tenantId -o tsv)
+me=$(az ad signed-in-user show --query id -o tsv)
+export OPSAGENT_OWNER=${OPSAGENT_OWNER:-$(az ad signed-in-user show --query userPrincipalName -o tsv)}
+export OPSAGENT_ADMIN_PRINCIPAL_ID=$me
+
+echo "== agent app registration (sp-opsagent-local)"
+app_id=$(az ad app list --display-name sp-opsagent-local --query "[0].appId" -o tsv)
+mkdir -p local/secrets
+chmod 700 local/secrets
+if [[ -z "$app_id" ]]; then
+  # --create-cert writes a PEM with the private key; no client secret is created.
+  out=$(az ad sp create-for-rbac --name sp-opsagent-local --create-cert --years 1 -o json)
+  app_id=$(jq -r .appId <<<"$out")
+  mv "$(jq -r .fileWithCertAndPrivateKey <<<"$out")" local/secrets/sp-opsagent-local.pem
+  chmod 600 local/secrets/sp-opsagent-local.pem
+fi
+agent_oid=$(az ad sp show --id "$app_id" --query id -o tsv)
+export OPSAGENT_AGENT_PRINCIPAL_ID=$agent_oid
+
+echo "== bootstrap deployment"
+outputs=$(az deployment sub create --location "$OPSAGENT_LOCATION" --name opsagent-bootstrap \
+  --template-file infra/bootstrap/main.bicep --parameters infra/bootstrap/main.bicepparam \
+  --query properties.outputs -o json)
+
+cid() { jq -r --arg n "$1" '.identities.value[] | select(.name == $n) | .clientId' <<<"$outputs"; }
+
 cat <<OUT
 
-Bootstrap done. Set these GitHub environment variables (scripts/bootstrap-github.sh can do it):
+Bootstrap done.
 
-  environment "opsagent":
-    AZURE_CLIENT_ID=$(cid id-deploy-opsagent)
-    AZURE_TENANT_ID=$tenant
-    AZURE_SUBSCRIPTION_ID=$AGENT_LZ_SUBSCRIPTION_ID
-    OPSAGENT_SANDBOX_SUBSCRIPTION_ID=$SANDBOX_SUBSCRIPTION_ID
-  environment "dev":
-    AZURE_CLIENT_ID=$(cid id-deploy-dev)
-    AZURE_TENANT_ID=$tenant
-    AZURE_SUBSCRIPTION_ID=$PILOT_DEV_SUBSCRIPTION_ID
+Agent (local): AZURE_CLIENT_ID=$app_id AZURE_TENANT_ID=$tenant
+  certificate: local/secrets/sp-opsagent-local.pem (scripts/local-env.sh wires it into local/.env)
 
-After the first agent-lz deploy, give id-opsagent read access to the pilot subscriptions:
-  for each pilot subscription: role-assignments.bicep with roles
-  ["Reader", "43d0d8ad-25c7-4714-9337-8ba259a9fe05"]  (Monitoring Reader)
+GitHub repository variables:
+  AZURE_TENANT_ID=$tenant
+  AZURE_SUBSCRIPTION_ID=$AZURE_SUBSCRIPTION_ID
+  OPSAGENT_LOCATION=$OPSAGENT_LOCATION
+  OPSAGENT_OWNER=$OPSAGENT_OWNER
+
+GitHub environment variable AZURE_CLIENT_ID:
+  vend          $(cid id-vend)
+  opsagent      $(cid id-deploy-opsagent)
+  sandbox       $(cid id-deploy-opsagent)
+  refapi-dev    $(cid id-deploy-refapi-dev)
+  refapi-test   $(cid id-deploy-refapi-test)
+  refapi-prod   $(cid id-deploy-refapi-prod)
+
+Set them all with:
+  BOOTSTRAP_OUTPUTS='$(jq -c . <<<"$outputs")' \\
+  AZURE_TENANT_ID=$tenant AZURE_SUBSCRIPTION_ID=$AZURE_SUBSCRIPTION_ID \\
+  OPSAGENT_LOCATION=$OPSAGENT_LOCATION OPSAGENT_OWNER=$OPSAGENT_OWNER \\
+  scripts/bootstrap-github.sh
 OUT

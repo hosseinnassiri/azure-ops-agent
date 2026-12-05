@@ -1,0 +1,53 @@
+name: deploy-governance
+
+# Subscription governance (Azure Policy assignments and budgets) as the subscription stack
+# stk-governance, deployed by id-vend. Skips until vars.AZURE_CLIENT_ID is set on "vend".
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [infra/governance/**]
+  pull_request:
+    paths: [infra/governance/**]
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: deploy-governance
+  cancel-in-progress: false
+
+env:
+  OPSAGENT_LOCATION: ${{ vars.OPSAGENT_LOCATION }}
+  OPSAGENT_SUBSCRIPTION_BUDGET: ${{ vars.OPSAGENT_SUBSCRIPTION_BUDGET }}
+  OPSAGENT_SANDBOX_BUDGET: ${{ vars.OPSAGENT_SANDBOX_BUDGET }}
+  OPSAGENT_BUDGET_EMAILS: ${{ vars.OPSAGENT_BUDGET_EMAILS }}
+  OPSAGENT_BUDGET_START: ${{ vars.OPSAGENT_BUDGET_START }}
+
+jobs:
+  governance:
+    if: vars.AZURE_SUBSCRIPTION_ID != ''
+    runs-on: ubuntu-latest
+    environment: vend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: What-if
+        run: |
+          az deployment sub what-if --location "$OPSAGENT_LOCATION" \
+            --name "governance-${{ github.run_id }}" \
+            --template-file infra/governance/main.bicep \
+            --parameters infra/governance/main.bicepparam
+      - name: Deploy stack
+        if: github.event_name != 'pull_request'
+        run: |
+          az stack sub create --name stk-governance --location "$OPSAGENT_LOCATION" \
+            --template-file infra/governance/main.bicep \
+            --parameters infra/governance/main.bicepparam \
+            --action-on-unmanage detachAll --deny-settings-mode none --yes --output none

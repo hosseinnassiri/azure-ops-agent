@@ -20,9 +20,13 @@ workspace_tools := {"write_file", "edit_file", "sandbox_exec"}
 # GitHub writes; real environments change only after merge, through the pipeline.
 github_tools := {"open_pull_request", "upsert_issue"}
 
-approval_tools := {"open_pull_request", "delete_resource", "delete_stack", "new_subscription"}
+# Moves a merged change to the next environment (FR-14, FR-16).
+promotion_tools := {"promote"}
 
-known_tools := ((read_only_tools | workspace_tools) | github_tools) | {"sandbox_deploy"}
+# Always pause for a human, whatever the environment.
+approval_tools := {"delete_resource", "delete_stack"}
+
+known_tools := ((((read_only_tools | workspace_tools) | github_tools) | promotion_tools) | approval_tools) | {"sandbox_deploy"}
 
 env := input.target.environment
 
@@ -51,18 +55,22 @@ denies contains "token budget for this run is spent" if {
 	input.context.tokens_used >= input.context.token_budget
 }
 
-denies contains "pull requests to prod are blocked in the POC" if {
-	input.tool.name == "open_pull_request"
-	env == "prod"
-}
+gate := data.opsagent_config.environment_gates[env]
 
-denies contains "pull requests to test are blocked in the POC" if {
-	input.tool.name == "open_pull_request"
-	env == "test"
+denies contains msg if {
+	input.tool.name in promotion_tools
+	not gate
+	msg := sprintf("environment '%s' has no promotion gate in config", [env])
 }
 
 requires_approval if {
 	input.tool.name in approval_tools
+	not input.context.approved
+}
+
+requires_approval if {
+	input.tool.name in promotion_tools
+	gate == "approval"
 	not input.context.approved
 }
 

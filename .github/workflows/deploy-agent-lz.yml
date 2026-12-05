@@ -1,20 +1,16 @@
 name: deploy-agent-lz
 
-# Deploys the agent landing zone and the sandbox guardrails as Deployment Stacks.
-# Skips until the bootstrap is done (vars.AZURE_CLIENT_ID set on the "opsagent" environment).
+# The agent's Azure pieces in rg-opsagent (Key Vault, Service Bus queue, Foundry, Log
+# Analytics) as the stack stk-opsagent. Skips until the bootstrap is done
+# (vars.AZURE_CLIENT_ID set on the "opsagent" environment).
 
 on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths:
-      - infra/agent-lz/**
-      - infra/sandbox/**
-      - scripts/sandbox-cleanup.sh
+    paths: [infra/agent-lz/**]
   pull_request:
-    paths:
-      - infra/agent-lz/**
-      - infra/sandbox/**
+    paths: [infra/agent-lz/**]
 
 permissions:
   contents: read
@@ -24,80 +20,15 @@ concurrency:
   group: deploy-agent-lz
   cancel-in-progress: false
 
-env:
-  OPSAGENT_LOCATION: ${{ vars.OPSAGENT_LOCATION }}
-  OPSAGENT_VNET_PREFIX: ${{ vars.OPSAGENT_VNET_PREFIX }}
-  OPSAGENT_HUB_VNET_ID: ${{ vars.OPSAGENT_HUB_VNET_ID }}
-  OPSAGENT_SANDBOX_SUBSCRIPTION_ID: ${{ vars.OPSAGENT_SANDBOX_SUBSCRIPTION_ID }}
-  OPSAGENT_PG_ADMIN_GROUP_ID: ${{ vars.OPSAGENT_PG_ADMIN_GROUP_ID }}
-  OPSAGENT_PG_ADMIN_GROUP_NAME: ${{ vars.OPSAGENT_PG_ADMIN_GROUP_NAME }}
-  OPSAGENT_OWNER: ${{ vars.OPSAGENT_OWNER }}
-  OPSAGENT_COST_CENTER: ${{ vars.OPSAGENT_COST_CENTER }}
-
 jobs:
-  agent-lz:
-    if: vars.AZURE_CLIENT_ID != ''
-    runs-on: ubuntu-latest
-    environment: opsagent
-    outputs:
-      agent_principal_id: ${{ steps.out.outputs.agent_principal_id }}
-      sandbox_principal_id: ${{ steps.out.outputs.sandbox_principal_id }}
-    env:
-      PG_ADMIN_PASSWORD: ${{ secrets.PG_ADMIN_PASSWORD }}
-      NEO4J_PASSWORD: ${{ secrets.NEO4J_PASSWORD }}
-      LANGFUSE_NEXTAUTH_SECRET: ${{ secrets.LANGFUSE_NEXTAUTH_SECRET }}
-      LANGFUSE_SALT: ${{ secrets.LANGFUSE_SALT }}
-      LANGFUSE_ENCRYPTION_KEY: ${{ secrets.LANGFUSE_ENCRYPTION_KEY }}
-      CLICKHOUSE_PASSWORD: ${{ secrets.CLICKHOUSE_PASSWORD }}
-      REDIS_PASSWORD: ${{ secrets.REDIS_PASSWORD }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: azure/login@v2
-        with:
-          client-id: ${{ vars.AZURE_CLIENT_ID }}
-          tenant-id: ${{ vars.AZURE_TENANT_ID }}
-          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
-      - name: What-if
-        run: |
-          az deployment sub what-if --location "$OPSAGENT_LOCATION" \
-            --name "opsagent-lz-${{ github.run_id }}" \
-            --template-file infra/agent-lz/main.bicep \
-            --parameters infra/agent-lz/main.poc.bicepparam
-      - name: Deploy stack
-        if: github.event_name != 'pull_request'
-        run: |
-          az stack sub create --name stk-opsagent-poc --location "$OPSAGENT_LOCATION" \
-            --template-file infra/agent-lz/main.bicep \
-            --parameters infra/agent-lz/main.poc.bicepparam \
-            --action-on-unmanage detachAll --deny-settings-mode none --yes
-      - id: out
-        if: github.event_name != 'pull_request'
-        run: |
-          outputs=$(az stack sub show --name stk-opsagent-poc --query outputs -o json)
-          echo "agent_principal_id=$(jq -r .agentIdentityPrincipalId.value <<<"$outputs")" >> "$GITHUB_OUTPUT"
-          echo "sandbox_principal_id=$(jq -r .sandboxIdentityPrincipalId.value <<<"$outputs")" >> "$GITHUB_OUTPUT"
-
-  sandbox:
-    needs: agent-lz
-    if: github.event_name != 'pull_request' && vars.AZURE_CLIENT_ID != ''
-    runs-on: ubuntu-latest
-    environment: opsagent
-    env:
-      OPSAGENT_AGENT_PRINCIPAL_ID: ${{ needs.agent-lz.outputs.agent_principal_id }}
-      OPSAGENT_SBX_PRINCIPAL_ID: ${{ needs.agent-lz.outputs.sandbox_principal_id }}
-      OPSAGENT_SANDBOX_BUDGET: ${{ vars.OPSAGENT_SANDBOX_BUDGET }}
-      OPSAGENT_BUDGET_EMAILS: ${{ vars.OPSAGENT_BUDGET_EMAILS }}
-      OPSAGENT_BUDGET_START: ${{ vars.OPSAGENT_BUDGET_START }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: azure/login@v2
-        with:
-          client-id: ${{ vars.AZURE_CLIENT_ID }}
-          tenant-id: ${{ vars.AZURE_TENANT_ID }}
-          subscription-id: ${{ vars.OPSAGENT_SANDBOX_SUBSCRIPTION_ID }}
-      - name: Deploy sandbox guardrails stack
-        run: |
-          az stack sub create --name stk-opsagent-sandbox --location "$OPSAGENT_LOCATION" \
-            --template-file infra/sandbox/main.bicep \
-            --parameters infra/sandbox/main.bicepparam \
-            --action-on-unmanage detachAll --deny-settings-mode none --yes
+  opsagent:
+    # Repo-level variable, set once the bootstrap has run.
+    if: vars.AZURE_SUBSCRIPTION_ID != ''
+    uses: ./.github/workflows/deploy-rg-stack.yml
+    with:
+      environment: opsagent
+      resource-group: rg-opsagent
+      stack: stk-opsagent
+      template: infra/agent-lz/main.bicep
+      parameters: infra/agent-lz/main.bicepparam
+      plan-only: ${{ github.event_name == 'pull_request' }}

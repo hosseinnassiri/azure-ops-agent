@@ -1,7 +1,7 @@
 name: estate_analyst
 description: >
-  Answers "what exists and what depends on what" for the pilot workload and the platform
-  hub, using the estate graph and Resource Graph. Read-only.
+  Answers "what exists and what depends on what" across the POC subscription
+  (agent, sandbox and workload resource groups), using the estate graph and Resource Graph. Read-only.
 model_role: subagent_default
 prompt: prompts/estate_analyst.md
 tools: [graph_query, impact_of, resource_graph_query, log_query]

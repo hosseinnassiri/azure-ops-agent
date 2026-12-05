@@ -1,14 +1,20 @@
 """Runtime settings, loaded from environment variables prefixed ``OPSAGENT_``.
 
-Values that are still open decisions in the POC plan (region, pilot workload, budgets)
-are explicit settings with ``None`` defaults so nothing silently assumes an answer.
+Values that are still open decisions in the POC plan are explicit settings with ``None``
+defaults so nothing silently assumes an answer.
+
+Locally, values come from the environment and from ``local/.env`` (written by
+``scripts/local-env.sh``), so the agent and the Docker Compose stack share one file.
 """
 
 from enum import StrEnum
 from functools import lru_cache
 
-from pydantic import Field, HttpUrl
+from pydantic import Field, HttpUrl, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# Read by every settings class. Later files win; real environment variables win over both.
+ENV_FILES = ("local/.env", ".env")
 
 
 class ModelRole(StrEnum):
@@ -21,17 +27,21 @@ class ModelRole(StrEnum):
 
 
 class ModelSettings(BaseSettings):
-    """Model identifiers per role, in ``provider:model`` form for ``init_chat_model``.
+    """Model identifiers per role, in ``provider:deployment`` form.
 
-    Defaults are placeholders: pick the Microsoft Foundry deployments once quota is granted.
+    Defaults match the Foundry deployments in ``infra/agent-lz/main.bicepparam`` (Global
+    Standard, Canada Central). Which model serves which role is still an open decision.
     """
 
-    model_config = SettingsConfigDict(env_prefix="OPSAGENT_MODEL_", extra="ignore")
+    model_config = SettingsConfigDict(
+        env_prefix="OPSAGENT_MODEL_", env_file=ENV_FILES, extra="ignore"
+    )
 
-    orchestrator: str = "azure_ai:<strong-model>"
-    strong: str = "azure_ai:<strong-model>"
-    subagent_default: str = "azure_ai:<efficient-model>"
-    cheap: str = "azure_ai:<cheap-model>"
+    orchestrator: str = "azure_openai:gpt-5.4"
+    strong: str = "azure_openai:gpt-5.4"
+    subagent_default: str = "azure_openai:gpt-5.4-mini"
+    cheap: str = "azure_openai:gpt-5.4-mini"
+    embedding: str = "azure_openai:text-embedding-3-small"
 
     def for_role(self, role: ModelRole) -> str:
         return str(getattr(self, role.value))
@@ -40,29 +50,47 @@ class ModelSettings(BaseSettings):
 class BudgetSettings(BaseSettings):
     """Token budgets per run kind (NFR: cost, LLM)."""
 
-    model_config = SettingsConfigDict(env_prefix="OPSAGENT_BUDGET_", extra="ignore")
+    model_config = SettingsConfigDict(
+        env_prefix="OPSAGENT_BUDGET_", env_file=ENV_FILES, extra="ignore"
+    )
 
-    change_run_tokens: int = Field(default=2_000_000, gt=0)
-    qa_run_tokens: int = Field(default=300_000, gt=0)
+    # Lower than the target design: Foundry tokens are the largest variable cost on the
+    # 50 a month credit.
+    change_run_tokens: int = Field(default=1_000_000, gt=0)
+    qa_run_tokens: int = Field(default=200_000, gt=0)
 
 
 class Settings(BaseSettings):
     """Top-level settings for every Ops Agent process."""
 
     model_config = SettingsConfigDict(
-        env_prefix="OPSAGENT_", env_nested_delimiter="__", extra="ignore"
+        env_prefix="OPSAGENT_", env_nested_delimiter="__", env_file=ENV_FILES, extra="ignore"
     )
 
     # Open decisions: leave unset until decided (see docs/open-decisions.md).
     region: str | None = None
     pilot_workload: str | None = None
 
+    # Azure: one subscription; resource groups stand in for landing zones.
+    subscription_id: str | None = Field(default=None, validation_alias="AZURE_SUBSCRIPTION_ID")
+    sandbox_resource_group: str = "rg-sandbox"
+    sandbox_ttl_minutes: int = Field(default=60, gt=0)
+    foundry_endpoint: HttpUrl | None = None
+    servicebus_namespace: str | None = None
+    servicebus_queue: str = "agent-triggers"
+    keyvault_uri: HttpUrl | None = None
+    log_analytics_workspace_id: str | None = None
+
     agent_config_dir: str = "agent-config"
     scratch_dir: str = ".scratch"
     large_output_tokens: int = Field(default=20_000, gt=0)
 
+    # Local stack (local/docker-compose.yml).
     opa_url: HttpUrl = HttpUrl("http://localhost:8181")
+    postgres_uri: SecretStr | None = None
     neo4j_uri: str = "bolt://localhost:7687"
+    neo4j_user: str = "neo4j"
+    neo4j_password: SecretStr | None = None
     langfuse_host: HttpUrl | None = None
     tracing_backend: str = Field(default="none", pattern="^(none|langfuse|langsmith)$")
 

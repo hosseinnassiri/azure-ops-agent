@@ -1,0 +1,102 @@
+name: deploy-rg-stack
+
+# Reusable: what-if, OPA check on the what-if, then (unless plan-only) deploy a
+# resource-group Deployment Stack and run the post-deploy check. Used by deploy-agent-lz and
+# deploy-refapi. Login is GitHub OIDC with the environment's deploy identity.
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        description: GitHub environment (holds AZURE_CLIENT_ID for its deploy identity)
+        type: string
+        required: true
+      resource-group:
+        type: string
+        required: true
+      stack:
+        type: string
+        required: true
+      template:
+        type: string
+        required: true
+      parameters:
+        type: string
+        required: true
+      plan-only:
+        description: Stop after what-if and the policy check (pull requests)
+        type: boolean
+        default: false
+      smoke-url-output:
+        description: Name of a template output holding a URL that must answer after deploy
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  OPA_VERSION: 1.23.0
+  OPSAGENT_LOCATION: ${{ vars.OPSAGENT_LOCATION }}
+  OPSAGENT_OWNER: ${{ vars.OPSAGENT_OWNER }}
+  OPSAGENT_COST_CENTER: ${{ vars.OPSAGENT_COST_CENTER }}
+
+jobs:
+  stack:
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: open-policy-agent/setup-opa@v2
+        with:
+          version: ${{ env.OPA_VERSION }}
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: What-if
+        run: |
+          az deployment group what-if --resource-group "${{ inputs.resource-group }}" \
+            --name "${{ inputs.stack }}-${{ github.run_id }}" \
+            --template-file "${{ inputs.template }}" --parameters "${{ inputs.parameters }}" \
+            --no-pretty-print > whatif.json
+          jq -r '.changes[] | "\(.changeType)\t\(.resourceId)"' whatif.json | sort | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Policy check on what-if
+        run: |
+          labels='{}'
+          if [[ "${{ contains(github.event.pull_request.labels.*.name, 'allow-delete') }}" == "true" ]]; then
+            labels='{"opsagent_change_labels": {"allow-delete": true}}'
+          fi
+          echo "$labels" > labels.json
+          denies=$(opa eval --format raw -d policies/rego -d policies/data -d labels.json -i whatif.json \
+            'concat("\n", sort([m | some m in data.opsagent.change.deny]))')
+          if [[ -n "$denies" ]]; then echo "$denies"; exit 1; fi
+          echo "what-if passes policy"
+      - name: Deploy stack
+        if: ${{ !inputs.plan-only }}
+        run: |
+          az stack group create --resource-group "${{ inputs.resource-group }}" \
+            --name "${{ inputs.stack }}" \
+            --template-file "${{ inputs.template }}" --parameters "${{ inputs.parameters }}" \
+            --action-on-unmanage detachAll --deny-settings-mode none --yes --output none
+      - name: Post-deploy check
+        if: ${{ !inputs.plan-only }}
+        # M0: zero-change what-if (no drift right after deploy) and an optional HTTP smoke test.
+        # M5 adds alerts, Resource Health and automatic rollback to the previous stack version.
+        run: |
+          az deployment group what-if --resource-group "${{ inputs.resource-group }}" \
+            --name "${{ inputs.stack }}-check-${{ github.run_id }}" \
+            --template-file "${{ inputs.template }}" --parameters "${{ inputs.parameters }}" \
+            --no-pretty-print > after.json
+          drift=$(jq '[.changes[] | select(.changeType == "Create" or .changeType == "Delete")] | length' after.json)
+          echo "resources still to create or delete after deploy: $drift"
+          if (( drift > 0 )); then exit 1; fi
+          if [[ -n "${{ inputs.smoke-url-output }}" ]]; then
+            url=$(az stack group show --resource-group "${{ inputs.resource-group }}" --name "${{ inputs.stack }}" \
+              --query "outputs.${{ inputs.smoke-url-output }}.value" -o tsv)
+            echo "smoke test: $url"
+            # Scale-to-zero apps need a cold start; retry for up to 2 minutes.
+            curl --fail --silent --show-error --retry 12 --retry-delay 10 --retry-all-errors -o /dev/null "$url"
+          fi
