@@ -1,13 +1,20 @@
 # Workloads
 
-Workload Bicep the agent owns, one folder per workload, deployed as one subscription-scope
-Deployment Stack per environment (`stk-<workload>-<env>`).
+Workload Bicep the agent owns, one folder per workload. Each environment is its own resource
+group, `rg-<workload>-<env>`, holding one resource-group Deployment Stack, `stk-<workload>-<env>`,
+deployed by that environment's identity `id-deploy-<workload>-<env>` (Contributor on that group
+only).
 
 ```
 workloads/<workload>/
   main.bicep          # AVM modules only (policies/rego/opsagent/change/avm_only.rego)
   dev.bicepparam      # one params file per environment
   test.bicepparam
+  prod.bicepparam
 ```
 
-`pilot/` holds the POC pilot, the **refapi** reference workload. See `pilot/README.md`.
+Resource groups, deploy identities, app identities and role assignments are created by vending
+(today `infra/bootstrap`, from M4 `infra/vending`), not by the workload template, so a workload
+deploy never needs rights to assign roles.
+
+`refapi/` is the POC's reference workload. See `refapi/README.md`.

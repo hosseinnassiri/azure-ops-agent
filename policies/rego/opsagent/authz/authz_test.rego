@@ -29,22 +29,41 @@ test_sandbox_deploy_only_in_sandbox if {
 	not d.allow
 }
 
-test_pr_to_dev_needs_approval if {
-	d := authz.decision with input as call("open_pull_request", "dev")
+test_pull_requests_run_without_approval if {
+	every env in ["dev", "test", "prod"] {
+		d := authz.decision with input as call("open_pull_request", env)
+		d.allow
+		not d.requires_approval
+	}
+}
+
+test_promotion_to_dev_and_test_is_automatic if {
+	every env in ["dev", "test"] {
+		d := authz.decision with input as call("promote", env)
+		d.allow
+		not d.requires_approval
+	}
+}
+
+test_promotion_to_prod_needs_approval if {
+	d := authz.decision with input as call("promote", "prod")
 	d.allow
 	d.requires_approval
+	inp := json.patch(call("promote", "prod"), [{"op": "replace", "path": "/context/approved", "value": true}])
+	not authz.decision.requires_approval with input as inp
 }
 
-test_approved_pr_runs if {
-	inp := json.patch(call("open_pull_request", "dev"), [{"op": "replace", "path": "/context/approved", "value": true}])
-	d := authz.decision with input as inp
-	d.allow
-	not d.requires_approval
+test_promotion_to_unknown_environment_denied if {
+	d := authz.decision with input as call("promote", "staging")
+	not d.allow
+	d.reasons == ["environment 'staging' has no promotion gate in config"]
 }
 
-test_pr_to_test_and_prod_blocked_in_poc if {
-	every env in ["test", "prod"] {
-		not authz.decision.allow with input as call("open_pull_request", env)
+test_deletes_always_need_approval if {
+	every env in ["sandbox", "dev"] {
+		d := authz.decision with input as call("delete_stack", env)
+		d.allow
+		d.requires_approval
 	}
 }
 

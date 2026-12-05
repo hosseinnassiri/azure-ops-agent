@@ -3,7 +3,10 @@
 Ops Agent is a deep agent (Python, uv, LangChain/deepagents) that provisions, operates and
 maintains Azure workload landing zones. Bicep with Azure Verified Modules is the only IaC,
 deployed as Deployment Stacks by GitHub Actions with OIDC. The agent reads everywhere,
-writes only to a sandbox subscription and to Git, and every real change goes through a PR.
+writes only to its sandbox resource group and to Git, and every real change goes through a PR.
+
+POC shape (decided 2026-12-05): one Azure subscription with resource groups as landing zones,
+and the agent running locally (uv + Docker Compose) against Azure targets.
 
 Design: [architecture](https://claude.ai/artifact/9Xo3oCqHyrJgX53HNcDtNL) and
 [POC spec and plan](https://claude.ai/artifact/E13L6XTX74ftCGzLbME5ji).
@@ -20,16 +23,18 @@ together. They can be split later without changing their contents.
 | `packages/` | uv workspace: `core`, `policy`, `tools`, `agent`, `api`, `cli` |
 | `agent-config/` | Prompts, subagent definitions, skills, AGENTS.md conventions, eval sets |
 | `policies/` | OPA Rego: `opsagent.authz` (tool calls) and `opsagent.change` (Bicep and what-if), tests, exceptions |
-| `infra/agent-lz/` | Bicep (AVM) for the agent's own landing zone |
-| `infra/sandbox/` | Sandbox subscription guardrails: budget, sandbox identity rights |
-| `infra/bootstrap/` | One-time OIDC deploy identities and role assignments |
-| `workloads/` | Workload Bicep the agent owns: the `refapi` pilot reference workload |
-| `scripts/` | Bootstrap, Bicep checks, sandbox TTL cleanup |
+| `infra/bootstrap/` | One-time: resource groups, OIDC deploy identities, role assignments |
+| `infra/governance/` | Subscription Azure Policy assignments and budgets |
+| `infra/agent-lz/` | `rg-opsagent`: Key Vault, Service Bus alert queue, Foundry models, Log Analytics |
+| `workloads/` | Workload Bicep the agent owns: the `refapi` reference workload (dev, test, prod) |
+| `local/` | Docker Compose: Postgres, Neo4j CE, OPA, Langfuse |
+| `scripts/` | Bootstrap, local env, Bicep checks, sandbox stack cleanup |
 | `.github/` | CI, deploy workflows, CODEOWNERS, PR and issue templates |
 
 ## Develop
 
 ```bash
+scripts/local-env.sh && docker compose -f local/docker-compose.yml --env-file local/.env up -d
 uv sync                     # Python 3.12, all workspace packages + dev tools
 uv run pytest --cov         # unit tests, coverage gate 70%
 uv run ruff check . && uv run ruff format --check . && uv run pyright
@@ -44,13 +49,13 @@ Tools: [uv](https://docs.astral.sh/uv/), [Bicep CLI](https://github.com/Azure/bi
 
 ## First deploy
 
-1. Pick the subscriptions (agent LZ, sandbox, refapi dev and test) and review the remaining
-   items in [docs/open-decisions.md](docs/open-decisions.md). Region: Canada Central.
-2. `scripts/bootstrap-azure.sh` (Azure admin): OIDC identities and role assignments.
-3. `scripts/bootstrap-github.sh` (repo admin): environments, labels, branch protection.
-4. Set the printed variables and the secrets listed in
-   [infra/README.md](infra/README.md) on the `opsagent` and `dev` environments.
-5. Run the `deploy-agent-lz` workflow, then `deploy-pilot`.
+1. `AZURE_SUBSCRIPTION_ID=<id> scripts/bootstrap-azure.sh` (you, as Owner): the agent's app
+   registration with a certificate, resource groups, deploy identities and role assignments.
+2. Run the command it prints, `scripts/bootstrap-github.sh`: environments (`vend`, `opsagent`,
+   `sandbox`, `refapi-dev`, `refapi-test`, `refapi-prod`), variables, labels, branch protection.
+3. Set `OPSAGENT_BUDGET_EMAILS` (repo variable), then run `deploy-governance`,
+   `deploy-agent-lz` and `deploy-refapi`.
+4. `scripts/local-env.sh` again to pull the Azure values into `local/.env`.
 
-Deploy workflows skip themselves until `AZURE_CLIENT_ID` is set, so CI stays green before
-the bootstrap.
+Deploy workflows skip themselves until the `AZURE_SUBSCRIPTION_ID` repo variable is set, so CI
+stays green before the bootstrap. Details in [infra/README.md](infra/README.md).

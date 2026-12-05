@@ -1,17 +1,12 @@
 #!/usr/bin/env bash
-# Delete expired sandbox resource groups and their Deployment Stacks (FR-13).
-# A group is expired when its name starts with rg-sbx- and its expiresAt tag (ISO 8601, UTC)
-# is in the past. Groups without a parseable expiresAt are left alone and reported.
-# Env: AZURE_CLIENT_ID (managed identity), SANDBOX_SUBSCRIPTION_ID. DRY_RUN=1 only reports.
+# Delete expired verification stacks in rg-sandbox (FR-13). Each verification run deploys
+# its own Deployment Stack, stk-sbx-<runId>, tagged expiresAt (ISO 8601, UTC). A stack whose
+# expiresAt is in the past is deleted with deleteAll, which removes every resource it
+# created. Stacks without a parseable expiresAt are reported and left alone.
+# Needs an az login with Contributor on the group. DRY_RUN=1 only reports.
 set -euo pipefail
 
-: "${SANDBOX_SUBSCRIPTION_ID:?SANDBOX_SUBSCRIPTION_ID is required}"
-
-if [[ -n "${AZURE_CLIENT_ID:-}" ]]; then
-  az login --identity --client-id "$AZURE_CLIENT_ID" --allow-no-subscriptions --output none
-fi
-az account set --subscription "$SANDBOX_SUBSCRIPTION_ID"
-
+rg=${SANDBOX_RESOURCE_GROUP:-rg-sandbox}
 now=$(date -u +%s)
 deleted=0
 
@@ -21,21 +16,13 @@ while IFS=$'\t' read -r name expires; do
     echo "skip $name: expiresAt '$expires' is not a valid timestamp"
     continue
   fi
-  if (( exp > now )); then
-    continue
-  fi
+  (( exp > now )) && continue
   echo "expired: $name (expiresAt $expires)"
-  if [[ "${DRY_RUN:-0}" == "1" ]]; then
-    continue
-  fi
-  for stack in $(az stack group list --resource-group "$name" --query "[].name" -o tsv); do
-    az stack group delete --resource-group "$name" --name "$stack" \
-      --action-on-unmanage deleteAll --yes --output none
-  done
-  az group delete --name "$name" --yes --no-wait
+  [[ "${DRY_RUN:-0}" == "1" ]] && continue
+  az stack group delete --resource-group "$rg" --name "$name" \
+    --action-on-unmanage deleteAll --yes --output none
   deleted=$((deleted + 1))
-done < <(az group list \
-  --query "[?starts_with(name, 'rg-sbx-') && tags.expiresAt != null].[name, tags.expiresAt]" \
-  -o tsv)
+done < <(az stack group list --resource-group "$rg" \
+  --query "[?starts_with(name, 'stk-sbx-')].[name, tags.expiresAt || 'missing']" -o tsv)
 
-echo "cleanup done: $deleted group(s) deleted"
+echo "cleanup done: $deleted stack(s) deleted in $rg"

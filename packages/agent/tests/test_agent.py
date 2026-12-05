@@ -78,4 +78,4 @@ def test_create_orchestrator_compiles_with_repo_config() -> None:
     cfg = load_agent_config(AGENT_CONFIG)
     graph = create_orchestrator(cfg, Settings(), model_for=_fake)
     assert graph is not None
-    assert INTERRUPT_ON["open_pull_request"] is True
+    assert INTERRUPT_ON == {"delete_resource": True, "delete_stack": True}

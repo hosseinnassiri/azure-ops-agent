@@ -1,9 +1,36 @@
-# Raw (non-AVM) Bicep resources allowed by exception (FR-11).
-# Each entry needs: type (lower case), reason, approvedBy, and optionally path (file the
-# resource is declared in). An agent PR that adds an entry needs human review.
+# Exceptions to the change rules. Each entry needs a reason and an approver. An agent PR that
+# adds or widens an entry needs human review (CODEOWNERS).
 opsagent_exceptions:
+  # Raw (non-AVM) Bicep resources allowed by exception (FR-11). Fields: type (lower case),
+  # reason, approvedBy, optional path (file the resource is declared in).
   raw_resources: []
   # - type: microsoft.example/widgets
-  #   path: workloads/pilot/main.bicep
+  #   path: workloads/refapi/main.bicep
   #   reason: No AVM module exists yet (tracked in Azure/bicep-registry-modules#1234)
   #   approvedBy: platform-team
+
+  # Resources allowed to keep public network access. Fields: type (lower case),
+  # resource_groups (names, lower case), reason, approvedBy, review_by.
+  public_endpoints:
+    - type: microsoft.keyvault/vaults
+      resource_groups: &poc_groups [rg-opsagent, rg-sandbox, rg-refapi-dev, rg-refapi-test, rg-refapi-prod]
+      reason: &poc_reason >-
+        POC on a Visual Studio subscription with 50 a month of credit: no NAT Gateway or private
+        endpoints. Entra ID auth only, local auth disabled where the service allows it.
+      approvedBy: hosseinnassiri
+      review_by: "2027-03-31"
+    - type: microsoft.sql/servers
+      resource_groups: *poc_groups
+      reason: *poc_reason
+      approvedBy: hosseinnassiri
+      review_by: "2027-03-31"
+    - type: microsoft.servicebus/namespaces
+      resource_groups: [rg-opsagent]
+      reason: Basic tier has no private endpoints; Entra ID auth only (SAS disabled).
+      approvedBy: hosseinnassiri
+      review_by: "2027-03-31"
+    - type: microsoft.cognitiveservices/accounts
+      resource_groups: [rg-opsagent]
+      reason: *poc_reason
+      approvedBy: hosseinnassiri
+      review_by: "2027-03-31"

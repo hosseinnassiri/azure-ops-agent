@@ -3,11 +3,10 @@ using 'main.bicep'
 param workloadName = 'refapi'
 param environmentName = 'dev'
 param location = readEnvironmentVariable('OPSAGENT_LOCATION', 'canadacentral')
-param vnetAddressPrefix = readEnvironmentVariable('REFAPI_VNET_PREFIX', '10.251.0.0/23') // OPEN: IPAM from the platform team
-param hubVirtualNetworkResourceId = readEnvironmentVariable('OPSAGENT_HUB_VNET_ID', '')
+param apiMinReplicas = 0
 param apiMaxReplicas = 2
 param tags = {
   owner: readEnvironmentVariable('OPSAGENT_OWNER', 'TBD') // OPEN: POC team
-  costCenter: readEnvironmentVariable('OPSAGENT_COST_CENTER', 'TBD')
+  costCenter: readEnvironmentVariable('OPSAGENT_COST_CENTER', 'poc')
   managedBy: 'bicep-stack'
 }

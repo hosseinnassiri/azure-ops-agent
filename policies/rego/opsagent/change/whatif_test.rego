@@ -34,6 +34,20 @@ test_public_access_is_denied if {
 	contains(m, "publicNetworkAccess")
 }
 
+test_public_access_excepted_by_type_and_group if {
+	exc := {"public_endpoints": [{"type": "microsoft.keyvault/vaults", "resource_groups": ["rg"]}]}
+	count(change.deny) == 0 with input as {"changes": [kv_change({"publicNetworkAccess": "Enabled"}, good_tags, "canadacentral")]}
+		with data.opsagent_exceptions as exc
+}
+
+test_public_access_exception_is_scoped_to_its_groups if {
+	exc := {"public_endpoints": [{"type": "microsoft.keyvault/vaults", "resource_groups": ["rg-other"]}]}
+	msgs := change.deny with input as {"changes": [kv_change({"publicNetworkAccess": "Enabled"}, good_tags, "canadacentral")]}
+		with data.opsagent_exceptions as exc
+	some m in msgs
+	contains(m, "publicNetworkAccess")
+}
+
 test_missing_public_access_is_denied if {
 	msgs := change.deny with input as {"changes": [kv_change({}, good_tags, "canadacentral")]}
 	some m in msgs
