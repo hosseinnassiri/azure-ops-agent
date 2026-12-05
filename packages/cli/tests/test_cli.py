@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import httpx
 import pytest
 from typer.testing import CliRunner
@@ -34,3 +36,18 @@ def test_version_shows_unset(monkeypatch: pytest.MonkeyPatch) -> None:
     result = runner.invoke(main.app, ["version"])
     assert result.exit_code == 0
     assert "region: (not set)" in result.output
+
+
+def test_graph_sync_needs_a_subscription(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("AZURE_SUBSCRIPTION_ID", raising=False)
+    result = runner.invoke(main.app, ["graph", "sync"])
+    assert result.exit_code == 2
+    assert "AZURE_SUBSCRIPTION_ID" in result.output
+
+
+def test_graph_help_lists_commands() -> None:
+    result = runner.invoke(main.app, ["graph", "--help"])
+    assert result.exit_code == 0
+    assert "migrate" in result.output
+    assert "sync" in result.output
