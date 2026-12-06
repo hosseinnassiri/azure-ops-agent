@@ -198,8 +198,10 @@ def test_landing_zone_pr_body_names_deploy_vending() -> None:
         whatif_summary="w",
         checks="k",
         sandbox_evidence="s",
-        landing_zone=True,
+        landing_zone="shop",
     )
+    assert "stk-lz-shop" in body
+    assert "target's parameter values" not in body
     assert "deploy-vending" in body
     assert "deploy-refapi" not in body
     assert "one human approval" in body
@@ -363,6 +365,7 @@ def test_landing_zone_dry_run_uses_the_vending_text(repo: Path) -> None:
         )
     )
     assert "deploy-vending" in out["body"]
+    assert "stk-lz-shop" in out["body"]
     assert "deploy-refapi" not in out["body"]
 
 

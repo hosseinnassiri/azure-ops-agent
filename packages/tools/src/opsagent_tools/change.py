@@ -38,7 +38,7 @@ PR_TEMPLATE = """\
 {changes}
 
 ## What-if summary
-Sandbox (rg-sandbox, with the target's parameter values):
+{whatif_scope}
 
 {whatif}
 
@@ -59,6 +59,11 @@ Sandbox (rg-sandbox, with the target's parameter values):
 {footer}
 """
 
+WORKLOAD_SCOPE = "Sandbox (rg-sandbox, with the target's parameter values):"
+LANDING_ZONE_SCOPE = (
+    "Sandbox (rg-sandbox): one environment's landing zone module with sandbox names. "
+    "The subscription what-if is posted on this PR by deploy-vending."
+)
 WORKLOAD_CHECK = "| What-if (dev, test) | posted on this PR by the deploy-refapi pipeline |"
 WORKLOAD_FOOTER = """\
 Opened by Ops Agent. Auto-merge is on: after the required checks pass, the pipeline deploys
@@ -74,7 +79,7 @@ LANDING_ZONE_CHECK = (
 LANDING_ZONE_FOOTER = """\
 Opened by Ops Agent. Landing zone request: after the checks pass and this merges,
 deploy-vending creates the resource groups, identities, roles, budgets and policy as
-stk-lz-<workload>, after one human approval, and posts its post-deploy check here."""
+stk-lz-{workload}, after one human approval, and posts its post-deploy check here."""
 
 
 @dataclass
@@ -117,11 +122,15 @@ def render_pr_body(
     whatif_summary: str,
     checks: str,
     sandbox_evidence: str,
-    landing_zone: bool = False,
+    landing_zone: str | None = None,
 ) -> str:
+    """``landing_zone`` is the workload name when the change is a landing zone request."""
     return PR_TEMPLATE.format(
+        whatif_scope=LANDING_ZONE_SCOPE if landing_zone else WORKLOAD_SCOPE,
         pipeline_check=LANDING_ZONE_CHECK if landing_zone else WORKLOAD_CHECK,
-        footer=LANDING_ZONE_FOOTER if landing_zone else WORKLOAD_FOOTER,
+        footer=LANDING_ZONE_FOOTER.format(workload=landing_zone)
+        if landing_zone
+        else WORKLOAD_FOOTER,
         intent=intent.strip(),
         changes=changes.strip(),
         whatif=whatif_summary.strip(),
@@ -225,7 +234,9 @@ def make_change_tools(execute: Exec, ctx: ChangeContext) -> list[BaseTool]:
             whatif_summary=whatif_summary,
             checks=checks,
             sandbox_evidence=sandbox_evidence,
-            landing_zone=any(p.endswith(LANDING_ZONE_SUFFIX) for p in actual),
+            landing_zone=next(
+                (p.split("/")[1] for p in actual if p.endswith(LANDING_ZONE_SUFFIX)), None
+            ),
         )
         if ctx.dry_run:
             ctx.opened.append("(dry run)")
