@@ -46,6 +46,17 @@ agent_oid=$(az ad sp show --id "$app_id" --query id -o tsv)
 export OPSAGENT_AGENT_PRINCIPAL_ID=$agent_oid
 
 echo "== bootstrap deployment"
+# GitHub's OIDC subject for this repo. With immutable subjects on (this repo) it is
+# repo:owner@<ownerId>/name@<repoId>; read it from GitHub so the federated credentials match.
+if command -v gh >/dev/null && gh auth status >/dev/null 2>&1; then
+  repo=${REPO:-$(gh repo view --json nameWithOwner -q .nameWithOwner)}
+  prefix=$(gh api "repos/$repo/actions/oidc/customization/sub" --jq '.sub_claim_prefix // empty' 2>/dev/null || true)
+  if [[ -z "$prefix" ]]; then
+    prefix=$(gh api "repos/$repo" --jq '"repo:\(.owner.login)@\(.owner.id)/\(.name)@\(.id)"')
+  fi
+  export OPSAGENT_GITHUB_SUBJECT_PREFIX=$prefix
+  echo "GitHub OIDC subject: $prefix:environment:<env>"
+fi
 outputs=$(az deployment sub create --location "$OPSAGENT_LOCATION" --name opsagent-bootstrap \
   --template-file infra/bootstrap/main.bicep --parameters infra/bootstrap/main.bicepparam \
   --query properties.outputs -o json)

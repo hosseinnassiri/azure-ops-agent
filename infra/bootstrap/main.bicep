@@ -31,6 +31,9 @@ param location string
 @description('GitHub owner/repo whose workflows may use the deploy identities.')
 param githubRepository string
 
+@description('Start of the GitHub OIDC subject. With immutable subjects on (the safer setting, on for this repo) GitHub sends repo:<owner>@<ownerId>/<repo>@<repoId>; scripts/bootstrap-azure.sh reads it from GitHub.')
+param githubSubjectPrefix string = 'repo:${githubRepository}'
+
 @description('Workloads and their environments. Each gets rg-<name>-<env>, a deploy identity and an app identity.')
 param workloads array = [
   { name: 'refapi', environments: ['dev', 'test', 'prod'] }
@@ -175,7 +178,7 @@ module deployIds 'br/public:avm/res/managed-identity/user-assigned-identity:0.6.
         for e in d.githubEnvironments: {
           name: 'github-${e}'
           issuer: 'https://token.actions.githubusercontent.com'
-          subject: 'repo:${githubRepository}:environment:${e}'
+          subject: '${githubSubjectPrefix}:environment:${e}'
           audiences: ['api://AzureADTokenExchange']
         }
       ]

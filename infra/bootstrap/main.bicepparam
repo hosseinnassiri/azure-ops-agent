@@ -2,6 +2,7 @@ using 'main.bicep'
 
 param location = readEnvironmentVariable('OPSAGENT_LOCATION', 'canadacentral')
 param githubRepository = 'hosseinnassiri/azure-ops-agent'
+param githubSubjectPrefix = readEnvironmentVariable('OPSAGENT_GITHUB_SUBJECT_PREFIX', 'repo:hosseinnassiri@18518616/azure-ops-agent@1478202621')
 param workloads = [
   { name: 'refapi', environments: ['dev', 'test', 'prod'] }
 ]
