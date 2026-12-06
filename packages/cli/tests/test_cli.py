@@ -1,9 +1,12 @@
+import io
+import sys
 from pathlib import Path
 
 import httpx
 import pytest
 from typer.testing import CliRunner
 
+import opsagent_cli
 from opsagent_cli import agent, main
 
 runner = CliRunner()
@@ -72,3 +75,12 @@ def test_ask_setup_error_is_one_line(monkeypatch: pytest.MonkeyPatch, tmp_path: 
     assert result.exit_code == 1
     assert "error: OPSAGENT_FOUNDRY_ENDPOINT is not set" in result.output
     assert "Traceback" not in result.output
+
+
+def test_stdout_is_utf8_even_on_a_legacy_code_page(monkeypatch: pytest.MonkeyPatch) -> None:
+    raw = io.BytesIO()
+    monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(raw, encoding="cp1252"))
+    opsagent_cli._utf8_stdio()  # pyright: ignore[reportPrivateUsage]
+    sys.stdout.write("Here\u2019s")
+    sys.stdout.flush()
+    assert raw.getvalue() == "Here\u2019s".encode()

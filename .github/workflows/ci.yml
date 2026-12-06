@@ -65,6 +65,37 @@ jobs:
           "$HOME/.local/bin/bicep" --version
       - name: Build, lint and policy-check (AVM only)
         run: ./scripts/check-bicep.sh
+      - name: Deploy paths (empty repo variables, providers, change policy on our templates)
+        run: ./scripts/ci/check-deploy-paths.sh
+
+  shell:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: ShellCheck (errors)
+        run: shellcheck --severity=error scripts/*.sh scripts/ci/*.sh local/postgres-init/*.sh
+
+  windows:
+    # The POC runs on a Windows machine in Git Bash; catch path, line-ending and console
+    # encoding problems here instead of during setup.
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - name: Preflight (offline)
+        run: bash scripts/doctor.sh --offline
+      - run: uv sync --locked
+      - name: CLI tests
+        run: uv run pytest packages/cli packages/core -q
+      - name: CLI starts and prints UTF-8
+        run: |
+          uv run opsagent --help > help.txt
+          grep -q "Ops Agent command line" help.txt
 
   psrule:
     # Report mode until the baseline is tuned on the real pilot (M0 task). Flip

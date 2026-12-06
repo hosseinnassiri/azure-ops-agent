@@ -25,6 +25,7 @@
 #   --with-refapi              also deploy the reference workload (dev, test; prod on approval)
 #   --skip-deploy              stop after step 4
 #   --no-ask                   skip the first agent question
+#   --check                    only run scripts/doctor.sh (read-only preflight) and stop
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -38,7 +39,8 @@ while [[ $# -gt 0 ]]; do
     --with-refapi) with_refapi=1; shift ;;
     --skip-deploy) skip_deploy=1; shift ;;
     --no-ask) ask=0; shift ;;
-    -h|--help) sed -n '2,29p' "$0"; exit 0 ;;
+    --check) exec bash scripts/doctor.sh ;;
+    -h|--help) sed -n '2,30p' "$0"; exit 0 ;;
     *) echo "unknown option $1" >&2; exit 2 ;;
   esac
 done
