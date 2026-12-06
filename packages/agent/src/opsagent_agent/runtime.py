@@ -51,7 +51,13 @@ def _postgres(settings: Settings, stack: ExitStack) -> tuple[Any, Any]:
         ConnectionPool(
             settings.postgres_uri.get_secret_value(),
             max_size=8,
-            kwargs={"autocommit": True, "prepare_threshold": 0, "row_factory": dict_row},
+            kwargs={
+                "autocommit": True,
+                "prepare_threshold": 0,
+                "row_factory": dict_row,
+                "connect_timeout": 5,
+            },
+            timeout=15,
         )
     )
     saver = PostgresSaver(cast(Any, pool))

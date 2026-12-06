@@ -35,7 +35,8 @@ def test_sends_spec_shaped_input_and_parses_decision() -> None:
     body = seen["body"]
     assert isinstance(body, dict)
     assert body["input"]["target"]["environment"] == "sandbox"
-    assert body["input"]["context"] == {"approved": False, "tokens_used": 0, "token_budget": None}
+    # None values are left out: OPA treats null as truthy, which broke the budget rule.
+    assert body["input"]["context"] == {"approved": False, "tokens_used": 0}
 
 
 def test_missing_result_raises() -> None:

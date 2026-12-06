@@ -4,6 +4,7 @@ import httpx
 import pytest
 from typer.testing import CliRunner
 
+from opsagent_agent.models import ModelConfigError
 from opsagent_cli import agent, main
 
 runner = CliRunner()
@@ -63,3 +64,15 @@ def test_answer_for_opa_and_hitl(monkeypatch: pytest.MonkeyPatch) -> None:
     assert hitl == {"decisions": [{"type": "approve"}, {"type": "approve"}]}
     rejected = agent.answer_for({"type": "approval"}, no_input=True)
     assert rejected["decision"] == "reject"
+
+
+def test_ask_setup_error_is_one_line(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    def broken(*_a: object, **_k: object) -> object:
+        raise ModelConfigError("OPSAGENT_FOUNDRY_ENDPOINT is not set")
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(agent, "open_runtime", broken)
+    result = runner.invoke(main.app, ["ask", "hi"])
+    assert result.exit_code == 1
+    assert "error: OPSAGENT_FOUNDRY_ENDPOINT is not set" in result.output
+    assert "Traceback" not in result.output

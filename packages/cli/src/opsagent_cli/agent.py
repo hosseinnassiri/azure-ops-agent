@@ -10,12 +10,14 @@ import os
 import uuid
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Annotated, Any, cast
+from typing import Annotated, Any, NoReturn, cast
 
 import typer
 from dotenv import load_dotenv
 from langgraph.types import Command
+from psycopg_pool import PoolTimeout
 
+from opsagent_agent.models import ModelConfigError
 from opsagent_agent.runtime import open_runtime
 from opsagent_core import Settings
 
@@ -25,6 +27,10 @@ ThreadOpt = Annotated[
 AutoReject = Annotated[
     bool, typer.Option("--no-input", help="Reject approvals instead of asking (scripts).")
 ]
+
+
+# Setup problems the user fixes by configuration: one line, no traceback.
+CLEAN_ERRORS = (ModelConfigError, PoolTimeout)
 
 
 def load_local_env(root: Path) -> None:
@@ -91,6 +97,11 @@ def run_turn(rt: Any, text: str, thread_id: str, settings: Settings, no_input: b
     return answer + (f"\n\ntrace: {url}" if url else "")
 
 
+def _fail(exc: Exception) -> NoReturn:
+    typer.secho(f"error: {exc}", fg=typer.colors.RED, err=True)
+    raise typer.Exit(code=1) from exc
+
+
 def _open(root: Path) -> tuple[Settings, Any]:
     load_local_env(root)
     settings = Settings()
@@ -104,26 +115,32 @@ def ask(
 ) -> None:
     """Ask the agent one question and print the answer."""
     root = Path(os.getcwd())
-    settings, cm = _open(root)
     thread_id = thread or str(uuid.uuid4())
-    with cm as rt:
-        for note in rt.notes:
-            typer.secho(f"note: {note}", fg=typer.colors.BRIGHT_BLACK, err=True)
-        typer.echo(run_turn(rt, question, thread_id, settings, no_input))
+    try:
+        settings, cm = _open(root)
+        with cm as rt:
+            for note in rt.notes:
+                typer.secho(f"note: {note}", fg=typer.colors.BRIGHT_BLACK, err=True)
+            typer.echo(run_turn(rt, question, thread_id, settings, no_input))
+    except CLEAN_ERRORS as exc:
+        _fail(exc)
     typer.secho(f"thread: {thread_id}", fg=typer.colors.BRIGHT_BLACK, err=True)
 
 
 def chat(thread: ThreadOpt = None) -> None:
     """Talk to the agent until you type exit."""
     root = Path(os.getcwd())
-    settings, cm = _open(root)
     thread_id = thread or str(uuid.uuid4())
-    with cm as rt:
-        for note in rt.notes:
-            typer.secho(f"note: {note}", fg=typer.colors.BRIGHT_BLACK, err=True)
-        typer.secho(f"thread {thread_id}. Type exit to leave.", fg=typer.colors.BRIGHT_BLACK)
-        while True:
-            text = typer.prompt("you", prompt_suffix="> ").strip()
-            if text.lower() in {"exit", "quit"}:
-                break
-            typer.echo(run_turn(rt, text, thread_id, settings, no_input=False))
+    try:
+        settings, cm = _open(root)
+        with cm as rt:
+            for note in rt.notes:
+                typer.secho(f"note: {note}", fg=typer.colors.BRIGHT_BLACK, err=True)
+            typer.secho(f"thread {thread_id}. Type exit to leave.", fg=typer.colors.BRIGHT_BLACK)
+            while True:
+                text = typer.prompt("you", prompt_suffix="> ").strip()
+                if text.lower() in {"exit", "quit"}:
+                    break
+                typer.echo(run_turn(rt, text, thread_id, settings, no_input=False))
+    except CLEAN_ERRORS as exc:
+        _fail(exc)

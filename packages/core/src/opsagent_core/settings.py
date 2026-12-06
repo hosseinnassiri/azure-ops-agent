@@ -87,9 +87,9 @@ class Settings(BaseSettings):
     large_output_tokens: int = Field(default=20_000, gt=0)
 
     # Local stack (local/docker-compose.yml).
-    opa_url: HttpUrl = HttpUrl("http://localhost:8181")
+    opa_url: HttpUrl = HttpUrl("http://127.0.0.1:8181")
     postgres_uri: SecretStr | None = None
-    neo4j_uri: str = "bolt://localhost:7687"
+    neo4j_uri: str = "bolt://127.0.0.1:7687"
     neo4j_user: str = "neo4j"
     neo4j_password: SecretStr | None = None
     langfuse_host: HttpUrl | None = None

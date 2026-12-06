@@ -51,7 +51,8 @@ denies contains "sandbox_deploy may only target the sandbox" if {
 }
 
 denies contains "token budget for this run is spent" if {
-	input.context.token_budget
+	# null (no budget) is truthy in Rego and sorts below numbers, so check the type.
+	is_number(input.context.token_budget)
 	input.context.tokens_used >= input.context.token_budget
 }
 

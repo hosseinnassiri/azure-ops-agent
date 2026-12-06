@@ -1242,6 +1242,7 @@ dependencies = [
     { name = "opsagent-agent" },
     { name = "opsagent-core" },
     { name = "opsagent-graph" },
+    { name = "psycopg-pool" },
     { name = "typer" },
 ]
 
@@ -1251,6 +1252,7 @@ requires-dist = [
     { name = "opsagent-agent", editable = "packages/agent" },
     { name = "opsagent-core", editable = "packages/core" },
     { name = "opsagent-graph", editable = "packages/graph" },
+    { name = "psycopg-pool", specifier = ">=3.2" },
     { name = "typer", specifier = ">=0.15" },
 ]
 
