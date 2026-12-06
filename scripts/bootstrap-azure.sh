@@ -14,6 +14,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+for tool in az jq; do
+  command -v "$tool" >/dev/null || { echo "missing $tool (Windows: winget install jqlang.jq, then a new Git Bash)" >&2; exit 1; }
+done
 : "${AZURE_SUBSCRIPTION_ID:?set AZURE_SUBSCRIPTION_ID}"
 export OPSAGENT_LOCATION=${OPSAGENT_LOCATION:-canadacentral}
 az account set --subscription "$AZURE_SUBSCRIPTION_ID"
@@ -64,9 +67,6 @@ GitHub environment variable AZURE_CLIENT_ID:
   refapi-test   $(cid id-deploy-refapi-test)
   refapi-prod   $(cid id-deploy-refapi-prod)
 
-Set them all with:
-  BOOTSTRAP_OUTPUTS='$(jq -c . <<<"$outputs")' \\
-  AZURE_TENANT_ID=$tenant AZURE_SUBSCRIPTION_ID=$AZURE_SUBSCRIPTION_ID \\
-  OPSAGENT_LOCATION=$OPSAGENT_LOCATION OPSAGENT_OWNER=$OPSAGENT_OWNER \\
-  scripts/bootstrap-github.sh
+Set them all with (reads the values above from Azure):
+  bash scripts/bootstrap-github.sh
 OUT
