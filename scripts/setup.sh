@@ -70,8 +70,13 @@ if ((${#missing[@]})); then
 fi
 docker info >/dev/null 2>&1 || die "Docker is not running (start Docker Desktop)"
 # A clone made before .gitattributes keeps CRLF scripts; bash and the Postgres init fail on them.
-if crlf=$(grep -l $'\r' scripts/*.sh local/postgres-init/*.sh 2>/dev/null) && [[ -n "$crlf" ]]; then
-  echo "Windows line endings in: $crlf" >&2
+# (Counted with tr: Git Bash's grep does not match a bare \r pattern reliably.)
+crlf=()
+for f in scripts/*.sh local/postgres-init/*.sh; do
+  if [[ $(tr -dc '\r' <"$f" | wc -c) -gt 0 ]]; then crlf+=("$f"); fi
+done
+if ((${#crlf[@]})); then
+  echo "Windows line endings in: ${crlf[*]}" >&2
   die "delete those files, then: git checkout -- scripts local/postgres-init"
 fi
 az account show >/dev/null 2>&1 || az login >/dev/null
