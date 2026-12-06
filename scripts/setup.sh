@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Recreate the whole POC from scratch, or finish a partial setup. Safe to re-run: every
 # step skips or updates what already exists. Run from the repo root in Git Bash (Windows),
-# or bash on macOS/Linux, as the subscription Owner.
+# or bash on macOS/Linux, as the subscription Owner. If `gh auth login` won't prompt in Git
+# Bash, run it once in PowerShell first. Each `uv run opsagent` call can take ~20 s to start
+# on Windows (Defender scans .venv); step 6 is slow, not stuck.
 #
 #   scripts/setup.sh --subscription "Visual Studio Professional Subscription" \
 #                    --budget-emails you@example.com
@@ -57,6 +59,11 @@ if ((${#missing[@]})); then
   exit 1
 fi
 docker info >/dev/null 2>&1 || die "Docker is not running (start Docker Desktop)"
+# A clone made before .gitattributes keeps CRLF scripts; bash and the Postgres init fail on them.
+if crlf=$(grep -l $'\r' scripts/*.sh local/postgres-init/*.sh 2>/dev/null) && [[ -n "$crlf" ]]; then
+  echo "Windows line endings in: $crlf" >&2
+  die "delete those files, then: git checkout -- scripts local/postgres-init"
+fi
 az account show >/dev/null 2>&1 || az login >/dev/null
 gh auth status >/dev/null 2>&1 || gh auth login
 if [[ -n "$subscription" ]]; then az account set --subscription "$subscription"; fi
@@ -90,12 +97,14 @@ fi
 
 # Starts a workflow on main and waits for it. Approval gates pause the run until you approve.
 run_workflow() {
-  local wf=$1 since id url
-  since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  local wf=$1 last id url
+  # The newest run id before we start; the new run is the first one above it (no clock skew).
+  last=$(gh run list --repo "$REPO" --workflow "$wf" --limit 1 --json databaseId -q '.[0].databaseId // 0')
   gh workflow run "$wf" --repo "$REPO" --ref main
+  id=
   for _ in $(seq 30); do
     id=$(gh run list --repo "$REPO" --workflow "$wf" --event workflow_dispatch --limit 5 \
-      --json databaseId,createdAt -q "[.[] | select(.createdAt >= \"$since\")][0].databaseId")
+      --json databaseId -q "[.[] | select(.databaseId > $last)][0].databaseId // empty")
     [[ -n "$id" ]] && break
     sleep 2
   done

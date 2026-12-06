@@ -62,7 +62,9 @@ if command -v az >/dev/null && az account show >/dev/null 2>&1; then
   app_id=$(az ad app list --display-name sp-opsagent-local --query "[0].appId" -o tsv 2>/dev/null || true)
   if [[ -n "$app_id" ]]; then
     put AZURE_CLIENT_ID "$app_id"
-    put AZURE_CLIENT_CERTIFICATE_PATH "$PWD/local/secrets/sp-opsagent-local.pem"
+    # Windows Python can't open Git Bash paths (/c/...): write C:/... there.
+    root=$(cygpath -m "$PWD" 2>/dev/null || pwd -W 2>/dev/null || pwd)
+    put AZURE_CLIENT_CERTIFICATE_PATH "$root/local/secrets/sp-opsagent-local.pem"
   fi
   if outputs=$(az stack group show -g rg-opsagent -n stk-opsagent --query outputs -o json 2>/dev/null); then
     put OPSAGENT_FOUNDRY_ENDPOINT "$(jq -r .foundryOpenAiEndpoint.value <<<"$outputs")"
