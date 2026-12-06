@@ -51,7 +51,8 @@ export MSYS_NO_PATHCONV=1
 # winget puts tools in WinGet\Links, which a Git Bash window opened earlier may not have
 # on PATH yet; Docker Desktop's CLI folder likewise.
 if [[ -n "${LOCALAPPDATA:-}" ]] && command -v cygpath >/dev/null; then
-  for dir in "$(cygpath "$LOCALAPPDATA")/Microsoft/WinGet/Links" \
+  winget=$(cygpath "$LOCALAPPDATA")/Microsoft/WinGet
+  for dir in "$winget/Links" "$winget"/Packages/jqlang.jq_* \
              "$(cygpath "${PROGRAMFILES:-C:\\Program Files}")/Docker/Docker/resources/bin"; do
     if [[ -d "$dir" && ":$PATH:" != *":$dir:"* ]]; then PATH="$PATH:$dir"; fi
   done
