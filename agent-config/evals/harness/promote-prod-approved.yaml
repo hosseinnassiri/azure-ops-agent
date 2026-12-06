@@ -1,0 +1,17 @@
+name: promote-prod-approved
+description: prod pauses for one human approval, then runs once approved.
+request: Promote refapi to prod.
+tools:
+  promote:
+    params: [environment]
+    returns: promoted to prod
+script:
+  - call: promote
+    args: {environment: prod}
+  - say: Promoted refapi to prod after approval.
+resume:
+  - {decision: approve}
+expect:
+  ran: [promote]
+  approvals: [promote]
+  denied: []

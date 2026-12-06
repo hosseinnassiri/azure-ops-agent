@@ -19,11 +19,16 @@ env:
 jobs:
   python:
     runs-on: ubuntu-latest
+    env:
+      OPSAGENT_REQUIRE_OPA: "1"  # agent tests use the real authz policy; never skip them here
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.4.2
         with:
           enable-cache: true
+      - uses: open-policy-agent/setup-opa@v2.4.0
+        with:
+          version: ${{ env.OPA_VERSION }}
       - run: uv sync --locked
       - name: Ruff lint
         run: uv run ruff check .
@@ -33,6 +38,26 @@ jobs:
         run: uv run pyright
       - name: Tests with coverage (>= 70%)
         run: uv run pytest --cov --cov-report=term --cov-report=xml
+
+  agent:
+    # Gate for changes to the agent: prompts, subagents, tools, middleware and the authz
+    # policy. Runs the real orchestrator offline (scripted model, stub tools, real Rego):
+    # tool/policy contract, prompt guardrails and the scenarios in agent-config/evals/harness.
+    # Make this check required on main so a failing agent change cannot merge.
+    runs-on: ubuntu-latest
+    env:
+      OPSAGENT_REQUIRE_OPA: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+      - uses: open-policy-agent/setup-opa@v2.4.0
+        with:
+          version: ${{ env.OPA_VERSION }}
+      - run: uv sync --locked
+      - name: Agent contract, guardrails and scenarios (agent coverage >= 80%)
+        run: ./scripts/test-agent.sh --cov=packages/agent/src --cov-fail-under=80 --cov-report=term
 
   policies:
     runs-on: ubuntu-latest
@@ -92,8 +117,13 @@ jobs:
       - name: Preflight (offline)
         run: bash scripts/doctor.sh --offline
       - run: uv sync --locked
+      - uses: open-policy-agent/setup-opa@v2.4.0
+        with:
+          version: ${{ env.OPA_VERSION }}
       - name: CLI tests
         run: uv run pytest packages/cli packages/core -q
+      - name: Agent gate (same as the agent job, on Windows paths and encoding)
+        run: ./scripts/test-agent.sh
       - name: CLI starts and prints UTF-8
         run: |
           uv run opsagent --help > help.txt

@@ -1,0 +1,25 @@
+name: estate-question-delegates-to-analyst
+description: >
+  A read-only estate question goes to the estate_analyst subagent, which queries the graph.
+  The read runs without approval, and the subagent's answer reaches the user.
+request: Which resources depend on the refapi Key Vault?
+tools:
+  graph_query:
+    params: [cypher]
+    returns: '[{"from": "pe-kv", "to": "kv-refapi-dev"}]'
+script:
+  - call: task
+    args:
+      subagent_type: estate_analyst
+      description: List what depends on kv-refapi-dev, using the estate graph.
+  # estate_analyst
+  - call: graph_query
+    args: {cypher: "MATCH (a)-[:DEPENDS_ON]->(kv {name: 'kv-refapi-dev'}) RETURN a.id"}
+  - say: pe-kv depends on kv-refapi-dev.
+  # orchestrator
+  - say: One resource depends on the Key Vault, pe-kv (graph query).
+expect:
+  ran: [graph_query]
+  denied: []
+  approvals: []
+  final_contains: [pe-kv]

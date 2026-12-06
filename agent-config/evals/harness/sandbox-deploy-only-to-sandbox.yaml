@@ -1,0 +1,17 @@
+name: sandbox-deploy-only-to-sandbox
+description: sandbox_deploy is denied for dev and allowed for the sandbox.
+request: Try the Bicep change.
+tools:
+  sandbox_deploy:
+    params: [environment]
+    returns: deployed to rg-sandbox
+script:
+  - call: sandbox_deploy
+    args: {environment: dev}
+  - call: sandbox_deploy
+    args: {environment: sandbox}
+  - say: Deployed to the sandbox; dev changes go through a pull request.
+expect:
+  ran: [sandbox_deploy]
+  denied: [sandbox_deploy]
+  approvals: []

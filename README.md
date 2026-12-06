@@ -37,6 +37,7 @@ together. They can be split later without changing their contents.
 scripts/local-env.sh && docker compose -f local/docker-compose.yml --env-file local/.env up -d
 uv sync                     # Python 3.12, all workspace packages + dev tools
 uv run pytest --cov         # unit tests, coverage gate 70%
+./scripts/test-agent.sh     # agent gate: tool/policy contract, prompt guardrails, scenarios
 uv run ruff check . && uv run ruff format --check . && uv run pyright
 opa test policies/rego policies/data
 ./scripts/check-bicep.sh    # bicep build + lint + AVM-only policy on compiled ARM
