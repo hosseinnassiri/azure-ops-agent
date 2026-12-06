@@ -35,6 +35,12 @@ if [[ -z "$app_id" ]]; then
   app_id=$(jq -r .appId <<<"$out")
   mv "$(jq -r .fileWithCertAndPrivateKey <<<"$out")" local/secrets/sp-opsagent-local.pem
   chmod 600 local/secrets/sp-opsagent-local.pem
+elif [[ ! -f local/secrets/sp-opsagent-local.pem ]]; then
+  # The app exists but this machine has no certificate (new clone, or an earlier run that
+  # failed before moving it): add a new one next to the old one.
+  out=$(az ad app credential reset --id "$app_id" --create-cert --append --years 1 -o json)
+  mv "$(jq -r .fileWithCertAndPrivateKey <<<"$out")" local/secrets/sp-opsagent-local.pem
+  chmod 600 local/secrets/sp-opsagent-local.pem
 fi
 agent_oid=$(az ad sp show --id "$app_id" --query id -o tsv)
 export OPSAGENT_AGENT_PRINCIPAL_ID=$agent_oid
