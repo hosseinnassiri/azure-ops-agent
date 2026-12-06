@@ -16,10 +16,11 @@ POC_SUBAGENTS = {
     "verifier",
     "drift_compliance",
     "incident_triage",
+    "lz_vendor",
 }
 
 
-def test_repo_agent_config_has_the_five_poc_subagents() -> None:
+def test_repo_agent_config_has_the_poc_subagents() -> None:
     cfg = load_agent_config(AGENT_CONFIG)
     assert {s.name for s in cfg.subagents} == POC_SUBAGENTS
     assert "Ops Agent" in cfg.orchestrator_prompt

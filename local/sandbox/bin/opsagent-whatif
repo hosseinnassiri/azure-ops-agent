@@ -5,6 +5,8 @@
 # Usage: opsagent-whatif <template.bicep> <params.bicepparam>
 set -uo pipefail
 tpl=${1:?template}; params=${2:?params}
+# A landing zone request goes to the vending sandbox check (opsagent-lz-sandbox).
+if [[ "$params" == *landing-zone.bicepparam ]]; then exec opsagent-lz-sandbox whatif "$params"; fi
 rg=${OPSAGENT_SANDBOX_RG:-rg-sandbox}
 policies=${OPSAGENT_POLICIES:-/opt/opsagent/policies}
 out=/scratch/whatif; mkdir -p "$out"

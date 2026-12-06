@@ -73,8 +73,18 @@ required_tags=$(opa eval --format raw -d policies/data 'concat(",", data.opsagen
 targets=()
 for wf in .github/workflows/deploy-*.yml; do
   grep -q 'deploy-rg-stack.yml' "$wf" || continue
-  while read -r rg tpl par; do targets+=("$rg $tpl $par"); done < <(
+  # Matrix targets (deploy-workloads: rg-${{ matrix.workload }}-dev) are checked per workload below.
+  while read -r rg tpl par; do [[ "$rg$tpl$par" == *'${{'* ]] || targets+=("$rg $tpl $par"); done < <(
     awk '/resource-group:/{rg=$2} /template:/{t=$2} /parameters:/{print rg, t, $2}' "$wf")
+done
+
+# deploy-workloads.yml: every workload without a workflow of its own.
+for d in workloads/*/; do
+  w=$(basename "$d")
+  [[ -f ".github/workflows/deploy-$w.yml" || ! -f "$d/main.bicep" ]] && continue
+  for e in dev test prod; do
+    [[ -f "$d/$e.bicepparam" ]] && targets+=("rg-$w-$e workloads/$w/main.bicep workloads/$w/$e.bicepparam")
+  done
 done
 
 n=0
@@ -117,6 +127,26 @@ for wf in .github/workflows/deploy-*.yml; do
       check_providers "$tpl" "$out/w.json"
     fi
   done
+done
+
+# --- 3. landing zones (deploy-vending, subscription scope) ----------------------------------
+for par in $(find workloads -name landing-zone.bicepparam | sort); do
+  n=$((n + 1))
+  echo "::group::vending: $par"
+  if build_params .github/workflows/deploy-vending.yml "$par" "$out/p.json"; then
+    bicep build infra/vending/main.bicep --outfile "$out/t.json" >/dev/null 2>&1 || { err "infra/vending/main.bicep does not build"; echo "::endgroup::"; continue; }
+    python3 scripts/ci/synth_whatif.py "$out/t.json" "$out/p.json" subscription "$required_tags" >"$out/w.json"
+    # Every resource sits in a loop over the environments, which the synthesizer leaves
+    # unevaluated: check the providers of all of them; the real what-if checks the policy.
+    jq '.changes |= map(.conditional = false)' "$out/w.json" >"$out/all.json"
+    check_providers infra/vending/main.bicep "$out/all.json"
+    jq '{changes: [.changes[] | select(.conditional == false)]}' "$out/w.json" >"$out/x.json"
+    denies=$(opa eval --format raw -d policies/rego -d policies/data -i "$out/x.json" \
+      'concat("\n", sort([m | some m in data.opsagent.change.deny]))')
+    if [[ -n "$denies" ]]; then err "$par: the change policy denies the vended landing zone"; echo "$denies"; fi
+    echo "$(jq '[.changes[] | select(.conditional == false)] | length' "$out/w.json") resources checked"
+  fi
+  echo "::endgroup::"
 done
 
 if ((fail)); then echo "deploy path checks failed"; exit 1; fi

@@ -26,6 +26,8 @@ opsagent_config:
     - microsoft.resources/deployments
     - microsoft.insights/diagnosticsettings
     - microsoft.authorization/locks
+    - microsoft.authorization/policyassignments
+    - microsoft.consumption/budgets
   # Environments the agent identity may write to directly. Everything else changes only
   # through a PR and the pipeline identity of that environment.
   agent_writable_environments:
@@ -41,3 +43,34 @@ opsagent_config:
     dev: auto
     test: auto
     prod: approval
+  # Workload landing zone vending (M4, infra/vending). Checked by opsagent.vending on every
+  # workloads/<name>/landing-zone.bicepparam, in CI, in the agent's sandbox and in
+  # deploy-vending. Defaults proposed 2026-12-06; change them here.
+  vending:
+    environments: [dev, test, prod]
+    # Names that would collide with the platform's own resource groups and identities.
+    reserved_names: [opsagent, sandbox, vend, platform, deploy]
+    # Monthly budgets in the billing currency. The envelope is the subscription credit (50)
+    # minus the sandbox budget (10): the sum over every landing zone must fit in it.
+    max_environment_budget: 25
+    budget_envelope: 40
+    # One /24 per environment that asks for a VNet, from this pool, never overlapping.
+    address_pool: 10.100.0.0/16
+    address_prefix_length: 24
+    # Roles a landing zone may give its app identity (a subset of id-vend's delegable roles).
+    app_roles:
+      - Key Vault Secrets User
+      - Key Vault Crypto User
+      - AcrPull
+      - Monitoring Metrics Publisher
+      - Storage Blob Data Contributor
+    # Cost guard: every landing zone denies at least these resource types.
+    denied_types_baseline:
+      - microsoft.compute/virtualmachines
+      - microsoft.compute/virtualmachinescalesets
+      - microsoft.containerservice/managedclusters
+      - microsoft.network/azurefirewalls
+      - microsoft.network/applicationgateways
+      - microsoft.network/virtualnetworkgateways
+      - microsoft.network/natgateways
+      - microsoft.network/bastionhosts

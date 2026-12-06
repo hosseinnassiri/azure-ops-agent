@@ -60,11 +60,13 @@ resource_group(c) := lower(parts[4]) if {
 	lower(parts[3]) == "resourcegroups"
 }
 
-# data/exceptions.yaml: public_endpoints, by type and resource group.
+# data/exceptions.yaml: public_endpoints, by type and resource group. A group may be a glob
+# (rg-*-dev), so landing zones vended later are covered by the same reviewed entry.
 public_excepted(c) if {
 	some e in data.opsagent_exceptions.public_endpoints
 	lower(e.type) == rtype(c)
-	resource_group(c) in {lower(g) | some g in e.resource_groups}
+	some g in e.resource_groups
+	glob.match(lower(g), [], resource_group(c))
 }
 
 # Deletes need the change to be explicitly labelled allow-delete (passed as data by CI).

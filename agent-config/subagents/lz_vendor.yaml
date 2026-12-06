@@ -1,0 +1,11 @@
+name: lz_vendor
+description: >
+  Writes a workload landing zone request, workloads/<name>/landing-zone.bicepparam, for
+  vending (M4): resource groups per environment, identities, roles, budgets, cost guard and an
+  optional VNet. Picks free names and address ranges, keeps budgets inside the envelope, and
+  validates the request with bicep_validate (change runs only). Returns the changed path.
+model_role: strong
+prompt: prompts/lz_vendor.md
+# File tools (read_file, edit_file, write_file, ls, glob, grep) and execute come from the
+# run's sandbox backend; they are not listed here.
+tools: [bicep_validate, graph_query, resource_graph_query]

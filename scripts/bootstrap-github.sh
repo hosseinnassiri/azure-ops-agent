@@ -15,13 +15,13 @@ declare -A identity=(
   [vend]=id-vend
   [opsagent]=id-deploy-opsagent
   [sandbox]=id-deploy-opsagent
-  [refapi-dev]=id-deploy-refapi-dev
-  [refapi-test]=id-deploy-refapi-test
-  [refapi-prod]=id-deploy-refapi-prod
 )
-# Environments that wait for a human: the agent's own LZ, subscription governance, and prod
-# (until the in-chat prod approval lands in M5). dev and test promote on their own.
-reviewed=(vend opsagent refapi-prod)
+# Workload environments (<workload>-<env>, e.g. refapi-dev) come from the vended identities
+# further down.
+# Environments that wait for a human: the agent's own LZ, subscription governance and vending,
+# and every workload's prod (below; until the in-chat prod approval lands in M5). dev and test
+# promote on their own.
+reviewed=(vend opsagent)
 
 echo "== environments"
 for env in "${!identity[@]}"; do
@@ -55,6 +55,27 @@ else
     cid=$(jq -r --arg n "${identity[$env]}" '.identities.value[] | select(.name == $n) | .clientId' <<<"$BOOTSTRAP_OUTPUTS")
     gh variable set AZURE_CLIENT_ID --repo "$REPO" --env "$env" --body "$cid"
   done
+fi
+
+# Workload environments vended later (infra/vending, M4): one GitHub environment
+# <workload>-<env> per deploy identity id-deploy-<workload>-<env> in rg-opsagent-identity.
+# deploy-vending does this itself when the OPSAGENT_GITHUB_ADMIN_TOKEN secret is set.
+if command -v az >/dev/null && vended=$(az identity list --resource-group rg-opsagent-identity \
+    --query "[?starts_with(name, 'id-deploy-') && name != 'id-deploy-opsagent'].[name, clientId]" -o tsv 2>/dev/null | tr -d '\r'); then
+  echo "== vended workload environments"
+  while IFS=$'\t' read -r name cid; do
+    [[ -z "$name" ]] && continue
+    env=${name#id-deploy-}
+    if [[ "$env" == *-prod ]]; then
+      gh api -X PUT "repos/$REPO/environments/$env" --input - --silent <<JSON
+{"reviewers": [{"type": "User", "id": $me}], "deployment_branch_policy": null}
+JSON
+    else
+      gh api -X PUT "repos/$REPO/environments/$env" --silent
+    fi
+    gh variable set AZURE_CLIENT_ID --repo "$REPO" --env "$env" --body "$cid"
+    echo "$env -> $name"
+  done <<<"$vended"
 fi
 
 echo "== labels"

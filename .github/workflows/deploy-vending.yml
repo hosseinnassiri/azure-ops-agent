@@ -1,0 +1,219 @@
+name: deploy-vending
+
+# Workload landing zone vending (M4). Each workloads/<name>/landing-zone.bicepparam is one
+# subscription Deployment Stack, stk-lz-<name>, built from infra/vending/main.bicep and
+# deployed by id-vend (GitHub environment "vend", which waits for one approval: id-vend can
+# create identities and assign roles).
+#
+# Pull requests: the vending rules (policies/rego/opsagent/vending), a subscription what-if
+# and the change policy on it, posted on the PR. Merge to main: deploy the stack, check that
+# nothing is left to create, then wire each new GitHub environment <name>-<env> with its
+# deploy identity's client ID (needs the OPSAGENT_GITHUB_ADMIN_TOKEN secret; without it the
+# summary says to run scripts/bootstrap-github.sh once).
+#
+# A change to infra/vending/** re-runs every landing zone.
+
+on:
+  workflow_dispatch:
+    inputs:
+      workload:
+        description: Workload to vend (empty = every landing zone)
+        type: string
+        default: ""
+  push:
+    branches: [main]
+    paths: [workloads/*/landing-zone.bicepparam, infra/vending/**]
+  pull_request:
+    paths: [workloads/*/landing-zone.bicepparam, infra/vending/**]
+
+permissions:
+  contents: read
+  id-token: write
+  pull-requests: write  # what-if and post-deploy comments on the PR (FR-15)
+
+concurrency:
+  group: deploy-vending
+  cancel-in-progress: false
+
+env:
+  BICEP_VERSION: v0.49.2
+  OPA_VERSION: 1.23.0
+  # Unset repo variables arrive as empty strings, and readEnvironmentVariable only falls back
+  # to its default when the variable is missing, so every value needs a default here.
+  OPSAGENT_LOCATION: ${{ vars.OPSAGENT_LOCATION || 'canadacentral' }}
+  OPSAGENT_OWNER: ${{ vars.OPSAGENT_OWNER || 'TBD' }}
+  OPSAGENT_COST_CENTER: ${{ vars.OPSAGENT_COST_CENTER || 'poc' }}
+  OPSAGENT_BUDGET_EMAILS: ${{ vars.OPSAGENT_BUDGET_EMAILS || 'owner@example.com' }}
+  OPSAGENT_GITHUB_SUBJECT_PREFIX: repo:${{ github.repository_owner }}@${{ github.repository_owner_id }}/${{ github.event.repository.name }}@${{ github.repository_id }}
+
+jobs:
+  detect:
+    if: vars.AZURE_SUBSCRIPTION_ID != ''
+    runs-on: ubuntu-latest
+    outputs:
+      zones: ${{ steps.zones.outputs.zones }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: zones
+        env:
+          EVENT: ${{ github.event_name }}
+          INPUT: ${{ inputs.workload }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          all=$(find workloads -name landing-zone.bicepparam | sort)
+          if [[ "$EVENT" == workflow_dispatch ]]; then
+            if [[ -n "$INPUT" ]]; then files="workloads/$INPUT/landing-zone.bicepparam"; else files=$all; fi
+          elif ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            files=$all
+          else
+            changed=$(git diff --name-only "$BASE" HEAD)
+            if grep -q '^infra/vending/' <<<"$changed"; then files=$all
+            else files=$(grep -E '^workloads/[^/]+/landing-zone\.bicepparam$' <<<"$changed" || true); fi
+          fi
+          # Deleted files: removing a landing zone is a human job (stacks detach, nothing is deleted).
+          zones=$(for f in $files; do [[ -f "$f" ]] && basename "$(dirname "$f")"; done | jq -R . | jq -sc .)
+          echo "zones=$zones" | tee -a "$GITHUB_OUTPUT"
+
+  vend:
+    needs: detect
+    if: needs.detect.outputs.zones != '[]'
+    runs-on: ubuntu-latest
+    environment: vend
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        workload: ${{ fromJSON(needs.detect.outputs.zones) }}
+    env:
+      PARAMS: workloads/${{ matrix.workload }}/landing-zone.bicepparam
+      STACK: stk-lz-${{ matrix.workload }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: open-policy-agent/setup-opa@v2.4.0
+        with:
+          version: ${{ env.OPA_VERSION }}
+      - name: Install Bicep CLI
+        run: |
+          mkdir -p "$HOME/.local/bin"
+          curl -sSLo "$HOME/.local/bin/bicep" \
+            "https://github.com/Azure/bicep/releases/download/${BICEP_VERSION}/bicep-linux-x64"
+          chmod +x "$HOME/.local/bin/bicep"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Vending rules
+        run: |
+          OPSAGENT_POLICIES=policies local/sandbox/bin/opsagent-lz-check "$PARAMS" | tee lz.json
+      - uses: azure/login@v3
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Budget start date
+        # A new budget must start in the current month; an existing one keeps its start.
+        run: |
+          start=$(az rest --method get \
+            --url "/subscriptions/${{ vars.AZURE_SUBSCRIPTION_ID }}/providers/Microsoft.Consumption/budgets?api-version=2023-05-01" \
+            --query "value[?starts_with(name, 'budget-${{ matrix.workload }}-')].properties.timePeriod.startDate | [0]" -o tsv 2>/dev/null || true)
+          start=${start:0:10}
+          [[ -n "$start" ]] || start=$(date -u +%Y-%m-01)
+          echo "budget start: $start"
+          echo "OPSAGENT_BUDGET_START=$start" >> "$GITHUB_ENV"
+      - name: What-if
+        run: |
+          az deployment sub what-if --location "$OPSAGENT_LOCATION" \
+            --name "vend-${{ matrix.workload }}-${{ github.run_id }}" \
+            --template-file infra/vending/main.bicep --parameters "$PARAMS" \
+            --no-pretty-print > whatif.json
+          jq -r '.changes[] | "\(.changeType)\t\(.resourceId)"' whatif.json | sort | tee -a "$GITHUB_STEP_SUMMARY"
+          {
+            echo "### What-if: $STACK (vend)"
+            echo
+            jq -r '"Landing zone: \(.workload), environments \([.environments[] | "\(.name) (budget \(.budget)\(if .addressPrefix then ", " + .addressPrefix else "" end))"] | join(", ")), app roles \(.app_roles | join(", ")). Budgets across all landing zones: \(.budget_total_all_landing_zones)."' lz.json
+            echo
+            jq -r '[.changes[].changeType] | group_by(.) | map("\(.[0]): \(length)") | join(", ")' whatif.json
+            echo
+            echo '| Change | Resource |'
+            echo '| --- | --- |'
+            jq -r '.changes[] | select(.changeType != "NoChange" and .changeType != "Ignore")
+              | "| \(.changeType) | `\(.resourceId | split("/") | .[-2:] | join("/"))` |"' whatif.json
+          } > whatif.md
+      - name: Policy check on what-if
+        run: |
+          denies=$(opa eval --format raw -d policies/rego -d policies/data -i whatif.json \
+            'concat("\n", sort([m | some m in data.opsagent.change.deny]))')
+          if [[ -n "$denies" ]]; then
+            echo "$denies"
+            { echo; echo "**Policy: denied**"; echo '```'; echo "$denies"; echo '```'; } >> whatif.md
+            exit 1
+          fi
+          echo "what-if passes policy"
+          { echo; echo "**Policy: passed**"; } >> whatif.md
+      - name: What-if on the pull request
+        if: ${{ always() && github.event_name == 'pull_request' && hashFiles('whatif.md') != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: ./scripts/ci/pr-comment.sh "whatif:vend-${{ matrix.workload }}" whatif.md
+      - name: Deploy stack
+        if: github.event_name != 'pull_request'
+        run: |
+          az stack sub create --name "$STACK" --location "$OPSAGENT_LOCATION" \
+            --template-file infra/vending/main.bicep --parameters "$PARAMS" \
+            --action-on-unmanage detachAll --deny-settings-mode none --yes --output none
+          az stack sub show --name "$STACK" --query outputs.environments.value -o json > vended.json
+          jq -r '.[] | "\(.githubEnvironment)\t\(.resourceGroup)\tdeploy client \(.deployClientId)"' vended.json
+      - name: Post-deploy check
+        id: check
+        if: github.event_name != 'pull_request'
+        run: |
+          az deployment sub what-if --location "$OPSAGENT_LOCATION" \
+            --name "vend-${{ matrix.workload }}-check-${{ github.run_id }}" \
+            --template-file infra/vending/main.bicep --parameters "$PARAMS" \
+            --no-pretty-print > after.json
+          left=$(jq '[.changes[] | select(.changeType == "Create" or .changeType == "Delete")] | length' after.json)
+          echo "resources still to create or delete after deploy: $left"
+          (( left == 0 ))
+      - name: Wire GitHub environments
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ secrets.OPSAGENT_GITHUB_ADMIN_TOKEN }}
+          OWNER_ID: ${{ github.repository_owner_id }}
+        run: |
+          if [[ -z "$GH_TOKEN" ]]; then
+            {
+              echo "### GitHub environments for ${{ matrix.workload }}"
+              echo
+              echo "Not wired (no OPSAGENT_GITHUB_ADMIN_TOKEN secret). Run once, signed in to gh and az:"
+              echo
+              echo '    bash scripts/bootstrap-github.sh'
+            } | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          # prod waits for one approval (the in-chat approval replaces this in M5).
+          jq -c '.[]' vended.json | while read -r e; do
+            env=$(jq -r .githubEnvironment <<<"$e"); cid=$(jq -r .deployClientId <<<"$e")
+            if [[ $(jq -r .name <<<"$e") == prod ]]; then
+              gh api -X PUT "repos/$GITHUB_REPOSITORY/environments/$env" --silent --input - <<JSON
+          {"reviewers": [{"type": "User", "id": $OWNER_ID}], "deployment_branch_policy": null}
+          JSON
+            else
+              gh api -X PUT "repos/$GITHUB_REPOSITORY/environments/$env" --silent
+            fi
+            gh variable set AZURE_CLIENT_ID --repo "$GITHUB_REPOSITORY" --env "$env" --body "$cid"
+            echo "wired $env"
+          done
+      - name: Post-deploy result on the pull request
+        if: ${{ always() && github.event_name == 'push' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OUTCOME: ${{ steps.check.outcome }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          case "$OUTCOME" in
+            success) line="passed: landing zone deployed, nothing left to create in what-if" ;;
+            skipped) line="not run: the deploy failed or was not approved" ;;
+            *) line="failed ($OUTCOME)" ;;
+          esac
+          printf '### vend %s post-deploy check\n\n%s ([run](%s))\n' "${{ matrix.workload }}" "$line" "$RUN_URL" > post.md
+          ./scripts/ci/pr-comment.sh "post-deploy:vend-${{ matrix.workload }}" post.md

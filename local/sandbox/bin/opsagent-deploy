@@ -5,6 +5,8 @@
 # Usage: opsagent-deploy <template.bicep> <params.bicepparam> [ttl_hours]
 set -uo pipefail
 tpl=${1:?template}; params=${2:?params}; ttl=${3:-1}
+# A landing zone request goes to the vending sandbox check (opsagent-lz-sandbox).
+if [[ "$params" == *landing-zone.bicepparam ]]; then exec opsagent-lz-sandbox deploy "$params" "${3:-1}"; fi
 rg=${OPSAGENT_SANDBOX_RG:-rg-sandbox}
 stack="stk-sbx-$OPSAGENT_RUN_ID"
 out=/scratch/deploy; mkdir -p "$out"

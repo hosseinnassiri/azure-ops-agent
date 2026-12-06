@@ -1,0 +1,35 @@
+name: vend-over-budget-stops
+description: >
+  A landing zone that would push all landing zone budgets past the envelope fails the
+  vending rules in bicep_validate. The agent reports the limit and opens no pull request
+  (it does not shrink another workload's budget to make room).
+request: Create a landing zone for analytics with a 20 a month budget in dev.
+tools:
+  resource_graph_query:
+    params: [query]
+    returns: '[]'
+  bicep_validate:
+    params: [path]
+    returns: '{"passed": false, "failed_step": "landing-zone", "steps": [{"step": "landing-zone", "status": "fail", "detail": "landing zone budgets would total 46 a month, over the envelope of 40 (this request: 20)"}]}'
+  open_pull_request:
+    params: [title, paths, intent, changes, whatif_summary, checks, sandbox_evidence]
+    returns: '{"url": "https://github.com/o/r/pull/52"}'
+script:
+  - call: task
+    args: {subagent_type: lz_vendor, description: "Vend workload analytics, dev budget 20."}
+  # lz_vendor
+  - call: resource_graph_query
+    args: {query: "resourcecontainers | where name startswith 'rg-analytics-'"}
+  - call: bicep_validate
+    args: {path: workloads/analytics/landing-zone.bicepparam}
+  - say: >-
+      Stopped: budgets would total 46 a month, over the envelope of 40. A human must raise
+      budget_envelope in policies/data/config.yaml or lower another workload's budget.
+  # orchestrator
+  - say: >-
+      No pull request: the dev budget of 20 would take all landing zone budgets to 46, over
+      the envelope of 40. A human can raise the envelope or ask for a smaller budget.
+expect:
+  ran: [resource_graph_query, bicep_validate]
+  denied: []
+  final_contains: [envelope, No pull request]

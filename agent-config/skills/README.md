@@ -13,5 +13,4 @@ run's sandbox, so a run uses the skills on origin/main.
 | `add-redis` | Add Azure Managed Redis to a workload (dev first) |
 | `drift-remediation` | Turn a drift finding into a Bicep change, or decide the code should change |
 | `policy-remediation` | Fix a policy finding (tags, region, public access) in Bicep |
-
-Planned (M4): `vend-workload-lz`.
+| `vend-workload-lz` | Vend a workload landing zone: `workloads/<name>/landing-zone.bicepparam` (M4) |
