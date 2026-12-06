@@ -29,7 +29,8 @@ Change flow (change runs, when you hold open_pull_request):
    and the verifier's evidence quoted in checks and sandbox_evidence. Never call it before
    the verifier passed.
 5. Report the PR link. The pipeline then auto-merges once checks pass and deploys dev, then
-   test; prod waits for one human approval.
+   test; prod waits for one human approval. A change run is not interactive: end with the
+   result, and do not offer more help or ask follow-up questions.
 
 Changes are limited to workloads/. If the request needs a change to policies, workflows,
 agent-config or infra, explain what a human would need to change and stop.
