@@ -14,12 +14,8 @@ from typing import Annotated, Any, NoReturn, cast
 
 import typer
 from dotenv import load_dotenv
-from langgraph.types import Command
-from psycopg_pool import PoolTimeout
 
-from opsagent_agent.models import ModelConfigError
-from opsagent_agent.runtime import open_runtime
-from opsagent_core import Settings
+from opsagent_core import ModelRole, Settings
 
 ThreadOpt = Annotated[
     str | None, typer.Option("--thread", "-t", help="Continue this conversation.")
@@ -29,8 +25,22 @@ AutoReject = Annotated[
 ]
 
 
-# Setup problems the user fixes by configuration: one line, no traceback.
-CLEAN_ERRORS = (ModelConfigError, PoolTimeout)
+# The agent stack (LangGraph, deepagents, Azure SDKs) takes seconds to import, so it is
+# imported inside the commands: ``--help`` and configuration errors stay instant.
+
+
+class SetupError(Exception):
+    """Something the user fixes by configuration; printed as one line, no traceback."""
+
+
+def _setup_error(exc: Exception) -> bool:
+    if isinstance(exc, SetupError):
+        return True
+    from psycopg_pool import PoolTimeout  # noqa: PLC0415
+
+    from opsagent_agent.models import ModelConfigError  # noqa: PLC0415
+
+    return isinstance(exc, ModelConfigError | PoolTimeout)
 
 
 def load_local_env(root: Path) -> None:
@@ -89,6 +99,8 @@ def run_turn(rt: Any, text: str, thread_id: str, settings: Settings, no_input: b
         state = rt.graph.get_state(config)
         if not state.interrupts:
             break
+        from langgraph.types import Command  # noqa: PLC0415
+
         payload = Command(resume={i.id: answer_for(i.value, no_input) for i in state.interrupts})
     messages = cast(list[Any], state.values.get("messages") or [])
     last: Any = messages[-1] if messages else None
@@ -105,6 +117,16 @@ def _fail(exc: Exception) -> NoReturn:
 def _open(root: Path) -> tuple[Settings, Any]:
     load_local_env(root)
     settings = Settings()
+    uses_foundry = any(
+        settings.models.for_role(role).startswith("azure_openai:") for role in ModelRole
+    )
+    if uses_foundry and settings.foundry_endpoint is None:
+        raise SetupError(
+            "OPSAGENT_FOUNDRY_ENDPOINT is not set: deploy infra/agent-lz, then run "
+            "scripts/local-env.sh"
+        )
+    from opsagent_agent.runtime import open_runtime  # noqa: PLC0415
+
     return settings, open_runtime(settings, root)
 
 
@@ -122,8 +144,10 @@ def ask(
             for note in rt.notes:
                 typer.secho(f"note: {note}", fg=typer.colors.BRIGHT_BLACK, err=True)
             typer.echo(run_turn(rt, question, thread_id, settings, no_input))
-    except CLEAN_ERRORS as exc:
-        _fail(exc)
+    except Exception as exc:
+        if _setup_error(exc):
+            _fail(exc)
+        raise
     typer.secho(f"thread: {thread_id}", fg=typer.colors.BRIGHT_BLACK, err=True)
 
 
@@ -142,5 +166,7 @@ def chat(thread: ThreadOpt = None) -> None:
                 if text.lower() in {"exit", "quit"}:
                     break
                 typer.echo(run_turn(rt, text, thread_id, settings, no_input=False))
-    except CLEAN_ERRORS as exc:
-        _fail(exc)
+    except Exception as exc:
+        if _setup_error(exc):
+            _fail(exc)
+        raise

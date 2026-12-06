@@ -77,4 +77,4 @@ else
   echo "note: az is not signed in; Azure values left as they are"
 fi
 
-echo "wrote $env_file. Langfuse: http://localhost:3000 (user ${LANGFUSE_ADMIN_EMAIL})"
+echo "wrote $env_file. Langfuse: http://127.0.0.1:3000 (user ${LANGFUSE_ADMIN_EMAIL})"
