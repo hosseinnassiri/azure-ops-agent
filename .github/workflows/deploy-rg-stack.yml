@@ -38,9 +38,11 @@ permissions:
 
 env:
   OPA_VERSION: 1.23.0
-  OPSAGENT_LOCATION: ${{ vars.OPSAGENT_LOCATION }}
-  OPSAGENT_OWNER: ${{ vars.OPSAGENT_OWNER }}
-  OPSAGENT_COST_CENTER: ${{ vars.OPSAGENT_COST_CENTER }}
+  # Unset repo variables arrive as empty strings; readEnvironmentVariable's default only
+  # applies when the variable is missing.
+  OPSAGENT_LOCATION: ${{ vars.OPSAGENT_LOCATION || 'canadacentral' }}
+  OPSAGENT_OWNER: ${{ vars.OPSAGENT_OWNER || 'TBD' }}
+  OPSAGENT_COST_CENTER: ${{ vars.OPSAGENT_COST_CENTER || 'poc' }}
 
 jobs:
   stack:

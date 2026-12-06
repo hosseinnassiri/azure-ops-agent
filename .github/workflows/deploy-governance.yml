@@ -20,11 +20,13 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  OPSAGENT_LOCATION: ${{ vars.OPSAGENT_LOCATION }}
-  OPSAGENT_SUBSCRIPTION_BUDGET: ${{ vars.OPSAGENT_SUBSCRIPTION_BUDGET }}
-  OPSAGENT_SANDBOX_BUDGET: ${{ vars.OPSAGENT_SANDBOX_BUDGET }}
+  # Unset repo variables arrive as empty strings, and readEnvironmentVariable only falls back
+  # to its default when the variable is missing, so every value needs a default here.
+  OPSAGENT_LOCATION: ${{ vars.OPSAGENT_LOCATION || 'canadacentral' }}
+  OPSAGENT_SUBSCRIPTION_BUDGET: ${{ vars.OPSAGENT_SUBSCRIPTION_BUDGET || '50' }}
+  OPSAGENT_SANDBOX_BUDGET: ${{ vars.OPSAGENT_SANDBOX_BUDGET || '10' }}
   OPSAGENT_BUDGET_EMAILS: ${{ vars.OPSAGENT_BUDGET_EMAILS }}
-  OPSAGENT_BUDGET_START: ${{ vars.OPSAGENT_BUDGET_START }}
+  OPSAGENT_BUDGET_START: ${{ vars.OPSAGENT_BUDGET_START || '2026-12-01' }}
 
 jobs:
   governance:
