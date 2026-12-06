@@ -48,6 +48,15 @@ die() { echo "error: $*" >&2; exit 1; }
 
 # Git Bash rewrites arguments that start with / (Azure resource IDs) into Windows paths.
 export MSYS_NO_PATHCONV=1
+# winget puts tools in WinGet\Links, which a Git Bash window opened earlier may not have
+# on PATH yet; Docker Desktop's CLI folder likewise.
+if [[ -n "${LOCALAPPDATA:-}" ]] && command -v cygpath >/dev/null; then
+  for dir in "$(cygpath "$LOCALAPPDATA")/Microsoft/WinGet/Links" \
+             "$(cygpath "${PROGRAMFILES:-C:\\Program Files}")/Docker/Docker/resources/bin"; do
+    if [[ -d "$dir" && ":$PATH:" != *":$dir:"* ]]; then PATH="$PATH:$dir"; fi
+  done
+  export PATH
+fi
 
 step "1/6 tools and sign-ins"
 missing=()
