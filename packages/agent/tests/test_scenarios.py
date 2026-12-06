@@ -59,11 +59,6 @@ def _plain(value: Any) -> bool:
     return value is None or isinstance(value, str | int | float | bool)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="the OPA approval interrupt carries an Environment enum; LangGraph warns it will "
-    "refuse to load it from the checkpoint in a future version. Send environment.value.",
-)
 def test_approval_payloads_are_plain_data(repo_root: Path, opa: str) -> None:
     del opa
     result = run_scenario(load_scenario(HARNESS / "promote-prod-paused.yaml"), repo_root)

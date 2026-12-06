@@ -4,7 +4,7 @@ import pytest
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage
 
-from opsagent_agent import INTERRUPT_ON, build_subagents, create_orchestrator, load_agent_config
+from opsagent_agent import build_subagents, create_orchestrator, load_agent_config
 from opsagent_agent.config import AgentConfigError
 from opsagent_core import ModelRole, Settings
 
@@ -78,4 +78,3 @@ def test_create_orchestrator_compiles_with_repo_config() -> None:
     cfg = load_agent_config(AGENT_CONFIG)
     graph = create_orchestrator(cfg, Settings(), model_for=_fake)
     assert graph is not None
-    assert INTERRUPT_ON == {"delete_resource": True, "delete_stack": True}

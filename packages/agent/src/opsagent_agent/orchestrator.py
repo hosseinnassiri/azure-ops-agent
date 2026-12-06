@@ -10,6 +10,7 @@ from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 from deepagents import SubAgent, create_deep_agent  # pyright: ignore[reportUnknownVariableType]
+from langchain.agents.middleware import TodoListMiddleware
 from langchain_core.language_models.chat_models import BaseChatModel
 
 from opsagent_agent.config import AgentConfig
@@ -20,14 +21,10 @@ log = logging.getLogger(__name__)
 ModelFactory = Callable[[ModelRole], BaseChatModel | str]
 """Returns a chat model (or a ``provider:model`` string) for a role."""
 
-# Tools that always pause for a human (architecture "Guardrails in the harness"). Pull
-# requests and dev/test promotion run on their own once checks pass (decided 2026-12-05);
-# the prod gate depends on the target environment, so the OPA authorization middleware (M2)
-# raises that interrupt from ``requires_approval`` instead of this static list.
-INTERRUPT_ON: dict[str, bool] = {
-    "delete_resource": True,
-    "delete_stack": True,
-}
+# Human approvals come only from the OPA authorization middleware (``requires_approval``):
+# deletes always, prod promotion by target environment. There is no static ``interrupt_on``
+# list, so a call is never asked about twice; ``approval_tools`` in opsagent.authz is the one
+# place that says which tools pause.
 
 
 def default_model_factory(settings: Settings) -> ModelFactory:
@@ -86,8 +83,9 @@ def create_orchestrator(
         tools=list(tools),
         system_prompt=config.orchestrator_prompt,
         subagents=build_subagents(config, model_for, registry, middleware),
-        middleware=list(middleware),
-        interrupt_on=dict(INTERRUPT_ON),
+        # deepagents 0.7 no longer adds the planning tool; the orchestrator prompt plans
+        # with write_todos, so add it here (orchestrator only, subagents do focused work).
+        middleware=[TodoListMiddleware(), *middleware],
         checkpointer=checkpointer,
         store=store,
         name="ops-agent",
