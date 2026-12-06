@@ -29,9 +29,9 @@ echo "== resource providers"
 # Deploy identities are Contributor on resource groups and cannot register providers, so the
 # Owner registers every namespace the templates use. A new subscription has few registered.
 providers=(
-  Microsoft.App Microsoft.CognitiveServices Microsoft.Consumption Microsoft.Insights
-  Microsoft.KeyVault Microsoft.ManagedIdentity Microsoft.OperationalInsights
-  Microsoft.PolicyInsights Microsoft.ServiceBus Microsoft.Sql
+  Microsoft.App Microsoft.CognitiveServices Microsoft.Consumption Microsoft.DBforPostgreSQL
+  Microsoft.Insights Microsoft.KeyVault Microsoft.ManagedIdentity Microsoft.OperationalInsights
+  Microsoft.PolicyInsights Microsoft.ServiceBus
 )
 for ns in "${providers[@]}"; do
   if [[ $(az provider show --namespace "$ns" --query registrationState -o tsv 2>/dev/null) != Registered ]]; then

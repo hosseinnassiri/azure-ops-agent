@@ -38,7 +38,7 @@ deploys.
 
 No NAT Gateway, VNet or private endpoints: public endpoints with Entra ID auth only, recorded
 as exceptions in `policies/data/exceptions.yaml`. Service Bus Basic, Log Analytics daily caps,
-Container Apps scale to zero, Azure SQL free offer, no Application Insights (not covered by the
+Container Apps scale to zero, one Burstable PostgreSQL server (refapi dev only), no Application Insights (not covered by the
 credit). Budgets: subscription (50, alerts at 50/80/100%) and `rg-sandbox` (10). Foundry Global
 Standard deployments are pay per token; token budgets per run are in `OPSAGENT_BUDGET_*`.
 
