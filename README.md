@@ -50,13 +50,20 @@ Tools: [uv](https://docs.astral.sh/uv/), [Bicep CLI](https://github.com/Azure/bi
 
 ## First deploy
 
-1. `AZURE_SUBSCRIPTION_ID=<id> scripts/bootstrap-azure.sh` (you, as Owner): the agent's app
-   registration with a certificate, resource groups, deploy identities and role assignments.
-2. Run the command it prints, `scripts/bootstrap-github.sh`: environments (`vend`, `opsagent`,
-   `sandbox`, `refapi-dev`, `refapi-test`, `refapi-prod`), variables, labels, branch protection.
-3. Set `OPSAGENT_BUDGET_EMAILS` (repo variable), then run `deploy-governance`,
-   `deploy-agent-lz` and `deploy-refapi`.
-4. `scripts/local-env.sh` again to pull the Azure values into `local/.env`.
+One script recreates everything from scratch, or finishes a partial setup (safe to re-run).
+Run it from the repo root in Git Bash on Windows, as the subscription Owner, with Docker
+running:
+
+```bash
+scripts/setup.sh --subscription "<subscription name or id>" --budget-emails you@example.com
+```
+
+It checks tools and sign-ins, runs the Azure bootstrap (`scripts/bootstrap-azure.sh`) and the
+GitHub bootstrap (`scripts/bootstrap-github.sh`), starts the local stack, runs
+`deploy-governance` and `deploy-agent-lz` in GitHub Actions (add `--with-refapi` for the
+reference workload), then refreshes `local/.env`, syncs the estate graph and asks the agent a
+first question. Runs on `vend`, `opsagent` and `refapi-prod` wait for your approval: the script
+prints the run link and waits. `scripts/setup.sh --help` lists the options.
 
 Deploy workflows skip themselves until the `AZURE_SUBSCRIPTION_ID` repo variable is set, so CI
 stays green before the bootstrap. Details in [infra/README.md](infra/README.md).
