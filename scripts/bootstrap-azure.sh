@@ -25,6 +25,21 @@ me=$(az ad signed-in-user show --query id -o tsv)
 export OPSAGENT_OWNER=${OPSAGENT_OWNER:-$(az ad signed-in-user show --query userPrincipalName -o tsv)}
 export OPSAGENT_ADMIN_PRINCIPAL_ID=$me
 
+echo "== resource providers"
+# Deploy identities are Contributor on resource groups and cannot register providers, so the
+# Owner registers every namespace the templates use. A new subscription has few registered.
+providers=(
+  Microsoft.App Microsoft.CognitiveServices Microsoft.Consumption Microsoft.Insights
+  Microsoft.KeyVault Microsoft.ManagedIdentity Microsoft.OperationalInsights
+  Microsoft.PolicyInsights Microsoft.ServiceBus Microsoft.Sql
+)
+for ns in "${providers[@]}"; do
+  if [[ $(az provider show --namespace "$ns" --query registrationState -o tsv 2>/dev/null) != Registered ]]; then
+    echo "registering $ns"
+    az provider register --namespace "$ns" --wait --only-show-errors
+  fi
+done
+
 echo "== agent app registration (sp-opsagent-local)"
 app_id=$(az ad app list --display-name sp-opsagent-local --query "[0].appId" -o tsv)
 mkdir -p local/secrets
