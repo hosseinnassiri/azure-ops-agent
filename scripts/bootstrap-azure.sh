@@ -57,6 +57,13 @@ if command -v gh >/dev/null && gh auth status >/dev/null 2>&1; then
   export OPSAGENT_GITHUB_SUBJECT_PREFIX=$prefix
   echo "GitHub OIDC subject: $prefix:environment:<env>"
 fi
+# A previous run (another window, or one interrupted with Ctrl+C) may still be deploying.
+state=$(az deployment sub show --name opsagent-bootstrap --query properties.provisioningState -o tsv 2>/dev/null || true)
+if [[ "$state" == "Running" || "$state" == "Accepted" ]]; then
+  echo "an earlier opsagent-bootstrap deployment is still $state; waiting for it"
+  az deployment sub wait --name opsagent-bootstrap --interval 15 \
+    --custom "properties.provisioningState!='Running' && properties.provisioningState!='Accepted'"
+fi
 outputs=$(az deployment sub create --location "$OPSAGENT_LOCATION" --name opsagent-bootstrap \
   --template-file infra/bootstrap/main.bicep --parameters infra/bootstrap/main.bicepparam \
   --query properties.outputs -o json)
