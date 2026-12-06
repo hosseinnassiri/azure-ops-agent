@@ -98,7 +98,7 @@ else
   missing=()
   states=$(az provider list --query "[].{n:namespace,s:registrationState}" -o tsv 2>/dev/null)
   for ns in "${providers[@]}"; do
-    grep -qiE "^$ns[[:space:]]+Registered" <<<"$states" || missing+=("$ns")
+    grep -qiE "^${ns}[[:space:]]+Registered" <<<"$states" || missing+=("$ns")
   done
   if ((${#missing[@]})); then bad "providers not registered: ${missing[*]} (bash scripts/bootstrap-azure.sh)"; else ok "${#providers[@]} resource providers registered"; fi
   if az deployment sub show --name opsagent-bootstrap --query properties.provisioningState -o tsv 2>/dev/null | grep -q Succeeded; then
