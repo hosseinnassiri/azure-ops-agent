@@ -19,7 +19,7 @@ opsagent_exceptions:
         endpoints. Entra ID auth only, local auth disabled where the service allows it.
       approvedBy: hosseinnassiri
       review_by: "2027-03-31"
-    - type: microsoft.sql/servers
+    - type: microsoft.dbforpostgresql/flexibleservers
       resource_groups: *poc_groups
       reason: *poc_reason
       approvedBy: hosseinnassiri

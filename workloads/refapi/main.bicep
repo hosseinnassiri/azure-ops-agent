@@ -40,8 +40,11 @@ param apiMinReplicas int = 0
 @maxValue(10)
 param apiMaxReplicas int = 2
 
-@description('Use the Azure SQL free offer (up to 10 databases per subscription).')
-param sqlUseFreeLimit bool = true
+@description('Deploy the PostgreSQL server. About 15-19 USD a month each (Burstable B1ms + 32 GB), so the POC turns it on in dev only.')
+param databaseEnabled bool = true
+
+@description('PostgreSQL Flexible Server SKU (Burstable tier).')
+param databaseSku string = 'Standard_B1ms'
 
 @description('Log Analytics daily ingestion cap in GB.')
 param logDailyQuotaGb string = '0.05'
@@ -57,7 +60,7 @@ var names = {
   law: 'log-${workloadName}-${environmentName}'
   id: 'id-${workloadName}-${environmentName}'
   kv: 'kv-${workloadName}-${environmentName}-${suffix}'
-  sql: 'sql-${workloadName}-${environmentName}-${suffix}'
+  pg: 'psql-${workloadName}-${environmentName}-${suffix}'
   db: 'app'
   cae: 'cae-${workloadName}-${environmentName}'
   app: 'ca-${workloadName}-api'
@@ -98,39 +101,40 @@ module kv 'br/public:avm/res/key-vault/vault:0.15.0' = {
   }
 }
 
-// ---------- Azure SQL (Entra ID only; the app identity is the admin for the POC) ----------
+// ---------- PostgreSQL Flexible Server (Entra ID only; the app identity is the admin for the POC) ----------
+// Azure SQL replaced 2026-12-06: the POC subscription can't create SQL servers in Canada Central
+// (ProvisioningDisabled).
 
-module sql 'br/public:avm/res/sql/server:0.23.2' = {
+module pg 'br/public:avm/res/db-for-postgre-sql/flexible-server:0.9.1' = if (databaseEnabled) {
   params: {
-    name: names.sql
+    name: names.pg
     location: location
     tags: allTags
-    minimalTlsVersion: '1.2'
-    publicNetworkAccess: 'Enabled' // exception: no private endpoints in the POC
-    administrators: {
-      administratorType: 'ActiveDirectory'
-      azureADOnlyAuthentication: true
-      login: names.id
-      sid: appId.properties.principalId
-      principalType: 'Application'
-      tenantId: tenant().tenantId
-    }
-    // 0.0.0.0 lets Azure services in (Container Apps egress has no fixed IP without a VNet).
-    firewallRules: [{ name: 'AllowAllWindowsAzureIps', startIpAddress: '0.0.0.0', endIpAddress: '0.0.0.0' }]
-    databases: [
+    skuName: databaseSku
+    tier: 'Burstable'
+    availabilityZone: ''
+    highAvailability: 'Disabled'
+    geoRedundantBackup: 'Disabled'
+    backupRetentionDays: 7
+    storageSizeGB: 32
+    autoGrow: 'Disabled'
+    version: '16'
+    // Defender for open-source databases is billed per server; off for the POC.
+    serverThreatProtection: 'Disabled'
+    enableAdvancedThreatProtection: false
+    // No administratorLogin/password: password auth stays disabled, Entra ID only.
+    tenantId: tenant().tenantId
+    administrators: [
       {
-        name: names.db
-        availabilityZone: -1
-        zoneRedundant: false
-        sku: { name: 'GP_S_Gen5', tier: 'GeneralPurpose', family: 'Gen5', capacity: 2 }
-        minCapacity: '0.5'
-        autoPauseDelay: 60
-        maxSizeBytes: 34359738368
-        useFreeLimit: sqlUseFreeLimit
-        freeLimitExhaustionBehavior: sqlUseFreeLimit ? 'AutoPause' : null
-        requestedBackupStorageRedundancy: 'Local'
+        objectId: appId.properties.principalId
+        principalName: names.id
+        principalType: 'ServicePrincipal'
       }
     ]
+    // Public endpoint (exception: no private endpoints in the POC). 0.0.0.0 lets Azure
+    // services in (Container Apps egress has no fixed IP without a VNet).
+    firewallRules: [{ name: 'AllowAllAzureServices', startIpAddress: '0.0.0.0', endIpAddress: '0.0.0.0' }]
+    databases: [{ name: names.db }]
   }
 }
 
@@ -174,8 +178,9 @@ module api 'br/public:avm/res/app/container-app:0.23.1' = {
         resources: { cpu: json('0.25'), memory: '0.5Gi' }
         env: [
           { name: 'AZURE_CLIENT_ID', value: appId.properties.clientId }
-          { name: 'SQL_SERVER', value: sql.outputs.fullyQualifiedDomainName }
-          { name: 'SQL_DATABASE', value: names.db }
+          { name: 'PGHOST', value: databaseEnabled ? pg!.outputs.fqdn : '' }
+          { name: 'PGDATABASE', value: names.db }
+          { name: 'PGUSER', value: names.id }
           { name: 'KEY_VAULT_URI', value: kv.outputs.uri }
         ]
         probes: [
@@ -195,5 +200,5 @@ module api 'br/public:avm/res/app/container-app:0.23.1' = {
 
 output apiUrl string = 'https://${api.outputs.fqdn}'
 output keyVaultUri string = kv.outputs.uri
-output sqlServerFqdn string = sql.outputs.fullyQualifiedDomainName
+output databaseFqdn string = databaseEnabled ? pg!.outputs.fqdn : ''
 output appIdentityClientId string = appId.properties.clientId

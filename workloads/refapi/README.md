@@ -8,7 +8,7 @@ it for drift and policy gaps, and ships changes to it through dev, test and prod
  ┌────────────────────────────────────────────────────────────────────────┐
  │ cae-refapi-<env> ── ca-refapi-api (HTTPS, scales 0..N)                 │
  │                        │ identity id-refapi-<env> (made by vending)    │
- │   Azure SQL sql-refapi-<env>-<suffix> / db app  (Entra ID only) ◄──────┤
+ │   PostgreSQL psql-refapi-<env>-<suffix> / db app (Entra, dev only) ◄──┤
  │   Key Vault kv-refapi-<env>-<suffix>  (RBAC)                    ◄──────┤
  │   Log Analytics log-refapi-<env> (daily cap)                           │
  └────────────────────────────────────────────────────────────────────────┘
@@ -17,7 +17,7 @@ it for drift and policy gaps, and ships changes to it through dev, test and prod
 | Resource | Name | Notes |
 | --- | --- | --- |
 | Container Apps env + app | `cae-refapi-<env>`, `ca-refapi-api` | Consumption, scales to zero; placeholder image |
-| Azure SQL | `sql-refapi-<env>-<suffix>`, database `app` | Serverless GP, free offer (pauses at the free limit); Entra ID only, the app identity is admin |
+| PostgreSQL Flexible Server | `psql-refapi-<env>-<suffix>`, database `app` | Burstable B1ms, 32 GB, PostgreSQL 16, no HA or geo backup (~15-19 USD a month). Entra ID only, the app identity is admin. Dev only (`databaseEnabled = false` in test and prod) to stay inside the credit. Replaced Azure SQL, which the POC subscription can't create in Canada Central (ProvisioningDisabled). |
 | Key Vault | `kv-refapi-<env>-<suffix>` | RBAC; the app identity has Secrets User (granted by vending) |
 | Managed identity | `id-refapi-<env>` | Outside the stack, made by vending; no secrets anywhere |
 | Log Analytics | `log-refapi-<env>` | 30-day retention, 0.05 GB/day cap |
