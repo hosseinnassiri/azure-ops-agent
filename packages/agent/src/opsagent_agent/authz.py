@@ -94,7 +94,9 @@ class OpaAuthzMiddleware(AgentMiddleware):  # pyright: ignore[reportMissingTypeA
                 "type": "approval",
                 "tool": authz_input.tool.name,
                 "args": authz_input.tool.args,
-                "environment": authz_input.target.environment,
+                # Plain str, not the Environment enum: the interrupt is checkpointed and
+                # LangGraph will refuse to load unregistered types on resume.
+                "environment": env.value if (env := authz_input.target.environment) else None,
                 "reasons": decision.reasons,
             }
         )

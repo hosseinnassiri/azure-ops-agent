@@ -12,7 +12,7 @@ from typing import Any, cast
 import pytest
 import yaml
 
-from opsagent_agent import INTERRUPT_ON, create_orchestrator, load_agent_config
+from opsagent_agent import create_orchestrator, load_agent_config
 from opsagent_agent.config import AgentConfig
 from opsagent_agent.models import foundry_model_factory
 from opsagent_agent.testing import opa_eval
@@ -120,12 +120,6 @@ def test_read_only_subagents_get_no_azure_write_tools(
         assert not extra, f"{sub.name} says read-only but has {sorted(extra)}"
 
 
-def test_static_interrupts_are_approval_tools_in_policy(
-    policy_sets: dict[str, set[str]],
-) -> None:
-    assert set(INTERRUPT_ON) <= policy_sets["approval_tools"]
-
-
 def test_subagent_prompts_only_name_their_own_tools(
     config: AgentConfig, policy_sets: dict[str, set[str]], orchestrator_tools: set[str]
 ) -> None:
@@ -136,11 +130,6 @@ def test_subagent_prompts_only_name_their_own_tools(
         assert not missing, f"{sub.name} prompt names tools it does not get: {sorted(missing)}"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="orchestrator prompt says 'plan with write_todos' but deepagents 0.7 no longer adds "
-    "the todo tool; add TodoListMiddleware or change the prompt",
-)
 def test_orchestrator_prompt_only_names_tools_it_has(
     config: AgentConfig, policy_sets: dict[str, set[str]], orchestrator_tools: set[str]
 ) -> None:

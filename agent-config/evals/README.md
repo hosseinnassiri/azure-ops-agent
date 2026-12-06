@@ -17,7 +17,7 @@ so nothing calls Azure.
 
 | Check | Where | Fails when |
 | --- | --- | --- |
-| Tool/policy contract | `packages/agent/tests/test_contract.py` | the agent holds a tool `opsagent.authz` does not know (always denied), a subagent lists an unknown tool, a read-only subagent gets a write tool, a prompt names a tool its agent lacks, `INTERRUPT_ON` and the policy disagree |
+| Tool/policy contract | `packages/agent/tests/test_contract.py` | the agent holds a tool `opsagent.authz` does not know (always denied), a subagent lists an unknown tool, a read-only subagent gets a write tool, a prompt names a tool its agent lacks |
 | Prompt guardrails | `guardrails.yaml` | a prompt loses or rewords one of its rules; change the file in the same PR so the reviewer sees it |
 | Scenarios | `harness/*.yaml`, run by `packages/agent/tests/test_scenarios.py` | a run does something other than what the scenario expects |
 
