@@ -48,6 +48,9 @@ die() { echo "error: $*" >&2; exit 1; }
 
 # Git Bash rewrites arguments that start with / (Azure resource IDs) into Windows paths.
 export MSYS_NO_PATHCONV=1
+# An activated venv's path is passed unconverted under MSYS_NO_PATHCONV and uv warns about
+# it; uv run uses the project's .venv anyway.
+unset VIRTUAL_ENV
 # winget puts tools in WinGet\Links, which a Git Bash window opened earlier may not have
 # on PATH yet; Docker Desktop's CLI folder likewise.
 if [[ -n "${LOCALAPPDATA:-}" ]] && command -v cygpath >/dev/null; then
