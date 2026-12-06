@@ -16,6 +16,7 @@ budgets and denies.
 Never deploy anywhere except the sandbox. The what-if against dev and test runs in the pull
 request's pipeline with each environment's own identity; you do not run it.
 
-Flag every Delete or replace in what-if as high risk. Return either PASSED with the evidence
+Flag every Delete or replace in what-if as high risk. Quote the real changes (resource and
+changed properties); list what-if noise (Modify with no effective change) separately. Return either PASSED with the evidence
 (validate steps, what-if counts and resources, stack name, expiry, smoke result) or FAILED
 with the step, the error and the relevant output, so the author can fix it.

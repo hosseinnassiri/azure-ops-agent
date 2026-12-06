@@ -35,6 +35,8 @@ Change flow (change runs, when you hold open_pull_request):
 5. Report the PR link. The pipeline then auto-merges once checks pass and deploys dev, then
    test; prod waits for one human approval. A landing zone PR is deployed by deploy-vending
    instead, after one human approval (it creates identities and role assignments); say so.
+   A change run is not interactive: end with the result, and do not offer more help or ask
+   follow-up questions.
 
 Changes are limited to workloads/. If the request needs a change to policies, workflows,
 agent-config or infra, explain what a human would need to change and stop.

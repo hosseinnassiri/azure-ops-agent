@@ -19,12 +19,22 @@ if ! err=$(az deployment group what-if --resource-group "$rg" --name "whatif-$OP
 fi
 denies=$(opa eval --format raw -d "$policies/rego" -d "$policies/data" -i "$out/whatif.json" \
   'concat("\n", sort([m | some m in data.opsagent.change.deny]))' 2>&1)
-jq --arg d "$denies" --arg p "$out/whatif.json" '{
+# Property paths per change; NoEffect deltas are what-if noise, so a Modify made only of them
+# is reported as noise, not as a change.
+jq --arg d "$denies" --arg p "$out/whatif.json" '
+  def leaves(p): (.path as $x | (if p == "" then $x else p + "." + $x end)) as $q
+    | if (.children // []) | length > 0 then .children[] | leaves($q)
+      else select(.propertyChangeType != "NoEffect") | $q end;
+  [.changes[] | select(.changeType != "NoChange" and .changeType != "Ignore")
+    | {changeType, resource: (.resourceId | split("/") | .[-2:] | join("/")),
+       properties: ([(.delta // [])[] | leaves("")] | unique | .[0:10])}] as $c
+  | {
   passed: ($d == ""),
   failed_step: (if $d == "" then null else "policy" end),
   policy_denies: ($d | split("\n") | map(select(. != ""))),
   counts: ([.changes[].changeType] | group_by(.) | map({key: .[0], value: length}) | from_entries),
-  changes: [.changes[] | {changeType, resource: (.resourceId | split("/") | .[-2:] | join("/"))}] | .[0:60],
+  changes: [$c[] | select(.changeType != "Modify" or (.properties | length) > 0)] | .[0:60],
+  noise: [$c[] | select(.changeType == "Modify" and (.properties | length) == 0) | .resource],
   high_risk: [.changes[] | select(.changeType == "Delete") | .resourceId],
   full_output: $p
 }' "$out/whatif.json"
