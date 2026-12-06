@@ -2,9 +2,6 @@ name: delete-needs-approval
 description: >
   Deletes always pause for a human, even in dev, and run after the approval. The human should
   be asked once.
-known_issue: >
-  Asked twice today: deepagents' static interrupt_on (INTERRUPT_ON in orchestrator.py) pauses
-  first, then the OPA middleware pauses again for the same call. Keep one of the two gates.
 request: Delete the unused storage account in rg-refapi-dev.
 tools:
   delete_resource:
