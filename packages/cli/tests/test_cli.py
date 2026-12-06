@@ -4,7 +4,7 @@ import httpx
 import pytest
 from typer.testing import CliRunner
 
-from opsagent_cli import main
+from opsagent_cli import agent, main
 
 runner = CliRunner()
 
@@ -51,3 +51,24 @@ def test_graph_help_lists_commands() -> None:
     assert result.exit_code == 0
     assert "migrate" in result.output
     assert "sync" in result.output
+
+
+def test_answer_for_opa_and_hitl(monkeypatch: pytest.MonkeyPatch) -> None:
+    def yes(*_a: object, **_k: object) -> bool:
+        return True
+
+    monkeypatch.setattr("typer.confirm", yes)
+    assert agent.answer_for({"type": "approval"}, no_input=False) == {"decision": "approve"}
+    hitl = agent.answer_for({"action_requests": [{}, {}]}, no_input=False)
+    assert hitl == {"decisions": [{"type": "approve"}, {"type": "approve"}]}
+    rejected = agent.answer_for({"type": "approval"}, no_input=True)
+    assert rejected["decision"] == "reject"
+
+
+def test_ask_setup_error_is_one_line(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("OPSAGENT_FOUNDRY_ENDPOINT", raising=False)
+    result = runner.invoke(main.app, ["ask", "hi"])
+    assert result.exit_code == 1
+    assert "error: OPSAGENT_FOUNDRY_ENDPOINT is not set" in result.output
+    assert "Traceback" not in result.output

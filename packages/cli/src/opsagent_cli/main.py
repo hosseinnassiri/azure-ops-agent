@@ -1,7 +1,7 @@
 """``opsagent`` CLI. Talks to the Agent API only, never to Azure directly.
 
-M0 ships ``health`` and ``version``; ``ask``, ``change``, ``runs`` and ``jobs`` follow the API.
-``graph`` (M1) runs locally against Neo4j and Azure while the agent is local-first.
+``health`` and ``version`` call the API. While the agent is local-first, ``ask``, ``chat``
+(M2) and ``graph`` (M1) run in this process against the local stack and Azure.
 """
 
 from typing import Annotated
@@ -9,10 +9,12 @@ from typing import Annotated
 import httpx
 import typer
 
-from opsagent_cli import graph
+from opsagent_cli import agent, graph
 
 app = typer.Typer(help="Ops Agent command line.", no_args_is_help=True)
 app.add_typer(graph.app, name="graph")
+app.command()(agent.ask)
+app.command()(agent.chat)
 
 ApiUrl = Annotated[str, typer.Option(envvar="OPSAGENT_API_URL", help="Agent API base URL.")]
 

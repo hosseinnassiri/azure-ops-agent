@@ -17,6 +17,21 @@ docker compose -f local/docker-compose.yml --env-file local/.env ps
 uv run opsagent --help                                 # the agent reads local/.env too
 ```
 
+## Talk to the agent
+
+```bash
+uv run opsagent ask "Which resources does the refapi dev container app depend on?"
+uv run opsagent chat                       # until you type exit
+uv run opsagent chat --thread <id>         # continue a conversation (kept in Postgres)
+```
+
+The agent signs in to Foundry, Resource Graph and Log Analytics as sp-opsagent-local
+(certificate from `local/.env`), or as your `az login` before the bootstrap. Every tool call
+goes through OPA first: denials come back to the model as errors, and a call that needs an
+approval (prod) pauses and asks you at the prompt. Each answer ends with its Langfuse trace.
+It prints a `note:` for anything not configured yet (for example no Foundry endpoint before
+`deploy-agent-lz`).
+
 `local/.env` and `local/secrets/` (the agent's certificate) are git-ignored. Re-run
 `scripts/local-env.sh` after the bootstrap and after the first `deploy-agent-lz` to pick up
 the Azure values; existing secrets are kept.

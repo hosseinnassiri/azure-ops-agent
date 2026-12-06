@@ -24,7 +24,8 @@ class OpaClient:
         """Ask OPA whether a tool call is allowed. Raises ``OpaError`` on failure."""
         try:
             resp = self._client.post(
-                DECISION_PATH, json={"input": authz_input.model_dump(mode="json")}
+                DECISION_PATH,
+                json={"input": authz_input.model_dump(mode="json", exclude_none=True)},
             )
             resp.raise_for_status()
         except httpx.HTTPError as exc:

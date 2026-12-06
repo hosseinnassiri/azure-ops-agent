@@ -3,8 +3,9 @@
 # deploy environments, sets the variables printed by scripts/bootstrap-azure.sh, and adds
 # labels and main-branch protection. Safe to re-run.
 #   REPO=owner/name (default: current repo)
-#   BOOTSTRAP_OUTPUTS, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID, OPSAGENT_LOCATION,
-#   OPSAGENT_OWNER: optional; when set, variables are written too.
+#   Variables: read from the opsagent-bootstrap deployment when `az` is signed in to the
+#   subscription (or pass BOOTSTRAP_OUTPUTS, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID,
+#   OPSAGENT_LOCATION, OPSAGENT_OWNER yourself).
 set -euo pipefail
 REPO=${REPO:-$(gh repo view --json nameWithOwner -q .nameWithOwner)}
 me=$(gh api user -q .id)
@@ -33,7 +34,19 @@ JSON
   fi
 done
 
-if [[ -n "${BOOTSTRAP_OUTPUTS:-}" ]]; then
+if [[ -z "${BOOTSTRAP_OUTPUTS:-}" ]] && command -v az >/dev/null \
+  && dep=$(az deployment sub show --name opsagent-bootstrap -o json 2>/dev/null); then
+  BOOTSTRAP_OUTPUTS=$(jq -c .properties.outputs <<<"$dep")
+  AZURE_TENANT_ID=${AZURE_TENANT_ID:-$(az account show --query tenantId -o tsv)}
+  AZURE_SUBSCRIPTION_ID=${AZURE_SUBSCRIPTION_ID:-$(az account show --query id -o tsv)}
+  OPSAGENT_LOCATION=${OPSAGENT_LOCATION:-$(jq -r .location <<<"$dep")}
+  OPSAGENT_OWNER=${OPSAGENT_OWNER:-$(az ad signed-in-user show --query userPrincipalName -o tsv)}
+fi
+
+if [[ -z "${BOOTSTRAP_OUTPUTS:-}" ]]; then
+  echo "warning: no opsagent-bootstrap outputs (run scripts/bootstrap-azure.sh first, signed in" >&2
+  echo "with az to the same subscription); deploy workflows skip until variables are set" >&2
+else
   echo "== variables"
   for v in AZURE_TENANT_ID AZURE_SUBSCRIPTION_ID OPSAGENT_LOCATION OPSAGENT_OWNER; do
     gh variable set "$v" --repo "$REPO" --body "${!v:?$v is required with BOOTSTRAP_OUTPUTS}"

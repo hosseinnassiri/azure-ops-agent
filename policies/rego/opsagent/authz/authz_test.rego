@@ -73,3 +73,9 @@ test_token_budget_enforced if {
 	not d.allow
 	d.reasons == ["token budget for this run is spent"]
 }
+
+test_null_token_budget_means_no_budget if {
+	inp := json.patch(call("graph_query", "dev"), [{"op": "replace", "path": "/context", "value": {"tokens_used": 0, "token_budget": null}}])
+	d := authz.decision with input as inp
+	d.allow
+}

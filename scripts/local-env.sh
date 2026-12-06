@@ -38,17 +38,21 @@ put LANGFUSE_ADMIN_EMAIL "${LANGFUSE_ADMIN_EMAIL:-admin@opsagent.local}"
 put LANGFUSE_ADMIN_PASSWORD "$(rand 12)"
 
 # ---- agent settings for the local stack ----
+# 127.0.0.1, not localhost: on Windows localhost resolves to ::1 first, and connections to
+# ::1 through Docker Desktop can hang. These lines are rewritten on every run.
 # shellcheck disable=SC1090
 source "$env_file"
-put OPSAGENT_POSTGRES_URI "postgresql://opsagent:${OPSAGENT_DB_PASSWORD}@localhost:5432/opsagent"
-put OPSAGENT_NEO4J_URI "bolt://localhost:7687"
+FORCE=1
+put OPSAGENT_POSTGRES_URI "postgresql://opsagent:${OPSAGENT_DB_PASSWORD}@127.0.0.1:5432/opsagent"
+put OPSAGENT_NEO4J_URI "bolt://127.0.0.1:7687"
 put OPSAGENT_NEO4J_USER "neo4j"
 put OPSAGENT_NEO4J_PASSWORD "$NEO4J_PASSWORD"
-put OPSAGENT_OPA_URL "http://localhost:8181"
+put OPSAGENT_OPA_URL "http://127.0.0.1:8181"
 put OPSAGENT_TRACING_BACKEND "langfuse"
-put OPSAGENT_LANGFUSE_HOST "http://localhost:3000"
-put LANGFUSE_HOST "http://localhost:3000"
+put OPSAGENT_LANGFUSE_HOST "http://127.0.0.1:3000"
+put LANGFUSE_HOST "http://127.0.0.1:3000"
 put OPSAGENT_REGION "canadacentral"
+FORCE=0
 
 # ---- Azure values (optional; needs az login and the bootstrap) ----
 if command -v az >/dev/null && az account show >/dev/null 2>&1; then
@@ -73,4 +77,4 @@ else
   echo "note: az is not signed in; Azure values left as they are"
 fi
 
-echo "wrote $env_file. Langfuse: http://localhost:3000 (user ${LANGFUSE_ADMIN_EMAIL})"
+echo "wrote $env_file. Langfuse: http://127.0.0.1:3000 (user ${LANGFUSE_ADMIN_EMAIL})"
