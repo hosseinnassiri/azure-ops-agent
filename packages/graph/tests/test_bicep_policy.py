@@ -22,7 +22,9 @@ def test_scan_repo_finds_avm_modules_in_this_repo() -> None:
     assert b.nodes[("BicepFile", "workloads/refapi/main.bicep")].props["commit"] == "abc"
     uses = {(e.from_key, e.to_key) for e in b.edges_of("USES_MODULE")}
     assert any(
-        f == "workloads/refapi/main.bicep" and m.startswith("avm/res/sql/server@") for f, m in uses
+        f == "workloads/refapi/main.bicep"
+        and m.startswith("avm/res/db-for-postgre-sql/flexible-server@")
+        for f, m in uses
     )
 
 
