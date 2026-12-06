@@ -58,8 +58,18 @@ else
 fi
 
 echo "== labels"
-label() { gh api -X POST "repos/$REPO/labels" -f name="$1" -f color="$2" -f description="$3" --silent 2>/dev/null \
-  || gh api -X PATCH "repos/$REPO/labels/$1" -f color="$2" -f description="$3" --silent; }
+# Labels are a convenience: retry GitHub hiccups (502s happen), then warn and go on.
+label() {
+  local try
+  for try in 1 2 3; do
+    gh api -X POST "repos/$REPO/labels" -f name="$1" -f color="$2" -f description="$3" --silent 2>/dev/null \
+      && return 0
+    gh api -X PATCH "repos/$REPO/labels/$1" -f color="$2" -f description="$3" --silent 2>/dev/null \
+      && return 0
+    sleep $((try * 3))
+  done
+  echo "warning: could not create or update label $1 (GitHub error); continuing" >&2
+}
 label poc 0e8a16 "POC work breakdown task"
 label agent-finding d93f0b "Drift, compliance or triage finding from Ops Agent"
 label agent-change 1d76db "Change proposed by Ops Agent"
