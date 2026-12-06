@@ -65,5 +65,16 @@ reference workload), then refreshes `local/.env`, syncs the estate graph and ask
 first question. Runs on `vend`, `opsagent` and `refapi-prod` wait for your approval: the script
 prints the run link and waits. `scripts/setup.sh --help` lists the options.
 
+When something fails, or before re-running, `scripts/doctor.sh` (or `scripts/setup.sh --check`)
+checks everything setup relies on and says what to fix. It changes nothing: tools, line
+endings, sign-ins, resource providers, GitHub variables, each environment's OIDC subject
+against its identity's federated credential, `local/.env` and the local stack.
+
+CI runs the deploy inputs the way GitHub does, without Azure (`scripts/ci/check-deploy-paths.sh`).
+It builds every `.bicepparam` with no repo variables set, checks that each `vars.X` has a default
+or is set by our scripts, and that every resource provider the templates use is registered by
+the bootstrap. It also runs the OPA change policy on a what-if synthesized from our own
+templates. A Windows job runs the CLI and the offline preflight in Git Bash.
+
 Deploy workflows skip themselves until the `AZURE_SUBSCRIPTION_ID` repo variable is set, so CI
 stays green before the bootstrap. Details in [infra/README.md](infra/README.md).
