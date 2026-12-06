@@ -13,6 +13,7 @@ prompts/orchestrator.md:
   - give up after 3 failed verifications
   - never call it before the verifier passed
   - changes are limited to workloads/
+  - do not offer more help or ask follow-up questions
 prompts/estate_analyst.md:
   - never change anything
 prompts/drift_compliance.md:

@@ -77,10 +77,23 @@ jobs:
             echo
             jq -r '[.changes[].changeType] | group_by(.) | map("\(.[0]): \(length)") | join(", ")' whatif.json
             echo
-            echo '| Change | Resource |'
-            echo '| --- | --- |'
-            jq -r '.changes[] | select(.changeType != "NoChange" and .changeType != "Ignore")
-              | "| \(.changeType) | `\(.resourceId | split("/") | .[-2:] | join("/"))` |"' whatif.json
+            # Property paths that really change; NoEffect deltas are what-if noise (values
+            # the provider echoes back differently), so a Modify made only of them is noise.
+            # shellcheck disable=SC2016
+            jq -r '
+              def leaves(p): (.path as $x | (if p == "" then $x else p + "." + $x end)) as $q
+                | if (.children // []) | length > 0 then .children[] | leaves($q)
+                  else select(.propertyChangeType != "NoEffect") | $q end;
+              [.changes[] | select(.changeType != "NoChange" and .changeType != "Ignore")
+                | {t: .changeType, r: (.resourceId | split("/") | .[-2:] | join("/")),
+                   p: ([(.delta // [])[] | leaves("")] | unique)}] as $c
+              | ($c | map(select(.t != "Modify" or (.p | length) > 0))) as $real
+              | ($c | map(select(.t == "Modify" and (.p | length) == 0))) as $noise
+              | "| Change | Resource | Properties |", "| --- | --- | --- |",
+                ($real[] | "| \(.t) | `\(.r)` | \(.p[0:6] | map("`" + . + "`") | join(", "))\(if (.p | length) > 6 then " …" else "" end) |"),
+                (if ($noise | length) > 0 then "",
+                  "Modify with no effective change (what-if noise): \($noise | map("`" + .r + "`") | join(", "))"
+                 else empty end)' whatif.json
           } > whatif.md
       - name: Policy check on what-if
         run: |
