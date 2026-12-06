@@ -13,7 +13,7 @@
 #   2. Azure bootstrap: agent app registration + certificate, resource groups, identities, RBAC
 #   3. GitHub bootstrap: environments, variables (incl. OPSAGENT_BUDGET_EMAILS), labels,
 #      branch protection
-#   4. local stack: local/.env, Docker Compose (Postgres, Neo4j, OPA, Langfuse)
+#   4. local stack: local/.env, Docker Compose (Postgres, Neo4j, OPA, Langfuse), sandbox image
 #   5. deploys through GitHub Actions: deploy-governance, deploy-agent-lz (and deploy-refapi
 #      with --with-refapi). Runs on the vend, opsagent and refapi-prod environments wait
 #      for your approval in the browser; the script prints the link and waits.
@@ -108,6 +108,8 @@ fi
 step "4/6 local stack"
 bash scripts/local-env.sh
 docker compose -f local/docker-compose.yml --env-file local/.env up -d --wait
+# Code sandbox for change runs (opsagent change); the first build takes a few minutes.
+docker build --quiet -t opsagent-sandbox:local local/sandbox >/dev/null
 uv sync --all-packages
 
 if ((skip_deploy)); then

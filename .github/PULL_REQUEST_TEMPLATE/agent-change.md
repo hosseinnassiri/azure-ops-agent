@@ -1,4 +1,5 @@
-<!-- Template for PRs opened by Ops Agent (FR-15). Every section is required. -->
+<!-- Template for PRs opened by Ops Agent (FR-15). Every section is required.
+     opsagent_tools.change.PR_TEMPLATE renders the same sections; keep the two in step. -->
 ## Intent
 <!-- The request in one or two sentences, and who asked. -->
 
@@ -17,10 +18,10 @@
 | Conftest (OPA) | |
 | What-if (sandbox) | |
 | Sandbox deploy + smoke tests | |
-| What-if (target) | |
+| What-if (dev, test) | posted on this PR by the deploy-refapi pipeline |
 
 ## Sandbox evidence
-<!-- rg-sbx-<runId>, stack ID, smoke test output. -->
+<!-- stk-sbx-<runId> in rg-sandbox, stack ID, expiry, smoke test output. -->
 
 ## Trace
 - Run ID:

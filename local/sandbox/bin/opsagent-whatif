@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# whatif (FR-12 step 5): what-if of the change against rg-sandbox with the target's values,
+# then the OPA change rules on the what-if (same rules the pipeline applies before a deploy).
+# The full JSON stays in /scratch; prints a summary object.
+# Usage: opsagent-whatif <template.bicep> <params.bicepparam>
+set -uo pipefail
+tpl=${1:?template}; params=${2:?params}
+rg=${OPSAGENT_SANDBOX_RG:-rg-sandbox}
+policies=${OPSAGENT_POLICIES:-/opt/opsagent/policies}
+out=/scratch/whatif; mkdir -p "$out"
+if ! err=$(opsagent-params "$params" "$out/params.json" 2>&1); then
+  jq -n --arg e "$err" '{passed: false, failed_step: "parameters", error: $e}'; exit 1
+fi
+if ! err=$(az deployment group what-if --resource-group "$rg" --name "whatif-$OPSAGENT_RUN_ID" \
+    --template-file "$tpl" --parameters "@$out/params.json" --no-pretty-print 2>&1 >"$out/whatif.json"); then
+  jq -n --arg e "${err:0:4000}" '{passed: false, failed_step: "whatif", error: $e}'; exit 1
+fi
+denies=$(opa eval --format raw -d "$policies/rego" -d "$policies/data" -i "$out/whatif.json" \
+  'concat("\n", sort([m | some m in data.opsagent.change.deny]))' 2>&1)
+jq --arg d "$denies" --arg p "$out/whatif.json" '{
+  passed: ($d == ""),
+  failed_step: (if $d == "" then null else "policy" end),
+  policy_denies: ($d | split("\n") | map(select(. != ""))),
+  counts: ([.changes[].changeType] | group_by(.) | map({key: .[0], value: length}) | from_entries),
+  changes: [.changes[] | {changeType, resource: (.resourceId | split("/") | .[-2:] | join("/"))}] | .[0:60],
+  high_risk: [.changes[] | select(.changeType == "Delete") | .resourceId],
+  full_output: $p
+}' "$out/whatif.json"
+[[ -z "$denies" ]]

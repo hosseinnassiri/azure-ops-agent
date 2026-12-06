@@ -31,7 +31,8 @@ test_sandbox_deploy_only_in_sandbox if {
 
 test_pull_requests_run_without_approval if {
 	every env in ["dev", "test", "prod"] {
-		d := authz.decision with input as call("open_pull_request", env)
+		inp := json.patch(call("open_pull_request", env), [{"op": "replace", "path": "/tool/args", "value": {"paths": ["workloads/refapi/dev.bicepparam"]}}])
+		d := authz.decision with input as inp
 		d.allow
 		not d.requires_approval
 	}
@@ -78,4 +79,45 @@ test_null_token_budget_means_no_budget if {
 	inp := json.patch(call("graph_query", "dev"), [{"op": "replace", "path": "/context", "value": {"tokens_used": 0, "token_budget": null}}])
 	d := authz.decision with input as inp
 	d.allow
+}
+
+pr_call(paths) := json.patch(call("open_pull_request", "dev"), [{"op": "replace", "path": "/tool/args", "value": {"paths": paths}}])
+
+test_pr_on_workload_code_allowed if {
+	d := authz.decision with input as pr_call(["workloads/refapi/main.bicep", "workloads/refapi/dev.bicepparam"])
+	d.allow
+	not d.requires_approval
+}
+
+test_pr_may_not_change_policies_or_pipeline if {
+	d := authz.decision with input as pr_call(["workloads/refapi/main.bicep", "policies/data/exceptions.yaml", ".github/workflows/deploy-refapi.yml"])
+	not d.allow
+	d.reasons == [
+		"agent pull requests may not change '.github/workflows/deploy-refapi.yml'",
+		"agent pull requests may not change 'policies/data/exceptions.yaml'",
+	]
+}
+
+test_pr_path_traversal_denied if {
+	d := authz.decision with input as pr_call(["workloads/../policies/rego/x.rego"])
+	not d.allow
+}
+
+test_pr_needs_paths if {
+	d := authz.decision with input as pr_call([])
+	not d.allow
+	d.reasons == ["open_pull_request must list the changed paths"]
+}
+
+exec_call(cmd) := json.patch(call("execute", "sandbox"), [{"op": "replace", "path": "/tool/args", "value": {"command": cmd}}])
+
+test_execute_allowed_in_sandbox if {
+	authz.decision.allow with input as exec_call("bicep build workloads/refapi/main.bicep")
+}
+
+test_execute_may_not_read_credentials if {
+	every cmd in ["cat /run/secrets/azure.pem", "az account get-access-token", "ls ~/.azure/"] {
+		d := authz.decision with input as exec_call(cmd)
+		not d.allow
+	}
 }

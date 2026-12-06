@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # One-time GitHub setup for this repo, run by a repo admin with `gh` signed in. Creates the
 # deploy environments, sets the variables printed by scripts/bootstrap-azure.sh, and adds
-# labels and main-branch protection. Safe to re-run.
+# labels, auto-merge and main-branch protection. Safe to re-run.
 #   REPO=owner/name (default: current repo)
 #   Variables: read from the opsagent-bootstrap deployment when `az` is signed in to the
 #   subscription (or pass BOOTSTRAP_OUTPUTS, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID,
@@ -74,6 +74,9 @@ label poc 0e8a16 "POC work breakdown task"
 label agent-finding d93f0b "Drift, compliance or triage finding from Ops Agent"
 label agent-change 1d76db "Change proposed by Ops Agent"
 label allow-delete b60205 "Lets a change delete resources (policy gate)"
+
+echo "== auto-merge (agent PRs merge once required checks pass, FR-16)"
+gh api -X PATCH "repos/$REPO" -F allow_auto_merge=true -F delete_branch_on_merge=true --silent
 
 echo "== branch protection on main"
 gh api -X PUT "repos/$REPO/branches/main/protection" --input - --silent <<'JSON'

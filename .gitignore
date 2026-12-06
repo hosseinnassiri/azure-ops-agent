@@ -21,3 +21,6 @@ workloads/**/*.json
 # Local stack: generated secrets and the agent's certificate
 local/.env
 local/secrets/
+
+# Change runs: per-run worktrees and policy copies (opsagent change)
+.opsagent/

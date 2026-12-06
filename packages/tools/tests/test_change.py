@@ -1,0 +1,311 @@
+"""Change-flow tools: Docker sandbox commands, the Git worktree and the PR tool. Docker and
+``gh`` are faked; Git is real, against a local bare repository standing in for origin."""
+
+import json
+import shutil
+import subprocess
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
+
+import pytest
+from deepagents.backends.protocol import ExecuteResponse
+
+from opsagent_tools import (
+    ChangeContext,
+    ChangeWorkspace,
+    DockerSandbox,
+    SandboxSpec,
+    make_change_tools,
+    render_pr_body,
+)
+from opsagent_tools.workspace import _run as git_run  # pyright: ignore[reportPrivateUsage]
+
+# --- sandbox -------------------------------------------------------------------------------
+
+
+class FakeDocker:
+    def __init__(self, rc: int = 0, stdout: bytes = b"ok", stderr: bytes = b"") -> None:
+        self.calls: list[tuple[list[str], bytes | None]] = []
+        self.rc, self.stdout, self.stderr = rc, stdout, stderr
+
+    def __call__(
+        self, cmd: list[str], stdin: bytes | None, timeout: int
+    ) -> subprocess.CompletedProcess[bytes]:
+        del timeout
+        self.calls.append((cmd, stdin))
+        return subprocess.CompletedProcess(cmd, self.rc, self.stdout, self.stderr)
+
+
+def _spec(tmp_path: Path, cert: Path | None = None) -> SandboxSpec:
+    return SandboxSpec(
+        run_id="20261206-2100-ab12",
+        workspace=tmp_path / "wt",
+        policies=tmp_path / "pol",
+        certificate=cert,
+        env={"AZURE_CLIENT_ID": "cid"},
+    )
+
+
+def test_start_mounts_worktree_policies_and_certificate(tmp_path: Path) -> None:
+    docker = FakeDocker()
+    sbx = DockerSandbox(_spec(tmp_path, cert=tmp_path / "sp.pem"), runner=docker)
+    sbx.start()
+    run_cmd = docker.calls[0][0]
+    assert run_cmd[:2] == ["docker", "run"]
+    assert "opsagent-sbx-20261206-2100-ab12" in run_cmd
+    mounts = [run_cmd[i + 1] for i, a in enumerate(run_cmd) if a == "--mount"]
+    assert f"type=bind,source={tmp_path / 'wt'},target=/workspace" in mounts
+    assert f"type=bind,source={tmp_path / 'pol'},target=/opt/opsagent/policies,readonly" in mounts
+    assert (
+        f"type=bind,source={tmp_path / 'sp.pem'},target=/run/secrets/azure.pem,readonly" in mounts
+    )
+    assert "OPSAGENT_RUN_ID=20261206-2100-ab12" in run_cmd
+    assert "AZURE_CLIENT_ID=cid" in run_cmd
+    assert run_cmd[-1] == "opsagent-sandbox:local"
+    sbx.stop()
+    assert docker.calls[-1][0][:3] == ["docker", "rm", "--force"]
+
+
+def test_start_fails_with_a_hint(tmp_path: Path) -> None:
+    sbx = DockerSandbox(_spec(tmp_path), runner=FakeDocker(rc=125, stderr=b"no such image"))
+    with pytest.raises(RuntimeError, match=r"scripts/setup\.sh"):
+        sbx.start()
+
+
+def test_execute_runs_in_workspace_and_truncates(tmp_path: Path) -> None:
+    docker = FakeDocker(stdout=b"x" * 40_000)
+    resp = DockerSandbox(_spec(tmp_path), runner=docker).execute("bicep build main.bicep")
+    cmd = docker.calls[0][0]
+    assert cmd[:4] == ["docker", "exec", "--workdir", "/workspace"]
+    assert cmd[-3:] == ["bash", "-lc", "bicep build main.bicep"]
+    assert resp.exit_code == 0
+    assert resp.truncated
+    assert "[truncated]" in resp.output
+
+
+def test_upload_and_download(tmp_path: Path) -> None:
+    docker = FakeDocker(stdout=b"content")
+    sbx = DockerSandbox(_spec(tmp_path), runner=docker)
+    up = sbx.upload_files([("/workspace/workloads/a b/x.bicep", b"param x int")])
+    assert up[0].error is None
+    cmd, stdin = docker.calls[0]
+    assert stdin == b"param x int"
+    assert "mkdir -p '/workspace/workloads/a b'" in cmd[-1]
+    down = sbx.download_files(["/workspace/x"])
+    assert down[0].content == b"content"
+    missing = DockerSandbox(
+        _spec(tmp_path), runner=FakeDocker(rc=1, stderr=b"cat: x: No such file or directory")
+    ).download_files(["/workspace/x"])
+    assert missing[0].error == "file_not_found"
+
+
+# --- sandbox tools -------------------------------------------------------------------------
+
+
+class FakeExec:
+    def __init__(self, output: str, code: int = 0) -> None:
+        self.output, self.code = output, code
+        self.commands: list[tuple[str, int]] = []
+
+    def __call__(self, cmd: str, timeout: int) -> ExecuteResponse:
+        self.commands.append((cmd, timeout))
+        return ExecuteResponse(output=self.output, exit_code=self.code)
+
+
+def _tools(exec_: FakeExec, ctx: ChangeContext | None = None) -> dict[str, Any]:
+    ctx = ctx or ChangeContext(run_id="r1", workspace=ChangeWorkspace(Path("."), "r1"))
+    return {t.name: t for t in make_change_tools(exec_, ctx)}
+
+
+def test_validate_returns_the_scripts_json() -> None:
+    fx = FakeExec('login noise\n{\n  "passed": true,\n  "steps": []\n}\n')
+    out = json.loads(
+        _tools(fx)["bicep_validate"].invoke({"path": "/workspace/workloads/refapi/main.bicep"})
+    )
+    assert out == {"passed": True, "steps": []}
+    assert fx.commands[0][0] == "opsagent-validate workloads/refapi/main.bicep"
+
+
+def test_non_json_output_is_wrapped_with_the_exit_code() -> None:
+    fx = FakeExec("bash: opsagent-whatif: command not found", code=127)
+    out = json.loads(
+        _tools(fx)["whatif"].invoke({"template": "a.bicep", "parameters": "a.bicepparam"})
+    )
+    assert out["passed"] is False
+    assert out["exit_code"] == 127
+
+
+def test_sandbox_deploy_clamps_ttl_and_quotes_paths() -> None:
+    fx = FakeExec('{"passed": true}')
+    tool = _tools(fx)["sandbox_deploy"]
+    tool.invoke(
+        {
+            "template": "workloads/refapi/main.bicep",
+            "parameters": "workloads/refapi/dev.bicepparam; rm -rf /",
+            "environment": "sandbox",
+            "ttl_hours": 99,
+            "include_database": True,
+        }
+    )
+    cmd = fx.commands[0][0]
+    assert cmd.startswith("INCLUDE_DATABASE=1 opsagent-deploy workloads/refapi/main.bicep")
+    assert "'workloads/refapi/dev.bicepparam; rm -rf /'" in cmd
+    assert cmd.endswith(" 4")
+
+
+def test_pr_body_has_every_template_section() -> None:
+    ctx = ChangeContext(
+        run_id="r9", workspace=ChangeWorkspace(Path("."), "r9"), trace_url="https://lf/t"
+    )
+    body = render_pr_body(
+        ctx, intent="i", changes="c", whatif_summary="w", checks="k", sandbox_evidence="s"
+    )
+    for heading in (
+        "## Intent",
+        "## Changes",
+        "## What-if summary",
+        "## Checks",
+        "## Sandbox evidence",
+        "## Trace",
+    ):
+        assert heading in body
+    assert "`r9`" in body
+    assert "https://lf/t" in body
+
+
+# --- worktree and pull request (real git, fake gh) -----------------------------------------
+
+needs_git = pytest.mark.skipif(shutil.which("git") is None, reason="git not installed")
+
+
+def _git(cwd: Path, *args: str) -> str:
+    return subprocess.run(  # noqa: S603
+        ["git", *args],  # noqa: S607
+        cwd=cwd,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+
+
+@pytest.fixture
+def repo(tmp_path: Path) -> Path:
+    origin = tmp_path / "origin.git"
+    _git(tmp_path, "init", "--quiet", "--bare", "--initial-branch=main", str(origin))
+    clone = tmp_path / "clone"
+    _git(tmp_path, "clone", "--quiet", str(origin), str(clone))
+    _git(clone, "config", "user.email", "t@example.com")
+    _git(clone, "config", "user.name", "t")
+    (clone / "workloads" / "refapi").mkdir(parents=True)
+    (clone / "workloads" / "refapi" / "dev.bicepparam").write_text("param apiMaxReplicas = 2\n")
+    (clone / "policies" / "data").mkdir(parents=True)
+    (clone / "policies" / "data" / "config.yaml").write_text("x: 1\n")
+    _git(clone, "add", ".")
+    _git(clone, "commit", "--quiet", "-m", "init")
+    _git(clone, "push", "--quiet", "origin", "main")
+    return clone
+
+
+class FakeGh:
+    def __init__(self) -> None:
+        self.calls: list[list[str]] = []
+
+    def __call__(
+        self, cmd: Sequence[str], cwd: Path, stdin: str | None
+    ) -> subprocess.CompletedProcess[str]:
+        if cmd[0] != "gh":
+            return git_run(cmd, cwd, stdin)
+        self.calls.append([*cmd, stdin or ""])
+        out = "https://github.com/o/r/pull/7\n" if cmd[1:3] == ["pr", "create"] else ""
+        return subprocess.CompletedProcess(list(cmd), 0, out, "")
+
+
+@needs_git
+def test_change_run_end_to_end(repo: Path) -> None:
+    gh = FakeGh()
+    ws = ChangeWorkspace(repo, "r1", runner=gh)
+    ws.create()
+    assert (ws.path / "workloads" / "refapi" / "dev.bicepparam").is_file()
+    assert (ws.policies / "data" / "config.yaml").read_text() == "x: 1\n"
+    assert ws.changed_paths() == []
+
+    _git(ws.path, "config", "user.email", "t@example.com")
+    _git(ws.path, "config", "user.name", "t")
+    (ws.path / "workloads" / "refapi" / "dev.bicepparam").write_text("param apiMaxReplicas = 3\n")
+    ctx = ChangeContext(run_id="r1", workspace=ws, trace_url=None)
+    pr = _tools(FakeExec("{}"), ctx)["open_pull_request"]
+    args: dict[str, Any] = {
+        "title": "refapi: 3 replicas",
+        "paths": ["workloads/refapi/dev.bicepparam", "policies/data/config.yaml"],
+        "intent": "i",
+        "changes": "c",
+        "whatif_summary": "w",
+        "checks": "k",
+        "sandbox_evidence": "s",
+    }
+    mismatch = json.loads(pr.invoke(args))
+    assert mismatch["error"] == "paths must list exactly the changed files"
+
+    args["paths"] = ["/workspace/workloads/refapi/dev.bicepparam"]
+    out = json.loads(pr.invoke(args))
+    assert out["url"] == "https://github.com/o/r/pull/7"
+    assert out["number"] == 7
+    assert out["auto_merge"].startswith("on")
+    assert ctx.opened == ["https://github.com/o/r/pull/7"]
+    pushed = _git(repo, "ls-remote", "origin", "agent/r1")
+    assert out["commit"] in pushed
+    create = next(c for c in gh.calls if c[1:3] == ["pr", "create"])
+    assert "## Intent" in create[-1]
+    assert any(c[1:4] == ["pr", "merge", "https://github.com/o/r/pull/7"] for c in gh.calls)
+    again = json.loads(pr.invoke(args))
+    assert "already opened" in again["error"]
+    ws.remove()
+    assert not ws.path.exists()
+
+
+@needs_git
+def test_open_pr_with_nothing_changed(repo: Path) -> None:
+    ws = ChangeWorkspace(repo, "r2", runner=FakeGh())
+    ws.create()
+    ctx = ChangeContext(run_id="r2", workspace=ws)
+    out = json.loads(
+        _tools(FakeExec("{}"), ctx)["open_pull_request"].invoke(
+            {
+                "title": "t",
+                "paths": ["workloads/x"],
+                "intent": "i",
+                "changes": "c",
+                "whatif_summary": "w",
+                "checks": "k",
+                "sandbox_evidence": "s",
+            }
+        )
+    )
+    assert out == {"error": "nothing changed in the worktree"}
+
+
+@needs_git
+def test_dry_run_renders_without_pushing(repo: Path) -> None:
+    gh = FakeGh()
+    ws = ChangeWorkspace(repo, "r3", runner=gh)
+    ws.create()
+    (ws.path / "workloads" / "refapi" / "dev.bicepparam").write_text("param apiMaxReplicas = 4\n")
+    ctx = ChangeContext(run_id="r3", workspace=ws, dry_run=True)
+    out = json.loads(
+        _tools(FakeExec("{}"), ctx)["open_pull_request"].invoke(
+            {
+                "title": "t",
+                "paths": ["workloads/refapi/dev.bicepparam"],
+                "intent": "i",
+                "changes": "c",
+                "whatif_summary": "w",
+                "checks": "k",
+                "sandbox_evidence": "s",
+            }
+        )
+    )
+    assert out["dry_run"] is True
+    assert "## Intent" in out["body"]
+    assert gh.calls == []
+    assert _git(repo, "ls-remote", "origin", "agent/r3") == ""

@@ -1312,12 +1312,14 @@ name = "opsagent-tools"
 version = "0.1.0"
 source = { editable = "packages/tools" }
 dependencies = [
+    { name = "deepagents" },
     { name = "langchain-core" },
     { name = "opsagent-core" },
 ]
 
 [package.metadata]
 requires-dist = [
+    { name = "deepagents", specifier = ">=0.7" },
     { name = "langchain-core", specifier = ">=1.0" },
     { name = "opsagent-core", editable = "packages/core" },
 ]

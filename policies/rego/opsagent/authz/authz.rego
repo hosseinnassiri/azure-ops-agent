@@ -14,8 +14,9 @@ read_only_tools := {
 	"bicep_validate", "whatif", "read_file", "ls", "glob", "grep", "write_todos", "task",
 }
 
-# Writes inside the agent's own scratch filesystem or the code sandbox.
-workspace_tools := {"write_file", "edit_file", "sandbox_exec"}
+# Writes inside the agent's own scratch filesystem or the code sandbox (execute is deepagents'
+# shell tool, which runs in the run's Docker sandbox; sandbox_exec is its name in the spec).
+workspace_tools := {"write_file", "edit_file", "execute", "sandbox_exec"}
 
 # GitHub writes; real environments change only after merge, through the pipeline.
 github_tools := {"open_pull_request", "upsert_issue"}
@@ -54,6 +55,36 @@ denies contains "token budget for this run is spent" if {
 	# null (no budget) is truthy in Rego and sorts below numbers, so check the type.
 	is_number(input.context.token_budget)
 	input.context.tokens_used >= input.context.token_budget
+}
+
+# The sandbox holds the agent's own Azure certificate; no command may read it.
+denies contains "execute may not read the sandbox's credentials" if {
+	input.tool.name in {"execute", "sandbox_exec"}
+	cmd := lower(object.get(input.tool.args, "command", ""))
+	some needle in {"/run/secrets", "azure.pem", ".azure/", "msal_token_cache", "get-access-token"}
+	contains(cmd, needle)
+}
+
+# Agent pull requests change workload code only (FR-11): never policies, the pipeline, the
+# agent's own prompts and tools, or bootstrap and governance.
+pr_paths := object.get(input.tool.args, "paths", [])
+
+denies contains "open_pull_request must list the changed paths" if {
+	input.tool.name == "open_pull_request"
+	count(pr_paths) == 0
+}
+
+denies contains msg if {
+	input.tool.name == "open_pull_request"
+	some p in pr_paths
+	not agent_may_change(p)
+	msg := sprintf("agent pull requests may not change '%s'", [p])
+}
+
+agent_may_change(p) if {
+	not contains(p, "..")
+	some prefix in data.opsagent_config.agent_pr_paths
+	startswith(lower(p), prefix)
 }
 
 gate := data.opsagent_config.environment_gates[env]

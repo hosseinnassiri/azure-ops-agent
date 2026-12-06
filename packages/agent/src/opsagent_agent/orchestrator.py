@@ -42,6 +42,7 @@ def build_subagents(
     model_for: ModelFactory,
     tool_registry: Mapping[str, Any],
     middleware: Sequence[Any] = (),
+    skills: Sequence[str] | None = None,
 ) -> list[SubAgent]:
     """Turn subagent definitions into deepagents ``SubAgent`` specs.
 
@@ -54,16 +55,17 @@ def build_subagents(
         missing = [t for t in sub.tools if t not in tool_registry]
         if missing:
             log.info("subagent %s: tools not registered yet: %s", sub.name, ", ".join(missing))
-        out.append(
-            SubAgent(
-                name=sub.name,
-                description=sub.description,
-                system_prompt=sub.system_prompt,
-                tools=tools,
-                model=model_for(sub.model_role),
-                middleware=list(middleware),
-            )
+        spec = SubAgent(
+            name=sub.name,
+            description=sub.description,
+            system_prompt=sub.system_prompt,
+            tools=tools,
+            model=model_for(sub.model_role),
+            middleware=list(middleware),
         )
+        if skills is not None:
+            spec["skills"] = list(skills)
+        out.append(spec)
     return out
 
 
@@ -77,18 +79,27 @@ def create_orchestrator(
     checkpointer: Any = None,
     store: Any = None,
     middleware: Sequence[Any] = (),
+    backend: Any = None,
+    skills: Sequence[str] | None = None,
 ) -> Any:
-    """Create the orchestrator graph. Returns a compiled LangGraph graph."""
+    """Create the orchestrator graph. Returns a compiled LangGraph graph.
+
+    ``backend`` is the deepagents filesystem backend: None keeps files in the run state
+    (read-only runs); a change run passes its Docker sandbox, so file tools and ``execute``
+    act on the run's worktree (FR-2). ``skills`` are skill folders in that backend (FR-5).
+    """
     model_for = model_for or default_model_factory(settings)
     registry = tool_registry or {}
     return create_deep_agent(  # pyright: ignore[reportUnknownVariableType]
         model=model_for(ModelRole.ORCHESTRATOR),
         tools=list(tools),
         system_prompt=config.orchestrator_prompt,
-        subagents=build_subagents(config, model_for, registry, middleware),
+        subagents=build_subagents(config, model_for, registry, middleware, skills),
         middleware=list(middleware),
         interrupt_on=dict(INTERRUPT_ON),
         checkpointer=checkpointer,
         store=store,
+        backend=backend,
+        skills=list(skills) if skills is not None else None,
         name="ops-agent",
     )

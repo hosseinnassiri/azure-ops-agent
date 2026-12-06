@@ -3,6 +3,8 @@ name: deploy-rg-stack
 # Reusable: what-if, OPA check on the what-if, then (unless plan-only) deploy a
 # resource-group Deployment Stack and run the post-deploy check. Used by deploy-agent-lz and
 # deploy-refapi. Login is GitHub OIDC with the environment's deploy identity.
+# With comment-on-pr, the what-if (pull requests) and the post-deploy result (after merge)
+# are posted on the pull request, one comment per stage (FR-15).
 
 on:
   workflow_call:
@@ -31,10 +33,15 @@ on:
         description: Name of a template output holding a URL that must answer after deploy
         type: string
         default: ""
+      comment-on-pr:
+        description: Post the what-if and the post-deploy result on the pull request
+        type: boolean
+        default: false
 
 permissions:
   contents: read
   id-token: write
+  pull-requests: write
 
 env:
   OPA_VERSION: 1.23.0
@@ -65,6 +72,16 @@ jobs:
             --template-file "${{ inputs.template }}" --parameters "${{ inputs.parameters }}" \
             --no-pretty-print > whatif.json
           jq -r '.changes[] | "\(.changeType)\t\(.resourceId)"' whatif.json | sort | tee -a "$GITHUB_STEP_SUMMARY"
+          {
+            echo "### What-if: ${{ inputs.stack }} (${{ inputs.environment }})"
+            echo
+            jq -r '[.changes[].changeType] | group_by(.) | map("\(.[0]): \(length)") | join(", ")' whatif.json
+            echo
+            echo '| Change | Resource |'
+            echo '| --- | --- |'
+            jq -r '.changes[] | select(.changeType != "NoChange" and .changeType != "Ignore")
+              | "| \(.changeType) | `\(.resourceId | split("/") | .[-2:] | join("/"))` |"' whatif.json
+          } > whatif.md
       - name: Policy check on what-if
         run: |
           labels='{}'
@@ -74,8 +91,19 @@ jobs:
           echo "$labels" > labels.json
           denies=$(opa eval --format raw -d policies/rego -d policies/data -d labels.json -i whatif.json \
             'concat("\n", sort([m | some m in data.opsagent.change.deny]))')
-          if [[ -n "$denies" ]]; then echo "$denies"; exit 1; fi
+          if [[ -n "$denies" ]]; then
+            echo "$denies"
+            { echo; echo "**Policy: denied**"; echo '```'; echo "$denies"; echo '```'; } >> whatif.md
+            exit 1
+          fi
           echo "what-if passes policy"
+          { echo; echo "**Policy: passed**"; } >> whatif.md
+      - name: What-if on the pull request
+        if: ${{ always() && inputs.comment-on-pr && inputs.plan-only && github.event_name == 'pull_request' && hashFiles('whatif.md') != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: ./scripts/ci/pr-comment.sh "whatif:${{ inputs.environment }}" whatif.md
       - name: Deploy stack
         if: ${{ !inputs.plan-only }}
         run: |
@@ -84,6 +112,7 @@ jobs:
             --template-file "${{ inputs.template }}" --parameters "${{ inputs.parameters }}" \
             --action-on-unmanage detachAll --deny-settings-mode none --yes --output none
       - name: Post-deploy check
+        id: check
         if: ${{ !inputs.plan-only }}
         # M0: zero-change what-if (no drift right after deploy) and an optional HTTP smoke test.
         # M5 adds alerts, Resource Health and automatic rollback to the previous stack version.
@@ -102,3 +131,17 @@ jobs:
             # Scale-to-zero apps need a cold start; retry for up to 2 minutes.
             curl --fail --silent --show-error --retry 12 --retry-delay 10 --retry-all-errors -o /dev/null "$url"
           fi
+      - name: Post-deploy result on the pull request
+        if: ${{ always() && inputs.comment-on-pr && !inputs.plan-only && github.event_name == 'push' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OUTCOME: ${{ steps.check.outcome }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          case "$OUTCOME" in
+            success) line="passed: deployed, no changes left in what-if, smoke test answered" ;;
+            skipped) line="not run: the deploy failed or was not approved" ;;
+            *) line="failed ($OUTCOME): promotion stops here" ;;
+          esac
+          printf '### %s post-deploy check\n\n%s ([run](%s))\n' "${{ inputs.environment }}" "$line" "$RUN_URL" > post.md
+          ./scripts/ci/pr-comment.sh "post-deploy:${{ inputs.environment }}" post.md

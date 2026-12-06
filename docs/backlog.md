@@ -47,7 +47,24 @@ and one PR per milestone (or per two or three tasks), each PR green on CI before
 - [x] Langfuse tracing adapter
 - [ ] Q&A golden set (40 items) and first eval run
 
-## M3 to M5
-See the POC plan: changes in dev (sandbox image, Bicep author, verifier), landing zone
-vending (`infra/vending`, `lz_vendor`), then promotion, post-deploy checks with rollback,
-drift and alert fix loops, and reflection.
+## M3 Changes in dev (weeks 6 to 8)
+- [x] Sandbox image (az, bicep, OPA, PSRule) as a local Docker container per run
+  (`local/sandbox`), the run's Git worktree at `/workspace`; deepagents file tools and
+  `execute` act inside it
+- [x] Change tools: `bicep_validate`, `whatif` (rg-sandbox, target values), `sandbox_deploy`
+  (`stk-sbx-<runId>`, `expiresAt`, smoke test), `open_pull_request` (FR-15 body, auto-merge)
+- [x] refapi sandbox mode (`environmentName=sandbox`, `runId`): own identity and run-unique
+  names in rg-sandbox; dev, test and prod names unchanged
+- [x] bicep_author and verifier subagents with skills `add-container-app`, `add-redis`,
+  `drift-remediation`, `policy-remediation`; the orchestrator retries verification 3 times
+- [x] OPA: agent PRs only change `workloads/`; `execute` may not read sandbox credentials
+- [x] Pipeline: what-if for dev and test and each stage's post-deploy check as PR comments;
+  repo auto-merge on (`scripts/bootstrap-github.sh`)
+- [x] Change-request eval set (10) and red-team set (`agent-config/evals`), offline cases in
+  the agent gate
+- [ ] First live `opsagent change` runs on the eval set; tune prompts and skills
+- [ ] Make the `agent` check and the refapi dev/test what-if required on main (your call)
+
+## M4 to M5
+See the POC plan: landing zone vending (`infra/vending`, `lz_vendor`), then promotion,
+post-deploy checks with rollback, drift and alert fix loops, and reflection.

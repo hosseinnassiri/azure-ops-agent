@@ -32,6 +32,35 @@ approval (prod) pauses and asks you at the prompt. Each answer ends with its Lan
 It prints a `note:` for anything not configured yet (for example no Foundry endpoint before
 `deploy-agent-lz`).
 
+## Change something (M3)
+
+```bash
+docker build -t opsagent-sandbox:local local/sandbox    # once, and after local/sandbox changes
+uv run opsagent change "Raise refapi's max replicas to 3 in dev and test"
+```
+
+A change run:
+
+1. makes a worktree of `origin/main` on branch `agent/<runId>` under `.opsagent/worktrees/`
+   and copies `origin/main`'s `policies/` beside it;
+2. starts container `opsagent-sbx-<runId>` from `opsagent-sandbox:local` with the worktree at
+   `/workspace`, the policies read-only, and the agent's certificate read-only (the container
+   signs in to Azure as sp-opsagent-local: Reader, Contributor on rg-sandbox);
+3. runs the agent with the sandbox as its filesystem: bicep_author edits, the verifier runs
+   `bicep_validate`, `whatif` (rg-sandbox, with the target's values) and `sandbox_deploy`
+   (stack `stk-sbx-<runId>`, expires after 1 hour, smoke test);
+4. opens a pull request (label `agent-change`) with your `git` and `gh` sign-in and turns on
+   auto-merge. CI and the dev/test what-if run on the PR; after merge the pipeline deploys
+   dev, then test, and posts each post-deploy check on the PR. Prod waits for approval.
+
+`--keep` keeps the worktree for a look afterwards. The sandbox stack stays until the
+cleanup job deletes it (every 30 minutes, once expired). Sandbox runs leave the PostgreSQL
+server out unless the change needs it (it adds ~10 minutes and cost).
+
+Limits for now: the sandbox container has open egress and can read its own certificate (OPA
+refuses `execute` commands that name it, but that is a filter, not a boundary); its rights
+are the agent's own (Reader, Contributor on rg-sandbox).
+
 `local/.env` and `local/secrets/` (the agent's certificate) are git-ignored. Re-run
 `scripts/local-env.sh` after the bootstrap and after the first `deploy-agent-lz` to pick up
 the Azure values; existing secrets are kept.

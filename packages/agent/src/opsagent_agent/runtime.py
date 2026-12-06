@@ -1,11 +1,13 @@
 """Wires the local-first agent: Foundry models, OPA middleware, Postgres checkpointer and
-store, the estate graph (Neo4j), read-only Azure tools and tracing.
+store, the estate graph (Neo4j), read-only Azure tools and tracing. A change run (M3) adds a
+Git worktree, its Docker code sandbox as the filesystem backend, skills and the change tools.
 
 Pieces that are not configured yet are left out with a note, so the agent still starts
 (for example before stk-opsagent exists there is no Log Analytics workspace).
 """
 
 import logging
+import os
 from collections.abc import Generator
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
@@ -31,9 +33,28 @@ from opsagent_core import Settings
 from opsagent_core.interfaces import Tracer
 from opsagent_graph.store import Neo4jGraph, open_driver
 from opsagent_graph.sync.azure import ResourceGraph, credential
-from opsagent_tools import make_azure_tools, make_graph_tools
+from opsagent_tools import (
+    ChangeContext,
+    ChangeWorkspace,
+    DockerSandbox,
+    SandboxSpec,
+    make_azure_tools,
+    make_change_tools,
+    make_graph_tools,
+)
 
 log = logging.getLogger(__name__)
+
+
+SKILLS = "/workspace/agent-config/skills/"
+
+
+@dataclass
+class ChangeSession:
+    """One change run: its worktree, its sandbox and the context its tools share."""
+
+    sandbox: DockerSandbox
+    ctx: ChangeContext
 
 
 @dataclass
@@ -42,6 +63,50 @@ class AgentRuntime:
     tracer: Tracer
     tools: list[BaseTool]
     notes: list[str] = field(default_factory=list[str])
+    change: ChangeSession | None = None
+
+
+@contextmanager
+def open_change_session(
+    settings: Settings,
+    repo_root: Path,
+    run_id: str,
+    *,
+    keep: bool = False,
+    dry_run: bool = False,
+) -> Generator[ChangeSession]:
+    """Worktree of origin/<change_base> on agent/<run_id>, and a sandbox container on it.
+    The container signs in as sp-opsagent-local when local/.env has its certificate.
+    ``dry_run`` renders the pull request instead of opening it."""
+    ws = ChangeWorkspace(repo_root, run_id, base=settings.change_base)
+    ws.create()
+    try:
+        cert = os.environ.get("AZURE_CLIENT_CERTIFICATE_PATH")
+        env = {
+            k: v
+            for k in ("AZURE_CLIENT_ID", "AZURE_TENANT_ID", "AZURE_SUBSCRIPTION_ID")
+            if (v := os.environ.get(k))
+        }
+        env["OPSAGENT_SANDBOX_RG"] = settings.sandbox_resource_group
+        spec = SandboxSpec(
+            run_id=run_id,
+            workspace=ws.path,
+            policies=ws.policies,
+            certificate=Path(cert) if cert and Path(cert).is_file() else None,
+            env=env,
+            image=settings.sandbox_image,
+        )
+        with DockerSandbox(spec) as sandbox:
+            ctx = ChangeContext(
+                run_id=run_id,
+                workspace=ws,
+                auto_merge=settings.change_auto_merge,
+                dry_run=dry_run,
+            )
+            yield ChangeSession(sandbox=sandbox, ctx=ctx)
+    finally:
+        if not keep:
+            ws.remove()
 
 
 def _postgres(settings: Settings, stack: ExitStack) -> tuple[Any, Any]:
@@ -105,8 +170,11 @@ def _azure_tools(settings: Settings, notes: list[str]) -> list[BaseTool]:
 
 
 @contextmanager
-def open_runtime(settings: Settings, repo_root: Path | None = None) -> Generator[AgentRuntime]:
-    """Build the agent and close its connections on exit."""
+def open_runtime(
+    settings: Settings, repo_root: Path | None = None, change: ChangeSession | None = None
+) -> Generator[AgentRuntime]:
+    """Build the agent and close its connections on exit. With ``change``, the agent works
+    in that run's sandbox and holds the change tools."""
     root = repo_root or Path.cwd()
     notes: list[str] = []
     with ExitStack() as stack:
@@ -114,6 +182,11 @@ def open_runtime(settings: Settings, repo_root: Path | None = None) -> Generator
         if settings.postgres_uri is None:
             notes.append("runs are kept in memory: OPSAGENT_POSTGRES_URI is not set")
         tools = _graph_tools(settings, stack, notes) + _azure_tools(settings, notes)
+        if change is not None:
+            sandbox = change.sandbox
+            tools += make_change_tools(lambda cmd, t: sandbox.execute(cmd, timeout=t), change.ctx)
+        else:
+            notes.append("read-only run: no sandbox or change tools (use opsagent change)")
         config = load_agent_config(root / settings.agent_config_dir)
         authz = OpaAuthzMiddleware.from_url(str(settings.opa_url), requester=settings.requester)
         graph = create_orchestrator(
@@ -125,10 +198,12 @@ def open_runtime(settings: Settings, repo_root: Path | None = None) -> Generator
             checkpointer=checkpointer,
             store=store,
             middleware=[authz],
+            backend=change.sandbox if change is not None else None,
+            skills=[SKILLS] if change is not None else None,
         )
         tracer = make_tracer(settings)
         try:
-            yield AgentRuntime(graph=graph, tracer=tracer, tools=tools, notes=notes)
+            yield AgentRuntime(graph=graph, tracer=tracer, tools=tools, notes=notes, change=change)
         finally:
             flush = getattr(tracer, "flush", None)
             if callable(flush):

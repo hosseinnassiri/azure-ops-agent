@@ -34,4 +34,9 @@ is real drift surface (scale, SKU, firewall rules), policies apply (tags, region
 access), and typical change requests are easy to state ("add Redis to refapi", "raise max
 replicas", "add a storage account").
 
+Sandbox mode: the agent's verifier deploys this template into `rg-sandbox` with
+`environmentName = 'sandbox'` and `runId` (see `local/sandbox/bin/opsagent-params`). Names
+then carry `sbx<4 chars of the run>`, the run creates its own app identity, and Key Vault
+purge protection is off. dev, test and prod names do not change.
+
 To replace it with a real app later, keep the folder shape and swap the contents.
