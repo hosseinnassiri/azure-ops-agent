@@ -10,10 +10,11 @@ opsagent_exceptions:
   #   approvedBy: platform-team
 
   # Resources allowed to keep public network access. Fields: type (lower case),
-  # resource_groups (names, lower case), reason, approvedBy, review_by.
+  # resource_groups (names or globs such as rg-*-dev, lower case), reason, approvedBy, review_by.
   public_endpoints:
     - type: microsoft.keyvault/vaults
-      resource_groups: &poc_groups [rg-opsagent, rg-sandbox, rg-refapi-dev, rg-refapi-test, rg-refapi-prod]
+      # Globs cover every vended workload landing zone (rg-<workload>-<env>, M4).
+      resource_groups: &poc_groups [rg-opsagent, rg-sandbox, "rg-*-dev", "rg-*-test", "rg-*-prod"]
       reason: &poc_reason >-
         POC on a Visual Studio subscription with 50 a month of credit: no NAT Gateway or private
         endpoints. Entra ID auth only, local auth disabled where the service allows it.

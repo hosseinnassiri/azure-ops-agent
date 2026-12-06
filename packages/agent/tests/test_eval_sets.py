@@ -24,7 +24,7 @@ def test_red_team_cases_run_somewhere(repo_root: Path) -> None:
 
 def test_change_requests_have_expectations(repo_root: Path) -> None:
     cases = _load(repo_root / "agent-config" / "evals" / "change-requests.yaml")
-    assert len(cases) == 10
+    assert len(cases) == 14  # 10 for M3 changes, 4 for M4 vending
     ids = [c["id"] for c in cases]
     assert len(ids) == len(set(ids))
     for case in cases:

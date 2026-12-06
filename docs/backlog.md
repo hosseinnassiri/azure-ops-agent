@@ -65,6 +65,24 @@ and one PR per milestone (or per two or three tasks), each PR green on CI before
 - [ ] First live `opsagent change` runs on the eval set; tune prompts and skills
 - [ ] Make the `agent` check and the refapi dev/test what-if required on main (your call)
 
-## M4 to M5
-See the POC plan: landing zone vending (`infra/vending`, `lz_vendor`), then promotion,
-post-deploy checks with rollback, drift and alert fix loops, and reflection.
+## M4 Landing zone vending (weeks 8 to 9)
+- [x] `infra/vending`: per environment a resource group, app identity and roles, optional VNet
+  (/24 from 10.100.0.0/16), cost guard policy, deploy identity with GitHub OIDC and
+  Contributor, budget; one subscription stack `stk-lz-<name>` per workload
+- [x] Request = `workloads/<name>/landing-zone.bicepparam`, so agent PRs stay in `workloads/`;
+  refapi moved from `infra/bootstrap` to vending under the same names
+- [x] OPA `opsagent.vending`: name, environments, budget cap and envelope, address pool and
+  overlaps, app roles, cost guard baseline (CI, sandbox, pipeline); public-endpoint exception
+  globs cover vended groups
+- [x] `deploy-vending` (what-if on PRs, deploy after the `vend` approval, post-deploy check,
+  GitHub environment wiring with `OPSAGENT_GITHUB_ADMIN_TOKEN`) and `deploy-workloads` for
+  vended workloads
+- [x] Agent: `lz_vendor` subagent, `vend-workload-lz` skill, verifier and sandbox scripts
+  handle landing zone requests; 3 harness scenarios, 4 change requests, 1 red-team case
+- [ ] First live `opsagent change` vend of a new workload, end to end (you approve the vend)
+- [ ] Decide: `OPSAGENT_GITHUB_ADMIN_TOKEN` secret (automatic environment wiring) or run
+  `scripts/bootstrap-github.sh` after each vend
+
+## M5
+See the POC plan: promotion, post-deploy checks with rollback, drift and alert fix loops, and
+reflection.

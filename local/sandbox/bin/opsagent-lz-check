@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Landing zone request check (M4): compiles workloads/<name>/landing-zone.bicepparam and runs
+# the opsagent.vending rules on it, with every landing zone in the repo as data (budget
+# envelope, address overlaps). Used by bicep_validate and whatif in the sandbox, by CI
+# (scripts/check-bicep.sh) and by deploy-vending. Run from the repo root. Prints one JSON
+# object; exit 0 when there are no denies.
+# Usage: opsagent-lz-check <workloads/<name>/landing-zone.bicepparam>
+# Env: OPSAGENT_POLICIES (default /opt/opsagent/policies; CI passes ./policies)
+set -uo pipefail
+params=${1:?usage: opsagent-lz-check <landing-zone.bicepparam>}
+params=${params#./}
+policies=${OPSAGENT_POLICIES:-/opt/opsagent/policies}
+out=$(mktemp -d)
+trap 'rm -rf "$out"' EXIT
+
+values() { # bicepparam -> {name: value}
+  bicep build-params "$1" --stdout 2>"$out/err" | jq '.parametersJson | fromjson | .parameters | map_values(.value)'
+}
+
+if ! values "$params" > "$out/request.json" || [[ ! -s "$out/request.json" ]]; then
+  jq -n --arg p "$params" --rawfile e "$out/err" '{passed: false, path: $p, failed_step: "build-params", error: $e[0:4000]}'
+  exit 1
+fi
+echo '{}' > "$out/all.json"
+for f in workloads/*/landing-zone.bicepparam; do
+  [[ -e "$f" && "$f" != "$params" ]] || continue
+  if v=$(values "$f"); then
+    jq --argjson v "$v" '. + {($v.workloadName): $v}' "$out/all.json" > "$out/all.tmp" && mv "$out/all.tmp" "$out/all.json"
+  fi
+done
+jq '{opsagent_landing_zones: .}' "$out/all.json" > "$out/data.json"
+jq --arg p "$params" '{path: $p, parameters: .}' "$out/request.json" > "$out/input.json"
+denies=$(opa eval --format raw -d "$policies/rego" -d "$policies/data" -d "$out/data.json" -i "$out/input.json" \
+  'concat("\n", sort([m | some m in data.opsagent.vending.deny]))' 2>&1)
+total=$(opa eval --format raw -d "$policies/rego" -d "$policies/data" -d "$out/data.json" -i "$out/input.json" \
+  'data.opsagent.vending.total_budget' 2>/dev/null || echo null)
+jq -n --arg p "$params" --arg d "$denies" --argjson r "$(cat "$out/request.json")" --arg t "$total" '{
+  passed: ($d == ""),
+  path: $p,
+  workload: $r.workloadName,
+  environments: [$r.environments[] | {name, budget, addressPrefix: (.addressPrefix // null)}],
+  app_roles: $r.appRoles,
+  budget_total_all_landing_zones: ($t | tonumber? // null),
+  denies: ($d | split("\n") | map(select(. != "")))
+}'
+[[ -z "$denies" ]]

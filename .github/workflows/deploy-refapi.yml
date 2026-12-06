@@ -10,9 +10,9 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: [workloads/refapi/**]
+    paths: [workloads/refapi/**, '!workloads/refapi/landing-zone.bicepparam']
   pull_request:
-    paths: [workloads/refapi/**]
+    paths: [workloads/refapi/**, '!workloads/refapi/landing-zone.bicepparam']
 
 permissions:
   contents: read

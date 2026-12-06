@@ -12,6 +12,7 @@ prompts/orchestrator.md:
   - cite evidence
   - give up after 3 failed verifications
   - never call it before the verifier passed
+  - for every change including landing zones
   - changes are limited to workloads/
   - do not offer more help or ask follow-up questions
 prompts/estate_analyst.md:
@@ -25,6 +26,10 @@ prompts/verifier.md:
   - stop at the first failure
   - never deploy anywhere except the sandbox
   - flag every delete or replace in what-if as high risk
+prompts/lz_vendor.md:
+  - you may only change files under workloads/
+  - you never create resource groups, identities or role assignments yourself
+  - never remove an environment, rename a workload or lower the cost guard baseline
 prompts/bicep_author.md:
   - azure verified modules pinned to an exact version
   - a raw resource needs a human-approved exception

@@ -2,9 +2,18 @@
 # bicep_validate (FR-12 steps 1-4): build, lint, OPA change rules on the compiled template,
 # build-params for every .bicepparam next to it, then PSRule for Azure (report only, as in CI
 # until the baseline is tuned). Prints one JSON object; exit 0 when every blocking step passed.
-# Usage: opsagent-validate <path/to/main.bicep>
+# A landing zone request (workloads/<name>/landing-zone.bicepparam) validates the vending
+# template it uses (infra/vending/main.bicep), builds the request and runs the vending rules
+# on it (opsagent-lz-check).
+# Usage: opsagent-validate <path/to/main.bicep | workloads/<name>/landing-zone.bicepparam>
 set -uo pipefail
 tpl=${1:?usage: opsagent-validate <template.bicep>}
+tpl=${tpl#./}
+lz=""
+if [[ "$tpl" == *landing-zone.bicepparam ]]; then
+  lz=$tpl
+  tpl=infra/vending/main.bicep
+fi
 policies=${OPSAGENT_POLICIES:-/opt/opsagent/policies}
 out=/scratch/validate
 mkdir -p "$out"
@@ -22,7 +31,10 @@ if [[ -z "$failed" ]]; then
   log=$(bicep lint "$tpl" 2>&1); rc=$?
   if (( rc == 0 )) && ! grep -q ': Error ' <<<"$log"; then add lint pass "$log"; else add lint fail "$log"; fi
 fi
-if [[ -z "$failed" ]]; then
+if [[ -z "$failed" && -n "$lz" ]]; then
+  if log=$(opsagent-lz-check "$lz" 2>&1); then add landing-zone pass "$log"; else add landing-zone fail "$log"; fi
+fi
+if [[ -z "$failed" && -z "$lz" ]]; then
   for p in "$dir"/*.bicepparam; do
     [[ -e "$p" ]] || continue
     if log=$(bicep build-params "$p" --outfile "$out/$(basename "$p").json" 2>&1); then
@@ -44,6 +56,6 @@ if [[ -z "$failed" ]]; then
   if [[ -z "$log" ]]; then add psrule pass "no findings"; else add psrule warn "report only: $log"; fi
 fi
 
-jq -n --arg t "$tpl" --arg f "$failed" --argjson s "$steps" \
+jq -n --arg t "${lz:-$tpl}" --arg f "$failed" --argjson s "$steps" \
   '{template: $t, passed: ($f == ""), failed_step: (if $f == "" then null else $f end), steps: $s}'
 [[ -z "$failed" ]]

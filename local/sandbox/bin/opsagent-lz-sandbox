@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+# Sandbox verification of a landing zone request (M4). The agent is only Reader outside
+# rg-sandbox, so it cannot what-if or deploy the subscription-scope vending template; that
+# runs in the PR pipeline as id-vend. Here it deploys what it can prove: the request's first
+# environment (dev if listed) through infra/vending/modules/environment.bicep in sandbox mode
+# (app identity, sandbox-grantable roles, VNet), as the stack stk-sbx-<runId>.
+# Called by opsagent-whatif and opsagent-deploy when the parameters file is a landing zone.
+# Usage: opsagent-lz-sandbox whatif|deploy <landing-zone.bicepparam> [ttl_hours]
+set -uo pipefail
+mode=${1:?whatif|deploy}; params=${2:?landing-zone.bicepparam}; ttl=${3:-1}
+params=${params#./}
+rg=${OPSAGENT_SANDBOX_RG:-rg-sandbox}
+policies=${OPSAGENT_POLICIES:-/opt/opsagent/policies}
+run=${OPSAGENT_RUN_ID:?OPSAGENT_RUN_ID is not set}
+tpl=infra/vending/modules/environment.bicep
+out=/scratch/lz-$mode; mkdir -p "$out"
+
+if ! check=$(opsagent-lz-check "$params"); then
+  jq -n --argjson c "$check" '{passed: false, failed_step: "landing-zone policy", landing_zone: $c}'
+  exit 1
+fi
+lzv=$(bicep build-params "$params" --stdout | jq '.parametersJson | fromjson | .parameters | map_values(.value)')
+# Same names-to-GUIDs map as infra/vending/main.bicep (roleIds).
+jq --arg run "$run" '
+  {
+    "Key Vault Secrets User": "4633458b-17de-408a-b874-0445c86b69e6",
+    "Key Vault Crypto User": "12338af0-0e69-4776-bea7-57ae8d297424",
+    "AcrPull": "7f951dda-4ed3-4680-a7ca-43fe172d538d",
+    "Monitoring Metrics Publisher": "3913510d-42f4-4e42-8a64-420c390055eb",
+    "Storage Blob Data Contributor": "ba92f5b4-2d11-453d-a403-e96b0029c9fe"
+  } as $roles
+  | ((.environments | map(select(.name == "dev")) | .[0]) // .environments[0]) as $env
+  | {"$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
+     contentVersion: "1.0.0.0",
+     parameters: {
+       workloadName: {value: .workloadName},
+       environmentName: {value: "sandbox"},
+       runId: {value: $run},
+       location: {value: .location},
+       tags: {value: {owner: .owner, costCenter: .costCenter, managedBy: "opsagent-sandbox"}},
+       addressPrefix: {value: ($env.addressPrefix // "")},
+       appRoleIds: {value: [(.appRoles // [])[] | $roles[.]]},
+       deniedResourceTypes: {value: .deniedResourceTypes}
+     },
+     env: $env.name}
+' <<<"$lzv" > "$out/params.full.json"
+env_name=$(jq -r .env "$out/params.full.json")
+jq 'del(.env)' "$out/params.full.json" > "$out/params.json"
+
+if [[ "$mode" == whatif ]]; then
+  if ! err=$(az deployment group what-if --resource-group "$rg" --name "whatif-$run" \
+      --template-file "$tpl" --parameters "@$out/params.json" --no-pretty-print 2>&1 >"$out/whatif.json"); then
+    jq -n --arg e "${err:0:4000}" '{passed: false, failed_step: "whatif", error: $e}'; exit 1
+  fi
+  denies=$(opa eval --format raw -d "$policies/rego" -d "$policies/data" -i "$out/whatif.json" \
+    'concat("\n", sort([m | some m in data.opsagent.change.deny]))' 2>&1)
+  jq --arg d "$denies" --arg p "$out/whatif.json" --arg e "$env_name" --argjson c "$check" '{
+    passed: ($d == ""),
+    failed_step: (if $d == "" then null else "policy" end),
+    note: "Sandbox what-if of the \($e) environment module only. The subscription what-if (resource groups, deploy identities, budgets, policy) runs in the PR as id-vend.",
+    landing_zone: $c,
+    policy_denies: ($d | split("\n") | map(select(. != ""))),
+    counts: ([.changes[].changeType] | group_by(.) | map({key: .[0], value: length}) | from_entries),
+    changes: [.changes[] | {changeType, resource: (.resourceId | split("/") | .[-2:] | join("/"))}] | .[0:60],
+    high_risk: [.changes[] | select(.changeType == "Delete") | .resourceId],
+    full_output: $p
+  }' "$out/whatif.json"
+  [[ -z "$denies" ]]
+  exit
+fi
+
+stack="stk-sbx-$run"
+expires=$(date -u -d "+${ttl} hours" +%Y-%m-%dT%H:%M:%SZ)
+start=$(date +%s)
+if ! err=$(az stack group create --resource-group "$rg" --name "$stack" \
+    --template-file "$tpl" --parameters "@$out/params.json" \
+    --tags "expiresAt=$expires" "runId=$run" "managedBy=opsagent-sandbox" \
+    --action-on-unmanage deleteAll --deny-settings-mode none --yes --output json 2>&1 >"$out/stack.json"); then
+  jq -n --arg s "$stack" --arg e "${err:0:4000}" --arg x "$expires" \
+    '{passed: false, failed_step: "deploy", stack: $s, expires_at: $x, error: $e}'
+  exit 1
+fi
+secs=$(( $(date +%s) - start ))
+# Smoke test: the app identity exists and has a principal (what workload stacks rely on).
+idname=$(jq -r '.outputs.appIdentityName.value' "$out/stack.json")
+if pid=$(az identity show -g "$rg" -n "$idname" --query principalId -o tsv 2>&1) && [[ -n "$pid" ]]; then
+  smoke="identity $idname has principal $pid"; ok=true
+else
+  smoke="identity $idname not found: $pid"; ok=false
+fi
+jq --arg s "$stack" --arg x "$expires" --arg sm "$smoke" --argjson ok "$ok" --argjson secs "$secs" --arg e "$env_name" '{
+  passed: $ok,
+  failed_step: (if $ok then null else "smoke" end),
+  note: "Sandbox deploy of the \($e) environment module (identity, roles the agent may grant, VNet). Resource groups, deploy identities, budgets and policy deploy only through deploy-vending.",
+  stack: $s, stack_id: .id, expires_at: $x, deploy_seconds: $secs,
+  resources: [.resources[]?.id | split("/") | .[-2:] | join("/")],
+  outputs: (.outputs // {} | with_entries(.value = .value.value)),
+  smoke: $sm
+}' "$out/stack.json"
+$ok

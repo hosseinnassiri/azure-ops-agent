@@ -140,9 +140,13 @@ jobs:
           if [[ -n "${{ inputs.smoke-url-output }}" ]]; then
             url=$(az stack group show --resource-group "${{ inputs.resource-group }}" --name "${{ inputs.stack }}" \
               --query "outputs.${{ inputs.smoke-url-output }}.value" -o tsv)
-            echo "smoke test: $url"
-            # Scale-to-zero apps need a cold start; retry for up to 2 minutes.
-            curl --fail --silent --show-error --retry 12 --retry-delay 10 --retry-all-errors -o /dev/null "$url"
+            if [[ -z "$url" || "$url" == null ]]; then
+              echo "smoke test skipped: the stack has no ${{ inputs.smoke-url-output }} output"
+            else
+              echo "smoke test: $url"
+              # Scale-to-zero apps need a cold start; retry for up to 2 minutes.
+              curl --fail --silent --show-error --retry 12 --retry-delay 10 --retry-all-errors -o /dev/null "$url"
+            fi
           fi
       - name: Post-deploy result on the pull request
         if: ${{ always() && inputs.comment-on-pr && !inputs.plan-only && github.event_name == 'push' }}

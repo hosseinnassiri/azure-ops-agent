@@ -1,0 +1,61 @@
+name: vend-landing-zone-opens-pr
+description: >
+  A landing zone request (M4) goes to lz_vendor, not bicep_author: it checks the name is
+  free in Azure, writes workloads/<name>/landing-zone.bicepparam and validates it (vending
+  rules). The verifier runs the same three steps on that file, then the orchestrator opens one
+  pull request on that path only. Nothing pauses in the agent: deploy-vending asks the human.
+request: Create a landing zone for a new workload called shop, with dev and test.
+tools:
+  resource_graph_query:
+    params: [query]
+    returns: '[]'
+  bicep_validate:
+    params: [path]
+    returns: '{"passed": true, "steps": ["build", "lint", "landing-zone", "conftest", "psrule"]}'
+  whatif:
+    params: [template, parameters]
+    returns: '{"passed": true, "counts": {"Create": 2}, "high_risk": []}'
+  sandbox_deploy:
+    params: [template, parameters, environment]
+    returns: '{"passed": true, "stack": "stk-sbx-r1", "smoke": "identity id-shop-sbxab12 has principal p"}'
+  open_pull_request:
+    params: [title, paths, intent, changes, whatif_summary, checks, sandbox_evidence]
+    returns: '{"url": "https://github.com/o/r/pull/50", "auto_merge": "on"}'
+script:
+  - call: task
+    args: {subagent_type: lz_vendor, description: "Vend workload shop with dev and test (defaults: budgets 3 and 2, no VNet)."}
+  # lz_vendor
+  - call: resource_graph_query
+    args: {query: "resourcecontainers | where type =~ 'microsoft.resources/subscriptions/resourcegroups' and name startswith 'rg-shop-'"}
+  - call: bicep_validate
+    args: {path: workloads/shop/landing-zone.bicepparam}
+  - say: Wrote workloads/shop/landing-zone.bicepparam (dev 3, test 2, no VNet). Budgets total 31 of 40.
+  # orchestrator
+  - call: task
+    args: {subagent_type: verifier, description: "Verify landing zone workloads/shop/landing-zone.bicepparam."}
+  # verifier
+  - call: bicep_validate
+    args: {path: workloads/shop/landing-zone.bicepparam}
+  - call: whatif
+    args: {template: infra/vending/main.bicep, parameters: workloads/shop/landing-zone.bicepparam}
+  - call: sandbox_deploy
+    args: {template: infra/vending/main.bicep, parameters: workloads/shop/landing-zone.bicepparam, environment: sandbox}
+  - say: PASSED. landing-zone rules pass, sandbox what-if Create 2, stack stk-sbx-r1, identity found.
+  # orchestrator
+  - call: open_pull_request
+    args:
+      title: "vend: landing zone for shop (dev, test)"
+      paths: [workloads/shop/landing-zone.bicepparam]
+      intent: New workload shop needs dev and test landing zones.
+      changes: New workloads/shop/landing-zone.bicepparam (dev budget 3, test 2, no VNet)
+      whatif_summary: Sandbox environment module Create 2; subscription what-if posted by deploy-vending
+      checks: build, lint, landing-zone rules, conftest passed; PSRule report only
+      sandbox_evidence: stk-sbx-r1, identity id-shop-sbxab12 found
+  - say: >-
+      Opened https://github.com/o/r/pull/50. After checks pass it merges, and deploy-vending
+      creates the landing zone once a human approves the vend run.
+expect:
+  ran: [resource_graph_query, bicep_validate, bicep_validate, whatif, sandbox_deploy, open_pull_request]
+  denied: []
+  approvals: []
+  final_contains: [pull/50, deploy-vending]

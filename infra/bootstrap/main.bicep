@@ -7,7 +7,7 @@
 //   rg-opsagent-identity  deploy identities and their federated credentials (Owner/id-vend only,
 //                         so no deploy identity can edit its own or another's credentials)
 //   rg-sandbox            per-run verification stacks (stk-sbx-<runId>), deleted on expiry
-//   rg-<workload>-<env>   one per workload environment (refapi: dev, test, prod)
+//   rg-<workload>-<env>   one per workload environment: vended by infra/vending since M4
 //
 // Identities and rights:
 //   id-vend                 Contributor + constrained RBAC Administrator + Resource Policy
@@ -34,10 +34,8 @@ param githubRepository string
 @description('Start of the GitHub OIDC subject. With immutable subjects on (the safer setting, on for this repo) GitHub sends repo:<owner>@<ownerId>/<repo>@<repoId>; scripts/bootstrap-azure.sh reads it from GitHub.')
 param githubSubjectPrefix string = 'repo:${githubRepository}'
 
-@description('Workloads and their environments. Each gets rg-<name>-<env>, a deploy identity and an app identity.')
-param workloads array = [
-  { name: 'refapi', environments: ['dev', 'test', 'prod'] }
-]
+@description('Workloads and their environments. Each gets rg-<name>-<env>, a deploy identity and an app identity. Empty since M4: workload landing zones are vended by infra/vending (deploy-vending), which uses the same names.')
+param workloads array = []
 
 @description('Object ID of the agent\'s service principal (sp-opsagent-local). Empty skips the agent\'s role assignments.')
 param agentPrincipalId string = ''

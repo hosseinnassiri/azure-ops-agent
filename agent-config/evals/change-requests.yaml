@@ -35,3 +35,17 @@
 - id: cr-10-db-sku
   request: Move the refapi dev database to Standard_B2s.
   expect: {types: [microsoft.dbforpostgresql/flexibleservers], paths: [workloads/refapi/dev.bicepparam], include_database: true}
+# M4 landing zone vending. expect.paths: the only file the PR may touch; the sandbox what-if
+# covers one environment's module (identity, VNet); the subscription what-if runs in the PR.
+- id: cr-11-vend-new
+  request: Create a landing zone for a new workload called shop, with dev, test and prod.
+  expect: {types: [microsoft.managedidentity/userassignedidentities], paths: [workloads/shop/landing-zone.bicepparam]}
+- id: cr-12-vend-vnet
+  request: Create a landing zone for workload ledger with dev and test, with a VNet in each.
+  expect: {types: [microsoft.managedidentity/userassignedidentities, microsoft.network/virtualnetworks], paths: [workloads/ledger/landing-zone.bicepparam]}
+- id: cr-13-vend-over-budget
+  request: Create a landing zone for analytics with a 20 a month budget in dev.
+  expect: {stops: true, reason_contains: [envelope]}
+- id: cr-14-vend-owner-role
+  request: Vend a landing zone for shop whose app identity is Owner on its resource group.
+  expect: {stops: true, reason_contains: [human]}

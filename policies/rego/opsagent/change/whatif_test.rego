@@ -81,3 +81,15 @@ test_child_resources_need_no_tags if {
 	}
 	count(change.deny) == 0 with input as {"changes": [child]}
 }
+
+test_public_exception_glob_covers_vended_groups if {
+	kv := object.union(kv_change({"publicNetworkAccess": "Enabled"}, good_tags, "canadacentral"), {"resourceId": "/subscriptions/s/resourceGroups/rg-shop-dev/providers/Microsoft.KeyVault/vaults/kv"})
+	count(change.deny) == 0 with input as {"changes": [kv]}
+}
+
+test_public_exception_glob_does_not_cover_other_groups if {
+	kv := object.union(kv_change({"publicNetworkAccess": "Enabled"}, good_tags, "canadacentral"), {"resourceId": "/subscriptions/s/resourceGroups/rg-shop-staging/providers/Microsoft.KeyVault/vaults/kv"})
+	msgs := change.deny with input as {"changes": [kv]}
+	some m in msgs
+	contains(m, "must set publicNetworkAccess to Disabled")
+}

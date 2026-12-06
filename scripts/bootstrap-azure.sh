@@ -30,7 +30,8 @@ echo "== resource providers"
 # Owner registers every namespace the templates use. A new subscription has few registered.
 providers=(
   Microsoft.App Microsoft.CognitiveServices Microsoft.Consumption Microsoft.DBforPostgreSQL
-  Microsoft.Insights Microsoft.KeyVault Microsoft.ManagedIdentity Microsoft.OperationalInsights
+  Microsoft.Insights Microsoft.KeyVault Microsoft.ManagedIdentity Microsoft.Network
+  Microsoft.OperationalInsights
   Microsoft.PolicyInsights Microsoft.ServiceBus
 )
 for ns in "${providers[@]}"; do
@@ -102,9 +103,7 @@ GitHub environment variable AZURE_CLIENT_ID:
   vend          $(cid id-vend)
   opsagent      $(cid id-deploy-opsagent)
   sandbox       $(cid id-deploy-opsagent)
-  refapi-dev    $(cid id-deploy-refapi-dev)
-  refapi-test   $(cid id-deploy-refapi-test)
-  refapi-prod   $(cid id-deploy-refapi-prod)
+  <workload>-<env>  made by deploy-vending (workloads/<name>/landing-zone.bicepparam)
 
 Set them all with (reads the values above from Azure):
   bash scripts/bootstrap-github.sh

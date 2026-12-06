@@ -14,9 +14,10 @@
 #   3. GitHub bootstrap: environments, variables (incl. OPSAGENT_BUDGET_EMAILS), labels,
 #      branch protection
 #   4. local stack: local/.env, Docker Compose (Postgres, Neo4j, OPA, Langfuse), sandbox image
-#   5. deploys through GitHub Actions: deploy-governance, deploy-agent-lz (and deploy-refapi
-#      with --with-refapi). Runs on the vend, opsagent and refapi-prod environments wait
-#      for your approval in the browser; the script prints the link and waits.
+#   5. deploys through GitHub Actions: deploy-governance, deploy-agent-lz, deploy-vending
+#      (workload landing zones, then the GitHub environments for them), and deploy-refapi with
+#      --with-refapi. Runs on the vend, opsagent and refapi-prod environments wait for your
+#      approval in the browser; the script prints the link and waits.
 #   6. local/.env again (Foundry endpoint, Log Analytics), graph migrate + sync, a first ask
 #
 # Options
@@ -142,6 +143,9 @@ run_workflow() {
 step "5/6 deploys (GitHub Actions)"
 run_workflow deploy-governance.yml
 run_workflow deploy-agent-lz.yml
+# Workload landing zones (refapi's included), then their GitHub environments' client IDs.
+run_workflow deploy-vending.yml
+bash scripts/bootstrap-github.sh >/dev/null
 if ((with_refapi)); then run_workflow deploy-refapi.yml; fi
 
 step "6/6 agent"

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Build and lint every Bicep entry point, then run the OPA change rules (AVM only) on the
-# compiled ARM JSON. Same steps locally and in CI. Needs: bicep, opa.
+# compiled ARM JSON, and the vending rules on every landing zone request. Same steps locally
+# and in CI. Needs: bicep, opa, jq.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -32,5 +33,16 @@ for p in "${params[@]}"; do
   echo "::endgroup::"
 done
 
+# Landing zone requests (M4): the vending rules, with every landing zone as data.
+mapfile -t zones < <(find workloads -name landing-zone.bicepparam | sort)
+for z in "${zones[@]}"; do
+  echo "::group::landing zone $z"
+  if ! OPSAGENT_POLICIES=policies local/sandbox/bin/opsagent-lz-check "$z"; then
+    echo "::error file=$z::landing zone request denied by policies/rego/opsagent/vending"
+    fail=1
+  fi
+  echo "::endgroup::"
+done
+
 if (( fail )); then echo "bicep checks failed"; exit 1; fi
-echo "bicep checks passed (${#entries[@]} templates, ${#params[@]} params files)"
+echo "bicep checks passed (${#entries[@]} templates, ${#params[@]} params files, ${#zones[@]} landing zones)"
