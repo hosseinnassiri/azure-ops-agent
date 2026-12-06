@@ -3,6 +3,9 @@ configuration:
   AZURE_BICEP_PARAMS_FILE_EXPANSION: true
   AZURE_BICEP_FILE_EXPANSION: true
   AZURE_PARAMETER_FILE_EXPANSION: false
+execution:
+  # Files without Azure resources (pyproject.toml, uv.lock, ...) are not rule targets.
+  unprocessedObject: Ignore
 input:
   pathIgnore:
     - '.venv/'

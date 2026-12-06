@@ -20,8 +20,8 @@ jobs:
   python:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           enable-cache: true
       - run: uv sync --locked
@@ -37,8 +37,8 @@ jobs:
   policies:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: open-policy-agent/setup-opa@v2
+      - uses: actions/checkout@v7
+      - uses: open-policy-agent/setup-opa@v2.4.0
         with:
           version: ${{ env.OPA_VERSION }}
       - name: Format
@@ -51,8 +51,8 @@ jobs:
   bicep:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: open-policy-agent/setup-opa@v2
+      - uses: actions/checkout@v7
+      - uses: open-policy-agent/setup-opa@v2.4.0
         with:
           version: ${{ env.OPA_VERSION }}
       - name: Install Bicep CLI
@@ -67,11 +67,13 @@ jobs:
         run: ./scripts/check-bicep.sh
       - name: Deploy paths (empty repo variables, providers, change policy on our templates)
         run: ./scripts/ci/check-deploy-paths.sh
+      - name: AVM module versions (warns, does not fail)
+        run: ./scripts/ci/check-module-versions.sh
 
   shell:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: ShellCheck (errors)
         run: shellcheck --severity=error scripts/*.sh scripts/ci/*.sh local/postgres-init/*.sh
 
@@ -83,8 +85,8 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           enable-cache: true
       - name: Preflight (offline)
@@ -103,7 +105,7 @@ jobs:
     runs-on: ubuntu-latest
     continue-on-error: true
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: microsoft/ps-rule@v2
         with:
           modules: PSRule.Rules.Azure
