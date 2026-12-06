@@ -20,7 +20,7 @@ uv run opsagent --help                                 # the agent reads local/.
 ## Talk to the agent
 
 ```bash
-uv run opsagent ask "Which resources does the refapi dev container app depend on?"
+uv run opsagent ask "Which resources does the pilot dev container app depend on?"
 uv run opsagent chat                       # until you type exit
 uv run opsagent chat --thread <id>         # continue a conversation (kept in Postgres)
 ```
@@ -28,7 +28,7 @@ uv run opsagent chat --thread <id>         # continue a conversation (kept in Po
 The agent signs in to Foundry, Resource Graph and Log Analytics as sp-opsagent-local
 (certificate from `local/.env`), or as your `az login` before the bootstrap. Every tool call
 goes through OPA first: denials come back to the model as errors, and a call that needs an
-approval (prod) pauses and asks you at the prompt. Each answer ends with its Langfuse trace.
+approval (prd) pauses and asks you at the prompt. Each answer ends with its Langfuse trace.
 It prints a `note:` for anything not configured yet (for example no Foundry endpoint before
 `deploy-agent-lz`).
 
@@ -36,7 +36,7 @@ It prints a `note:` for anything not configured yet (for example no Foundry endp
 
 ```bash
 docker build -t opsagent-sandbox:local local/sandbox    # once, and after local/sandbox changes
-uv run opsagent change "Raise refapi's max replicas to 3 in dev and test"
+uv run opsagent change "Raise pilot's max replicas to 3 in dev and test"
 ```
 
 A change run:
@@ -51,7 +51,7 @@ A change run:
    (stack `stk-sbx-<runId>`, expires after 1 hour, smoke test);
 4. opens a pull request (label `agent-change`) with your `git` and `gh` sign-in and turns on
    auto-merge. CI and the dev/test what-if run on the PR; after merge the pipeline deploys
-   dev, then test, and posts each post-deploy check on the PR. Prod waits for approval.
+   dev, then test, and posts each post-deploy check on the PR. The prd stage waits for approval.
 
 `--keep` keeps the worktree for a look afterwards. The sandbox stack stays until the
 cleanup job deletes it (every 30 minutes, once expired). Sandbox runs leave the PostgreSQL

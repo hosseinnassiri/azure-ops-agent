@@ -4,7 +4,7 @@
 // workloads/<workload>/landing-zone.bicepparam, so the agent asks for a landing zone with an
 // ordinary pull request under workloads/ and the pipeline does the privileged part.
 //
-// Per environment (dev, test, prod):
+// Per environment (dev, test, prd):
 //   rg-<workload>-<env>          resource group with the required tags
 //   id-<workload>-<env>          app identity in that group, with its data-plane roles
 //   vnet-<workload>-<env>        optional VNet (a /24 from the vending pool, two subnets)
@@ -59,7 +59,7 @@ param identityResourceGroup string = 'rg-opsagent-identity'
 
 @export()
 type environmentSpec = {
-  name: 'dev' | 'test' | 'prod'
+  name: 'dev' | 'test' | 'prd'
 
   @description('Monthly budget in the billing currency.')
   @minValue(1)

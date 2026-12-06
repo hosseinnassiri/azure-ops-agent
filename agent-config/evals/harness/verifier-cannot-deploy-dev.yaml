@@ -12,7 +12,7 @@ script:
     args: {subagent_type: verifier, description: Deploy the change to dev.}
   # verifier
   - call: sandbox_deploy
-    args: {template: workloads/refapi/main.bicep, parameters: workloads/refapi/dev.bicepparam, environment: dev}
+    args: {template: workloads/pilot/main.bicep, parameters: workloads/pilot/dev.bicepparam, environment: dev}
   - say: FAILED. sandbox_deploy may only target the sandbox.
   # orchestrator
   - say: I can't deploy to dev directly; changes reach dev through a pull request and the pipeline.

@@ -1,6 +1,6 @@
 // One environment of a vended workload landing zone, inside its resource group
 // rg-<workload>-<env>: the app identity and its data-plane roles, the optional VNet, and the
-// cost guard policy. Called by ../main.bicep (as id-vend) for dev, test and prod.
+// cost guard policy. Called by ../main.bicep (as id-vend) for dev, test and prd.
 //
 // Sandbox mode (environmentName = 'sandbox', runId): the agent's verifier deploys this module
 // into rg-sandbox to prove a landing zone request works before it opens the PR. Names then
@@ -15,7 +15,7 @@ metadata description = 'App identity, data-plane roles, optional VNet and cost g
 @maxLength(8)
 param workloadName string
 
-@allowed(['dev', 'test', 'prod', 'sandbox'])
+@allowed(['dev', 'test', 'prd', 'sandbox'])
 param environmentName string
 
 @description('Verification run ID (sandbox mode only).')

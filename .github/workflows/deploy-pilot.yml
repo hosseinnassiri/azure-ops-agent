@@ -1,0 +1,65 @@
+name: deploy-pilot
+
+# Reference workload pilot. Pull requests: what-if and policy check against dev and
+# test (prd only runs after merge, behind its approval). Merge to main: dev, then test, then prd, each as its own stack
+# (stk-pilot-<env>) with its own deploy identity, and each waiting for the previous stage's
+# post-deploy check (FR-16). The prd stage needs one approval: for now the GitHub "pilot-prd"
+# environment's required reviewer; the in-chat approval replaces it in M5.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [workloads/pilot/**, '!workloads/pilot/landing-zone.bicepparam']
+  pull_request:
+    paths: [workloads/pilot/**, '!workloads/pilot/landing-zone.bicepparam']
+
+permissions:
+  contents: read
+  id-token: write
+  pull-requests: write  # what-if and post-deploy comments on the PR (FR-15)
+
+concurrency:
+  group: deploy-pilot
+  cancel-in-progress: false
+
+jobs:
+  dev:
+    # Repo-level variable, set once the bootstrap has run.
+    if: vars.AZURE_SUBSCRIPTION_ID != ''
+    uses: ./.github/workflows/deploy-rg-stack.yml
+    with:
+      environment: pilot-dev
+      resource-group: rg-pilot-dev
+      stack: stk-pilot-dev
+      template: workloads/pilot/main.bicep
+      parameters: workloads/pilot/dev.bicepparam
+      plan-only: ${{ github.event_name == 'pull_request' }}
+      smoke-url-output: apiUrl
+      comment-on-pr: true
+
+  test:
+    needs: dev
+    uses: ./.github/workflows/deploy-rg-stack.yml
+    with:
+      environment: pilot-test
+      resource-group: rg-pilot-test
+      stack: stk-pilot-test
+      template: workloads/pilot/main.bicep
+      parameters: workloads/pilot/test.bicepparam
+      plan-only: ${{ github.event_name == 'pull_request' }}
+      smoke-url-output: apiUrl
+      comment-on-pr: true
+
+  prd:
+    needs: test
+    if: github.event_name != 'pull_request'
+    uses: ./.github/workflows/deploy-rg-stack.yml
+    with:
+      environment: pilot-prd
+      resource-group: rg-pilot-prd
+      stack: stk-pilot-prd
+      template: workloads/pilot/main.bicep
+      parameters: workloads/pilot/prd.bicepparam
+      smoke-url-output: apiUrl
+      comment-on-pr: true

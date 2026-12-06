@@ -1,10 +1,10 @@
-// Reference workload "refapi": an HTTP API on Container Apps with an Azure SQL database and a
+// Reference workload "pilot": an HTTP API on Container Apps with an Azure SQL database and a
 // Key Vault. It stands in for a typical app-team workload so the agent can learn the estate,
-// find drift, and ship changes through dev, test and prod.
+// find drift, and ship changes through dev, test and prd.
 //
-// One resource-group Deployment Stack per environment: stk-refapi-<env> in rg-refapi-<env>,
-// deployed by deploy-refapi as id-deploy-refapi-<env> (Contributor on that group only).
-// The app identity id-refapi-<env> and its Key Vault role are created outside the stack by
+// One resource-group Deployment Stack per environment: stk-pilot-<env> in rg-pilot-<env>,
+// deployed by deploy-pilot as id-deploy-pilot-<env> (Contributor on that group only).
+// The app identity id-pilot-<env> and its Key Vault role are created outside the stack by
 // vending (infra/bootstrap for now), so this template needs no role assignment rights.
 //
 // Lean for the POC (Visual Studio credit): no VNet or private endpoints. Key Vault and SQL use
@@ -12,7 +12,7 @@
 // uses the free offer (pauses when the monthly free limit is used), and the app scales to zero.
 targetScope = 'resourceGroup'
 
-metadata name = 'Reference workload (refapi)'
+metadata name = 'Reference workload (pilot)'
 metadata description = 'API on Container Apps with Azure SQL (Entra only) and Key Vault.'
 
 // ---------- Parameters ----------
@@ -21,8 +21,8 @@ metadata description = 'API on Container Apps with Azure SQL (Entra only) and Ke
 @maxLength(8)
 param workloadName string
 
-@description('dev, test or prod. sandbox is used only by the agent\'s verification runs (FR-13).')
-@allowed(['dev', 'test', 'prod', 'sandbox'])
+@description('dev, test or prd. sandbox is used only by the agent\'s verification runs (FR-13).')
+@allowed(['dev', 'test', 'prd', 'sandbox'])
 param environmentName string
 
 @description('Verification run ID. Set by sandbox_deploy in rg-sandbox, so runs never share names.')
@@ -63,7 +63,7 @@ param tags object
 var isSandbox = environmentName == 'sandbox'
 var envKey = isSandbox ? 'sbx${take(uniqueString(runId), 4)}' : environmentName
 var allTags = union(tags, { workload: workloadName, environment: environmentName }, isSandbox ? { runId: runId } : {})
-// Unchanged for dev, test and prod: their names must not move.
+// Unchanged for dev, test and prd: their names must not move.
 var suffix = take(isSandbox ? uniqueString(resourceGroup().id, runId) : uniqueString(resourceGroup().id), 6)
 var names = {
   law: 'log-${workloadName}-${envKey}'

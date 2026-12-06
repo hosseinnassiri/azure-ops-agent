@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Compiles a target .bicepparam (dev, test or prod values) to ARM parameters JSON and points it
+# Compiles a target .bicepparam (dev, test or prd values) to ARM parameters JSON and points it
 # at the sandbox: environmentName=sandbox, runId=$OPSAGENT_RUN_ID, and the database off unless
 # INCLUDE_DATABASE=1 (a PostgreSQL server adds ~10 minutes and cost to every run).
 # Usage: opsagent-params <params.bicepparam> <out.json>

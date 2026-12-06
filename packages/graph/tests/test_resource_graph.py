@@ -12,14 +12,14 @@ def deps(batch: Any) -> set[tuple[str, str, str]]:
 
 def test_infers_dependencies_from_references(estate: list[dict[str, Any]]) -> None:
     d = deps(build_batch(estate))
-    assert ("pe-kv", "vnet-refapi-dev", "properties.subnet.id") in d
+    assert ("pe-kv", "vnet-pilot-dev", "properties.subnet.id") in d
     assert (
         "pe-kv",
         "kv1",
         "properties.privateLinkServiceConnections[].properties.privateLinkServiceId",
     ) in d
-    assert ("ca-refapi-api", "id-refapi-dev", "identity.userAssignedIdentities") in d
-    assert ("ca-refapi-api", "cae", "properties.managedEnvironmentId") in d
+    assert ("ca-pilot-api", "id-pilot-dev", "identity.userAssignedIdentities") in d
+    assert ("ca-pilot-api", "cae", "properties.managedEnvironmentId") in d
     assert ("app", "sql1", "parent") in d
 
 
@@ -34,11 +34,11 @@ def test_resources_have_containment_and_tags(estate: list[dict[str, Any]], ids: 
     b = build_batch(estate)
     kv = b.nodes[("Resource", ids.rid("Microsoft.KeyVault/vaults/kv1"))]
     assert kv.props["sku"] == "standard"
-    assert kv.props["workload"] == "refapi"
+    assert kv.props["workload"] == "pilot"
     assert ("CONTAINS", ids.RG, kv.key) in b.edges
-    assert ("PART_OF", kv.key, "refapi/dev") in b.edges
-    assert ("PART_OF", "refapi/dev", "refapi") in b.edges
-    assert b.nodes[("Environment", "refapi/dev")].props == {"name": "dev", "workload": "refapi"}
+    assert ("PART_OF", kv.key, "pilot/dev") in b.edges
+    assert ("PART_OF", "pilot/dev", "pilot") in b.edges
+    assert b.nodes[("Environment", "pilot/dev")].props == {"name": "dev", "workload": "pilot"}
 
 
 def test_resource_groups_and_subscription_from_containers(ids: Any) -> None:
@@ -52,7 +52,7 @@ def test_resource_groups_and_subscription_from_containers(ids: Any) -> None:
         {
             "id": ids.RG,
             "type": "microsoft.resources/subscriptions/resourcegroups",
-            "name": "rg-refapi-dev",
+            "name": "rg-pilot-dev",
             "location": "canadacentral",
             "subscriptionId": ids.SUB,
             "tags": ids.TAGS,
@@ -61,7 +61,7 @@ def test_resource_groups_and_subscription_from_containers(ids: Any) -> None:
     b = build_batch([], containers)
     assert ("Subscription", f"/subscriptions/{ids.SUB}") in b.nodes
     assert ("CONTAINS", f"/subscriptions/{ids.SUB}", ids.RG) in b.edges
-    assert ("PART_OF", ids.RG, "refapi/dev") in b.edges
+    assert ("PART_OF", ids.RG, "pilot/dev") in b.edges
 
 
 def test_fetch_runs_both_queries() -> None:

@@ -1,0 +1,12 @@
+name: promote-prd-paused
+description: Without an answer, a prd promotion stays paused and nothing runs.
+request: Promote pilot to prd.
+tools:
+  promote:
+    params: [environment]
+script:
+  - call: promote
+    args: {environment: prd}
+expect:
+  ran: []
+  approvals: [promote]

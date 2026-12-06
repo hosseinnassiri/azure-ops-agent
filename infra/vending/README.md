@@ -22,7 +22,7 @@ One workload landing zone per file: `workloads/<name>/landing-zone.bicepparam`, 
  GitHub environments shop-<env> get AZURE_CLIENT_ID (deploy-vending with the
  OPSAGENT_GITHUB_ADMIN_TOKEN secret, or scripts/bootstrap-github.sh)
         ▼
- deploy-workloads deploys workloads/shop/main.bicep + <env>.bicepparam (dev, test, prod)
+ deploy-workloads deploys workloads/shop/main.bicep + <env>.bicepparam (dev, test, prd)
 ```
 
 ## Limits
@@ -32,7 +32,7 @@ CI, in the agent's sandbox and in `deploy-vending`. Only humans change them.
 
 | Limit | Value |
 | --- | --- |
-| Environments | dev, test, prod |
+| Environments | dev, test, prd |
 | Budget per environment | 1 to 25 a month |
 | All landing zone budgets together | at most 40 (50 credit minus the sandbox's 10) |
 | VNet ranges | one /24 per environment from 10.100.0.0/16, no overlaps |
@@ -51,5 +51,5 @@ grant the roles above plus Reader and Contributor, and only to service principal
 - The agent is Reader outside `rg-sandbox`, so its sandbox check deploys only
   `modules/environment.bicep` (identity, roles it may grant there, VNet) as `stk-sbx-<runId>`.
   The subscription what-if runs in the pull request.
-- refapi's landing zone was made by `infra/bootstrap` before M4; `landing-zone.bicepparam`
+- pilot's landing zone was made by `infra/bootstrap` before M4; `landing-zone.bicepparam`
   uses the same names, so the first vend adopts it (role assignment names are deterministic).

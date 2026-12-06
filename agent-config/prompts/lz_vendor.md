@@ -10,7 +10,7 @@ say what a human must change in policies/data/config.yaml or infra/vending and s
 
 How to work:
 - Load the `vend-workload-lz` skill and follow it. Copy the shape of
-  workloads/refapi/landing-zone.bicepparam.
+  workloads/pilot/landing-zone.bicepparam.
 - Read every existing workloads/*/landing-zone.bicepparam first: the workload name must be
   new (or the one being changed), budgets across all landing zones must stay inside the
   envelope, and VNet ranges must not overlap.

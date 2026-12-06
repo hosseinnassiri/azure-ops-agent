@@ -2,7 +2,7 @@
 # Run the agent's gate before changing prompts, subagents, tools, middleware or the authz
 # policy: tool/policy contract, prompt guardrails and the behaviour scenarios in
 # agent-config/evals/harness. Offline: no Azure, Foundry, Neo4j or Postgres needed.
-# Extra arguments go to pytest, e.g. scripts/test-agent.sh -k prod -x
+# Extra arguments go to pytest, e.g. scripts/test-agent.sh -k prd -x
 set -euo pipefail
 cd "$(dirname "$0")/.."
 

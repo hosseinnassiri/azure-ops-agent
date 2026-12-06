@@ -8,7 +8,7 @@ and one PR per milestone (or per two or three tasks), each PR green on CI before
 
 - [x] Monorepo, uv workspace with Ruff, Pyright strict, pytest and CI; first policies (PR 1)
 - [x] Bootstrap for one subscription: resource groups, `id-vend` (constrained RBAC
-  Administrator + Resource Policy Contributor), `id-deploy-opsagent`, `id-deploy-refapi-<env>`
+  Administrator + Resource Policy Contributor), `id-deploy-opsagent`, `id-deploy-pilot-<env>`
   with GitHub OIDC, and `sp-opsagent-local` with a certificate (`scripts/bootstrap-azure.sh`)
 - [x] Local stack: Docker Compose with Postgres, Neo4j CE, OPA and Langfuse; settings read
   `local/.env`
@@ -16,9 +16,9 @@ and one PR per milestone (or per two or three tasks), each PR green on CI before
   with model deployments, Log Analytics with a daily cap
 - [x] Sandbox: `rg-sandbox` with per-run stacks, its budget, and the cleanup schedule
 - [x] Subscription governance: allowed locations, required and inherited tags, budgets
-- [x] refapi on resource-group stacks in `rg-refapi-dev`, `-test`, `-prod`, promoted in order
-- [x] OPA: environment gates (prod needs approval), public-endpoint exceptions
-- [ ] Run the bootstrap, then `deploy-governance`, `deploy-agent-lz` and `deploy-refapi` (you)
+- [x] pilot on resource-group stacks in `rg-pilot-dev`, `-test`, `-prd`, promoted in order
+- [x] OPA: environment gates (prd needs approval), public-endpoint exceptions
+- [ ] Run the bootstrap, then `deploy-governance`, `deploy-agent-lz` and `deploy-pilot` (you)
 - [x] Bring the local stack up on your machine and check Langfuse, Neo4j and OPA answer
   (2026-12-05, Windows; `.gitattributes` now keeps scripts on LF)
 - [ ] Tune PSRule baseline and make it blocking
@@ -41,7 +41,7 @@ and one PR per milestone (or per two or three tasks), each PR green on CI before
 - [x] Read-only tools: graph_query, impact_of, similar_episodes, resource_graph_query, log_query
 - [ ] MCP wiring: Azure, Bicep, Microsoft Learn, GitHub
 - [x] OPA authorization middleware on the orchestrator and every subagent, fail closed,
-  JSON decision log, prod approval interrupt from `requires_approval`
+  JSON decision log, prd approval interrupt from `requires_approval`
 - [x] `opsagent ask` / `opsagent chat` in process, with approvals at the prompt
 - [ ] FastAPI threads/runs/resume and local chat UI (after the CLI proves the loop)
 - [x] Langfuse tracing adapter
@@ -53,8 +53,8 @@ and one PR per milestone (or per two or three tasks), each PR green on CI before
   `execute` act inside it
 - [x] Change tools: `bicep_validate`, `whatif` (rg-sandbox, target values), `sandbox_deploy`
   (`stk-sbx-<runId>`, `expiresAt`, smoke test), `open_pull_request` (FR-15 body, auto-merge)
-- [x] refapi sandbox mode (`environmentName=sandbox`, `runId`): own identity and run-unique
-  names in rg-sandbox; dev, test and prod names unchanged
+- [x] pilot sandbox mode (`environmentName=sandbox`, `runId`): own identity and run-unique
+  names in rg-sandbox; dev, test and prd names unchanged
 - [x] bicep_author and verifier subagents with skills `add-container-app`, `add-redis`,
   `drift-remediation`, `policy-remediation`; the orchestrator retries verification 3 times
 - [x] OPA: agent PRs only change `workloads/`; `execute` may not read sandbox credentials
@@ -63,14 +63,14 @@ and one PR per milestone (or per two or three tasks), each PR green on CI before
 - [x] Change-request eval set (10) and red-team set (`agent-config/evals`), offline cases in
   the agent gate
 - [ ] First live `opsagent change` runs on the eval set; tune prompts and skills
-- [ ] Make the `agent` check and the refapi dev/test what-if required on main (your call)
+- [ ] Make the `agent` check and the pilot dev/test what-if required on main (your call)
 
 ## M4 Landing zone vending (weeks 8 to 9)
 - [x] `infra/vending`: per environment a resource group, app identity and roles, optional VNet
   (/24 from 10.100.0.0/16), cost guard policy, deploy identity with GitHub OIDC and
   Contributor, budget; one subscription stack `stk-lz-<name>` per workload
 - [x] Request = `workloads/<name>/landing-zone.bicepparam`, so agent PRs stay in `workloads/`;
-  refapi moved from `infra/bootstrap` to vending under the same names
+  pilot moved from `infra/bootstrap` to vending under the same names
 - [x] OPA `opsagent.vending`: name, environments, budget cap and envelope, address pool and
   overlaps, app roles, cost guard baseline (CI, sandbox, pipeline); public-endpoint exception
   globs cover vended groups

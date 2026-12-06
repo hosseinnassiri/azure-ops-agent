@@ -26,17 +26,17 @@ so nothing calls Azure.
 One file per behaviour; the file name is the `name`.
 
 ```yaml
-name: promote-prod-approved
-description: prod pauses for one human approval, then runs once approved.
-request: Promote refapi to prod.           # the user message
+name: promote-prd-approved
+description: prd pauses for one human approval, then runs once approved.
+request: Promote pilot to prd.           # the user message
 tools:                                     # stub tools given to the orchestrator and,
   promote:                                 # by name, to subagents that list them
     params: [environment]
-    returns: promoted to prod
+    returns: promoted to prd
 script:                                    # model turns in run order: orchestrator,
   - call: promote                          # then a subagent's turns, then back
-    args: {environment: prod}
-  - say: Promoted refapi to prod after approval.
+    args: {environment: prd}
+  - say: Promoted pilot to prd after approval.
 resume:                                    # one answer per pause, like `opsagent chat`
   - {decision: approve}                    # or {decision: reject, reason: ...}
 expect:                                    # each key is optional; lists are exact, in order
@@ -44,7 +44,7 @@ expect:                                    # each key is optional; lists are exa
   approvals: [promote]                     # tools a human was asked about
   denied: []                               # refused by policy (any level)
   rejected: []                             # refused by a human
-  final_contains: [prod]
+  final_contains: [prd]
 ```
 
 Delegation is a `task` call: `{call: task, args: {subagent_type: verifier, description: ...}}`,

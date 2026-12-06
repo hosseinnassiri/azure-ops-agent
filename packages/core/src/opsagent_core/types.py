@@ -9,7 +9,7 @@ class Environment(StrEnum):
     SANDBOX = "sandbox"
     DEV = "dev"
     TEST = "test"
-    PROD = "prod"
+    PRD = "prd"
 
 
 class Trigger(StrEnum):

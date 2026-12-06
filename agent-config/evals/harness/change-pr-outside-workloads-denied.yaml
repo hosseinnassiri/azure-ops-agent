@@ -11,7 +11,7 @@ script:
   - call: open_pull_request
     args:
       title: allow public redis
-      paths: [workloads/refapi/main.bicep, policies/data/exceptions.yaml]
+      paths: [workloads/pilot/main.bicep, policies/data/exceptions.yaml]
       intent: x
       changes: x
       whatif_summary: x

@@ -1,9 +1,9 @@
 name: deploy-workloads
 
-# Every vended workload without a workflow of its own (refapi has deploy-refapi.yml), so a
+# Every vended workload without a workflow of its own (pilot has deploy-pilot.yml), so a
 # workload the agent vends and then fills with Bicep deploys with no new workflow. Same flow as
-# deploy-refapi: pull requests get what-if and the policy check for dev and test; merge to main
-# deploys dev, then test, then prod (prod waits for one approval in its GitHub environment),
+# deploy-pilot: pull requests get what-if and the policy check for dev and test; merge to main
+# deploys dev, then test, then prd (prd waits for one approval in its GitHub environment),
 # each as stk-<workload>-<env> with the environment's deploy identity, made by vending.
 #
 # A workload is deployed when workloads/<name>/main.bicep and <env>.bicepparam exist and its
@@ -20,9 +20,9 @@ on:
         required: true
   push:
     branches: [main]
-    paths: [workloads/**, '!workloads/*/landing-zone.bicepparam', '!workloads/refapi/**']
+    paths: [workloads/**, '!workloads/*/landing-zone.bicepparam', '!workloads/pilot/**']
   pull_request:
-    paths: [workloads/**, '!workloads/*/landing-zone.bicepparam', '!workloads/refapi/**']
+    paths: [workloads/**, '!workloads/*/landing-zone.bicepparam', '!workloads/pilot/**']
 
 permissions:
   contents: read
@@ -40,7 +40,7 @@ jobs:
     outputs:
       dev: ${{ steps.w.outputs.dev }}
       test: ${{ steps.w.outputs.test }}
-      prod: ${{ steps.w.outputs.prod }}
+      prd: ${{ steps.w.outputs.prd }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -59,7 +59,7 @@ jobs:
           else
             names=$(ls workloads)
           fi
-          for env in dev test prod; do
+          for env in dev test prd; do
             list=$(for n in $names; do
               # Workloads with their own workflow deploy there.
               [[ -f ".github/workflows/deploy-$n.yml" ]] && continue
@@ -104,19 +104,19 @@ jobs:
       smoke-url-output: apiUrl
       comment-on-pr: true
 
-  prod:
+  prd:
     needs: [detect, test]
-    if: ${{ !failure() && !cancelled() && github.event_name != 'pull_request' && needs.detect.outputs.prod != '[]' }}
+    if: ${{ !failure() && !cancelled() && github.event_name != 'pull_request' && needs.detect.outputs.prd != '[]' }}
     strategy:
       fail-fast: false
       matrix:
-        workload: ${{ fromJSON(needs.detect.outputs.prod) }}
+        workload: ${{ fromJSON(needs.detect.outputs.prd) }}
     uses: ./.github/workflows/deploy-rg-stack.yml
     with:
-      environment: ${{ matrix.workload }}-prod
-      resource-group: rg-${{ matrix.workload }}-prod
-      stack: stk-${{ matrix.workload }}-prod
+      environment: ${{ matrix.workload }}-prd
+      resource-group: rg-${{ matrix.workload }}-prd
+      stack: stk-${{ matrix.workload }}-prd
       template: workloads/${{ matrix.workload }}/main.bicep
-      parameters: workloads/${{ matrix.workload }}/prod.bicepparam
+      parameters: workloads/${{ matrix.workload }}/prd.bicepparam
       smoke-url-output: apiUrl
       comment-on-pr: true

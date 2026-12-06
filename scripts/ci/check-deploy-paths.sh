@@ -82,7 +82,7 @@ done
 for d in workloads/*/; do
   w=$(basename "$d")
   [[ -f ".github/workflows/deploy-$w.yml" || ! -f "$d/main.bicep" ]] && continue
-  for e in dev test prod; do
+  for e in dev test prd; do
     [[ -f "$d/$e.bicepparam" ]] && targets+=("rg-$w-$e workloads/$w/main.bicep workloads/$w/$e.bicepparam")
   done
 done

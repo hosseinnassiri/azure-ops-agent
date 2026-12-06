@@ -190,10 +190,10 @@ jobs:
             } | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          # prod waits for one approval (the in-chat approval replaces this in M5).
+          # prd waits for one approval (the in-chat approval replaces this in M5).
           jq -c '.[]' vended.json | while read -r e; do
             env=$(jq -r .githubEnvironment <<<"$e"); cid=$(jq -r .deployClientId <<<"$e")
-            if [[ $(jq -r .name <<<"$e") == prod ]]; then
+            if [[ $(jq -r .name <<<"$e") == prd ]]; then
               gh api -X PUT "repos/$GITHUB_REPOSITORY/environments/$env" --silent --input - <<JSON
           {"reviewers": [{"type": "User", "id": $OWNER_ID}], "deployment_branch_policy": null}
           JSON
