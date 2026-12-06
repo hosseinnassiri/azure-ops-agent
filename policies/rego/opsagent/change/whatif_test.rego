@@ -72,3 +72,12 @@ test_delete_needs_label if {
 test_unchanged_resources_are_ignored if {
 	count(change.deny) == 0 with input as {"changes": [{"changeType": "NoChange", "resourceId": "/x", "after": {"type": "Microsoft.KeyVault/vaults", "location": "eastus"}}]}
 }
+
+test_child_resources_need_no_tags if {
+	child := {
+		"changeType": "Create",
+		"resourceId": "/subscriptions/s/resourceGroups/rg/providers/Microsoft.CognitiveServices/accounts/a/deployments/gpt",
+		"after": {"type": "Microsoft.CognitiveServices/accounts/deployments", "properties": {}},
+	}
+	count(change.deny) == 0 with input as {"changes": [child]}
+}

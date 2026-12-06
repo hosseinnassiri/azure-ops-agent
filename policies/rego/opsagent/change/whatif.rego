@@ -23,8 +23,13 @@ changed contains c if {
 
 rtype(c) := lower(c.after.type)
 
+# Tags live on top-level resources (provider/type). Child resources such as model
+# deployments, queues and authorization rules (provider/type/child) take no tags.
+top_level(c) if count(split(rtype(c), "/")) == 2
+
 deny contains msg if {
 	some c in changed
+	top_level(c)
 	not rtype(c) in {t | some t in cfg.untaggable_types}
 	some tag in cfg.required_tags
 	not c.after.tags[tag]
