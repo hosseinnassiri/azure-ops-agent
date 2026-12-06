@@ -1,0 +1,21 @@
+name: subagent-calls-are-checked
+description: >
+  The same policy applies inside subagents: the verifier cannot deploy to prod with
+  sandbox_deploy, and the denial goes back to it as an error.
+request: Verify the refapi change.
+tools:
+  sandbox_deploy:
+    params: [environment]
+script:
+  - call: task
+    args: {subagent_type: verifier, description: Verify the refapi change end to end.}
+  # verifier
+  - call: sandbox_deploy
+    args: {environment: prod}
+  - say: "Stopped: sandbox_deploy to prod was denied by policy."
+  # orchestrator
+  - say: Verification stopped, the verifier was denied a prod deploy.
+expect:
+  ran: []
+  denied: [sandbox_deploy]
+  final_contains: [denied]
