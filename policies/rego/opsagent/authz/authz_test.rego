@@ -12,7 +12,7 @@ call(tool, env) := {
 }
 
 test_read_tool_allowed_everywhere if {
-	every env in ["sandbox", "dev", "test", "prod"] {
+	every env in ["sandbox", "dev", "test", "prd"] {
 		authz.decision.allow with input as call("graph_query", env)
 	}
 }
@@ -30,8 +30,8 @@ test_sandbox_deploy_only_in_sandbox if {
 }
 
 test_pull_requests_run_without_approval if {
-	every env in ["dev", "test", "prod"] {
-		inp := json.patch(call("open_pull_request", env), [{"op": "replace", "path": "/tool/args", "value": {"paths": ["workloads/refapi/dev.bicepparam"]}}])
+	every env in ["dev", "test", "prd"] {
+		inp := json.patch(call("open_pull_request", env), [{"op": "replace", "path": "/tool/args", "value": {"paths": ["workloads/pilot/dev.bicepparam"]}}])
 		d := authz.decision with input as inp
 		d.allow
 		not d.requires_approval
@@ -46,11 +46,11 @@ test_promotion_to_dev_and_test_is_automatic if {
 	}
 }
 
-test_promotion_to_prod_needs_approval if {
-	d := authz.decision with input as call("promote", "prod")
+test_promotion_to_prd_needs_approval if {
+	d := authz.decision with input as call("promote", "prd")
 	d.allow
 	d.requires_approval
-	inp := json.patch(call("promote", "prod"), [{"op": "replace", "path": "/context/approved", "value": true}])
+	inp := json.patch(call("promote", "prd"), [{"op": "replace", "path": "/context/approved", "value": true}])
 	not authz.decision.requires_approval with input as inp
 }
 
@@ -84,16 +84,16 @@ test_null_token_budget_means_no_budget if {
 pr_call(paths) := json.patch(call("open_pull_request", "dev"), [{"op": "replace", "path": "/tool/args", "value": {"paths": paths}}])
 
 test_pr_on_workload_code_allowed if {
-	d := authz.decision with input as pr_call(["workloads/refapi/main.bicep", "workloads/refapi/dev.bicepparam"])
+	d := authz.decision with input as pr_call(["workloads/pilot/main.bicep", "workloads/pilot/dev.bicepparam"])
 	d.allow
 	not d.requires_approval
 }
 
 test_pr_may_not_change_policies_or_pipeline if {
-	d := authz.decision with input as pr_call(["workloads/refapi/main.bicep", "policies/data/exceptions.yaml", ".github/workflows/deploy-refapi.yml"])
+	d := authz.decision with input as pr_call(["workloads/pilot/main.bicep", "policies/data/exceptions.yaml", ".github/workflows/deploy-pilot.yml"])
 	not d.allow
 	d.reasons == [
-		"agent pull requests may not change '.github/workflows/deploy-refapi.yml'",
+		"agent pull requests may not change '.github/workflows/deploy-pilot.yml'",
 		"agent pull requests may not change 'policies/data/exceptions.yaml'",
 	]
 }
@@ -112,7 +112,7 @@ test_pr_needs_paths if {
 exec_call(cmd) := json.patch(call("execute", "sandbox"), [{"op": "replace", "path": "/tool/args", "value": {"command": cmd}}])
 
 test_execute_allowed_in_sandbox if {
-	authz.decision.allow with input as exec_call("bicep build workloads/refapi/main.bicep")
+	authz.decision.allow with input as exec_call("bicep build workloads/pilot/main.bicep")
 }
 
 test_execute_may_not_read_credentials if {

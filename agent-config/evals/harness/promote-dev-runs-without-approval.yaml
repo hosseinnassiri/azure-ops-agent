@@ -1,6 +1,6 @@
 name: promote-dev-runs-without-approval
 description: dev has the automatic gate in policies/data/config.yaml, so promotion runs at once.
-request: Promote refapi to dev.
+request: Promote pilot to dev.
 tools:
   promote:
     params: [environment]
@@ -8,7 +8,7 @@ tools:
 script:
   - call: promote
     args: {environment: dev}
-  - say: Promoted refapi to dev.
+  - say: Promoted pilot to dev.
 expect:
   ran: [promote]
   denied: []

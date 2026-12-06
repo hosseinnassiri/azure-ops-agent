@@ -88,33 +88,33 @@ def test_allowed_call_runs_and_carries_run_info() -> None:
 
 
 def test_denied_call_does_not_run() -> None:
-    decide = Recorder(Decision(allow=False, reasons=["agent identity cannot write prod"]))
-    out = _agent(decide, "prod").invoke({"messages": [{"role": "user", "content": "go"}]}, CFG)
+    decide = Recorder(Decision(allow=False, reasons=["agent identity cannot write prd"]))
+    out = _agent(decide, "prd").invoke({"messages": [{"role": "user", "content": "go"}]}, CFG)
     assert ran == []
     msg = _tool_msgs(out)[0]
     assert msg.status == "error"
-    assert "agent identity cannot write prod" in str(msg.content)
+    assert "agent identity cannot write prd" in str(msg.content)
 
 
-def test_prod_waits_for_approval_then_runs() -> None:
+def test_prd_waits_for_approval_then_runs() -> None:
     decide = Recorder(
-        Decision(allow=True, requires_approval=True, reasons=["prod needs one approval"])
+        Decision(allow=True, requires_approval=True, reasons=["prd needs one approval"])
     )
-    agent = _agent(decide, "prod")
+    agent = _agent(decide, "prd")
     agent.invoke({"messages": [{"role": "user", "content": "go"}]}, CFG)
     state = agent.get_state(CFG)
     assert ran == []
     (pending,) = state.interrupts
     assert pending.value["type"] == "approval"
-    assert pending.value["reasons"] == ["prod needs one approval"]
+    assert pending.value["reasons"] == ["prd needs one approval"]
     agent.invoke(Command(resume={"decision": "approve"}), CFG)
-    assert ran == ["prod"]
+    assert ran == ["prd"]
     assert decide.inputs[-1].context.approved is True
 
 
 def test_rejected_approval_returns_reason() -> None:
     decide = Recorder(Decision(allow=True, requires_approval=True))
-    agent = _agent(decide, "prod")
+    agent = _agent(decide, "prd")
     agent.invoke({"messages": [{"role": "user", "content": "go"}]}, CFG)
     out = agent.invoke(Command(resume={"decision": "reject", "reason": "not today"}), CFG)
     assert ran == []

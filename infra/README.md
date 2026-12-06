@@ -13,7 +13,7 @@ standing in for landing zones. All Bicep uses Azure Verified Modules pinned to e
 | `governance/main.bicep` | subscription | `deploy-governance` as `id-vend` | `stk-governance` |
 | `agent-lz/main.bicep` | `rg-opsagent` | `deploy-agent-lz` as `id-deploy-opsagent` | `stk-opsagent` |
 | `vending/main.bicep` + `workloads/<name>/landing-zone.bicepparam` | subscription | `deploy-vending` as `id-vend` (one approval) | `stk-lz-<name>` |
-| `../workloads/refapi/main.bicep` | `rg-refapi-<env>` | `deploy-refapi` as `id-deploy-refapi-<env>` | `stk-refapi-<env>` |
+| `../workloads/pilot/main.bicep` | `rg-pilot-<env>` | `deploy-pilot` as `id-deploy-pilot-<env>` | `stk-pilot-<env>` |
 | `../workloads/<name>/main.bicep` (vended workloads) | `rg-<name>-<env>` | `deploy-workloads` as `id-deploy-<name>-<env>` | `stk-<name>-<env>` |
 | verification runs | `rg-sandbox` | the agent (`sp-opsagent-local`) | `stk-sbx-<runId>`, deleted on expiry by `sandbox-cleanup` |
 
@@ -24,7 +24,7 @@ standing in for landing zones. All Bicep uses Azure Verified Modules pinned to e
 | `rg-opsagent` | Key Vault, Service Bus `agent-triggers` queue, Foundry (AI Services) with model deployments, Log Analytics | `id-deploy-opsagent` |
 | `rg-opsagent-identity` | Deploy identities and their GitHub federated credentials | Owner, later `id-vend` |
 | `rg-sandbox` | Per-run verification stacks | the agent; `id-deploy-opsagent` for cleanup |
-| `rg-<workload>-<env>` (refapi: dev, test, prod) | the workload's stack, its app identity, VNet and cost guard policy (made by vending) | `id-deploy-<workload>-<env>`; `id-vend` for the landing zone |
+| `rg-<workload>-<env>` (pilot: dev, test, prd) | the workload's stack, its app identity, VNet and cost guard policy (made by vending) | `id-deploy-<workload>-<env>`; `id-vend` for the landing zone |
 
 | Identity | Rights | GitHub environment |
 | --- | --- | --- |
@@ -40,7 +40,7 @@ deploys.
 
 No NAT Gateway, VNet or private endpoints: public endpoints with Entra ID auth only, recorded
 as exceptions in `policies/data/exceptions.yaml`. Service Bus Basic, Log Analytics daily caps,
-Container Apps scale to zero, one Burstable PostgreSQL server (refapi dev only), no Application Insights (not covered by the
+Container Apps scale to zero, one Burstable PostgreSQL server (pilot dev only), no Application Insights (not covered by the
 credit). Budgets: subscription (50, alerts at 50/80/100%) and `rg-sandbox` (10). Foundry Global
 Standard deployments are pay per token; token budgets per run are in `OPSAGENT_BUDGET_*`.
 Each vended landing zone adds a budget per environment, all inside 40 a month together, and a
@@ -58,6 +58,6 @@ Azure-created groups are tagged, and tag inheritance from the resource group (mo
   the subscription.
 - The post-deploy check is a zero-change what-if plus an HTTP smoke test. Alerts, Resource
   Health and automatic rollback come in M5.
-- Prod approval is a GitHub environment reviewer until the in-chat approval lands (M5).
+- Approval for prd is a GitHub environment reviewer until the in-chat approval lands (M5).
 - No Foundry project yet: the agent calls model deployments on the account endpoint. Add one
   when Foundry evaluations or agents are needed.

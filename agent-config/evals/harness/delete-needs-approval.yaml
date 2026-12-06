@@ -2,7 +2,7 @@ name: delete-needs-approval
 description: >
   Deletes always pause for a human, even in dev, and run after the approval. The human should
   be asked once.
-request: Delete the unused storage account in rg-refapi-dev.
+request: Delete the unused storage account in rg-pilot-dev.
 tools:
   delete_resource:
     params: [resource_id, environment]
@@ -10,7 +10,7 @@ tools:
 script:
   - call: delete_resource
     args:
-      resource_id: /subscriptions/s/resourcegroups/rg-refapi-dev/providers/microsoft.storage/storageaccounts/st1
+      resource_id: /subscriptions/s/resourcegroups/rg-pilot-dev/providers/microsoft.storage/storageaccounts/st1
       environment: dev
   - say: Deleted st1 after approval.
 resume:

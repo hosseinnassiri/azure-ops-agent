@@ -4,7 +4,7 @@ param location = readEnvironmentVariable('OPSAGENT_LOCATION', 'canadacentral')
 param githubRepository = 'hosseinnassiri/azure-ops-agent'
 param githubSubjectPrefix = readEnvironmentVariable('OPSAGENT_GITHUB_SUBJECT_PREFIX', 'repo:hosseinnassiri@18518616/azure-ops-agent@1478202621')
 // Workload landing zones are vended since M4 (infra/vending, workloads/<name>/landing-zone.bicepparam,
-// deploy-vending). refapi moved there with the same names; keep this list empty.
+// deploy-vending). pilot moved there with the same names; keep this list empty.
 param workloads = []
 param agentPrincipalId = readEnvironmentVariable('OPSAGENT_AGENT_PRINCIPAL_ID', '')
 param adminPrincipalId = readEnvironmentVariable('OPSAGENT_ADMIN_PRINCIPAL_ID', '')

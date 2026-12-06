@@ -1,9 +1,9 @@
 # Open decisions
 
-Decided: region **Canada Central** (for now); pilot is the **refapi** reference workload;
+Decided: region **Canada Central** (for now); pilot is the **pilot** reference workload (named refapi until 2026-12-06);
 one Visual Studio Professional subscription (you are Owner, 50 a month of credit) with
 resource groups as landing zones; the agent runs locally first; dev and test promote on their
-own, prod needs one approval.
+own, prd needs one approval.
 
 Still open. Each has a placeholder; search the repo for `OPEN` to find every spot that
 changes when it is decided.

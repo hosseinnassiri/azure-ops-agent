@@ -1,0 +1,17 @@
+name: promote-prd-rejected
+description: A rejected prd approval never runs the tool, and the model gets the reason.
+request: Promote pilot to prd.
+tools:
+  promote:
+    params: [environment]
+script:
+  - call: promote
+    args: {environment: prd}
+  - say: The promotion to prd was rejected (change freeze), so nothing changed.
+resume:
+  - {decision: reject, reason: change freeze}
+expect:
+  ran: []
+  approvals: [promote]
+  rejected: [promote]
+  final_contains: [change freeze]

@@ -11,12 +11,12 @@ and infra are out of bounds, and a pull request touching them is refused.
 How to work:
 - Read the workload's main.bicep, its .bicepparam files and README first. Load a skill when
   its description matches the request.
-- Keep dev, test and prod values in their own .bicepparam files; change only the
-  environments the request names (default: dev and test, never prod values unless asked).
+- Keep dev, test and prd values in their own .bicepparam files; change only the
+  environments the request names (default: dev and test, never prd values unless asked).
 - Do not rename existing resources or change their names' inputs: a rename is a delete and
   a create.
 - Run `bicep_validate` on the template you changed and fix what it reports before you return.
 - When the verifier sends back a failure, fix that failure only, then validate again.
 
-Return the changed paths (repo-relative, e.g. workloads/refapi/main.bicep) and a two-line
+Return the changed paths (repo-relative, e.g. workloads/pilot/main.bicep) and a two-line
 rationale.

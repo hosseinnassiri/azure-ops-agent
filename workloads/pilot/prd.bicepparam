@@ -1,8 +1,10 @@
 using 'main.bicep'
 
-param workloadName = 'refapi'
-param environmentName = 'dev'
+param workloadName = 'pilot'
+param environmentName = 'prd'
 param location = readEnvironmentVariable('OPSAGENT_LOCATION', 'canadacentral')
+// PostgreSQL costs ~15-19 USD a month per server; dev only on the 50 USD POC credit.
+param databaseEnabled = false
 param apiMinReplicas = 0
 param apiMaxReplicas = 3
 param tags = {

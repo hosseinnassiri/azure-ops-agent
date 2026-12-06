@@ -18,7 +18,7 @@
 | Conftest (OPA) | |
 | What-if (sandbox) | |
 | Sandbox deploy + smoke tests | |
-| What-if (dev, test) | posted on this PR by the deploy-refapi pipeline |
+| What-if (dev, test) | posted on this PR by the deploy-pilot pipeline |
 
 ## Sandbox evidence
 <!-- stk-sbx-<runId> in rg-sandbox, stack ID, expiry, smoke test output. -->

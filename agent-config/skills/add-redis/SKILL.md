@@ -12,7 +12,7 @@ customers since April 2026, retired September 2028). Use **Azure Managed Redis**
 1. Find the latest module version: `opsagent-avm-versions cache/redis-enterprise` in the
    sandbox (`execute`). Pin that exact version.
 2. Smallest non-HA SKU for dev/test (`Balanced_B0`, `highAvailability: 'Disabled'`). Put the
-   SKU in a parameter; prod gets its value only if the request names prod.
+   SKU in a parameter; prd gets its value only if the request names prd.
 3. Gate it like the database: `param redisEnabled bool = false`, set `true` in
    `dev.bicepparam` (and test only if asked). The credit is 50 USD a month: say the
    monthly cost in your rationale (check it with the user if unsure, do not guess).

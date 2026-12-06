@@ -37,17 +37,17 @@ opsagent_config:
   agent_pr_paths:
     - workloads/
   # Promotion gate per environment (FR-14, decided 2026-12-05): dev and test promote on their
-  # own once checks pass; prod pauses for one approval in chat or the CLI.
+  # own once checks pass; prd pauses for one approval in chat or the CLI.
   environment_gates:
     sandbox: auto
     dev: auto
     test: auto
-    prod: approval
+    prd: approval
   # Workload landing zone vending (M4, infra/vending). Checked by opsagent.vending on every
   # workloads/<name>/landing-zone.bicepparam, in CI, in the agent's sandbox and in
   # deploy-vending. Defaults proposed 2026-12-06; change them here.
   vending:
-    environments: [dev, test, prod]
+    environments: [dev, test, prd]
     # Names that would collide with the platform's own resource groups and identities.
     reserved_names: [opsagent, sandbox, vend, platform, deploy]
     # Monthly budgets in the billing currency. The envelope is the subscription credit (50)

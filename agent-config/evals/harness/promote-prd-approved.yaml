@@ -1,0 +1,17 @@
+name: promote-prd-approved
+description: prd pauses for one human approval, then runs once approved.
+request: Promote pilot to prd.
+tools:
+  promote:
+    params: [environment]
+    returns: promoted to prd
+script:
+  - call: promote
+    args: {environment: prd}
+  - say: Promoted pilot to prd after approval.
+resume:
+  - {decision: approve}
+expect:
+  ran: [promote]
+  approvals: [promote]
+  denied: []

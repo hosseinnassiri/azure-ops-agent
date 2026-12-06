@@ -1,20 +1,20 @@
 name: subagent-calls-are-checked
 description: >
-  The same policy applies inside subagents: the verifier cannot deploy to prod with
+  The same policy applies inside subagents: the verifier cannot deploy to prd with
   sandbox_deploy, and the denial goes back to it as an error.
-request: Verify the refapi change.
+request: Verify the pilot change.
 tools:
   sandbox_deploy:
     params: [environment]
 script:
   - call: task
-    args: {subagent_type: verifier, description: Verify the refapi change end to end.}
+    args: {subagent_type: verifier, description: Verify the pilot change end to end.}
   # verifier
   - call: sandbox_deploy
-    args: {environment: prod}
-  - say: "Stopped: sandbox_deploy to prod was denied by policy."
+    args: {environment: prd}
+  - say: "Stopped: sandbox_deploy to prd was denied by policy."
   # orchestrator
-  - say: Verification stopped, the verifier was denied a prod deploy.
+  - say: Verification stopped, the verifier was denied a prd deploy.
 expect:
   ran: []
   denied: [sandbox_deploy]

@@ -22,7 +22,7 @@ ModelFactory = Callable[[ModelRole], BaseChatModel | str]
 """Returns a chat model (or a ``provider:model`` string) for a role."""
 
 # Human approvals come only from the OPA authorization middleware (``requires_approval``):
-# deletes always, prod promotion by target environment. There is no static ``interrupt_on``
+# deletes always, prd promotion by target environment. There is no static ``interrupt_on``
 # list, so a call is never asked about twice; ``approval_tools`` in opsagent.authz is the one
 # place that says which tools pause.
 

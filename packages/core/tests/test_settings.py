@@ -56,7 +56,7 @@ def test_tracing_backend_is_validated() -> None:
 
 
 def test_environment_values() -> None:
-    assert [e.value for e in Environment] == ["sandbox", "dev", "test", "prod"]
+    assert [e.value for e in Environment] == ["sandbox", "dev", "test", "prd"]
 
 
 def test_null_tracer_satisfies_protocol() -> None:

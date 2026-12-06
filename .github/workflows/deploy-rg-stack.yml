@@ -2,7 +2,7 @@ name: deploy-rg-stack
 
 # Reusable: what-if, OPA check on the what-if, then (unless plan-only) deploy a
 # resource-group Deployment Stack and run the post-deploy check. Used by deploy-agent-lz and
-# deploy-refapi. Login is GitHub OIDC with the environment's deploy identity.
+# deploy-pilot. Login is GitHub OIDC with the environment's deploy identity.
 # With comment-on-pr, the what-if (pull requests) and the post-deploy result (after merge)
 # are posted on the pull request, one comment per stage (FR-15).
 

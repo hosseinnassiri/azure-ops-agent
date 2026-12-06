@@ -1,13 +1,13 @@
-// refapi's landing zone (vending, M4): resource groups, identities, roles, budgets and the
-// cost guard for dev, test and prod. Deployed by deploy-vending as stk-lz-refapi.
+// pilot's landing zone (vending, M4): resource groups, identities, roles, budgets and the
+// cost guard for dev, test and prd. Deployed by deploy-vending as stk-lz-pilot.
 // Created by infra/bootstrap before M4; the names are unchanged, so vending adopts them.
 using '../../infra/vending/main.bicep'
 
-param workloadName = 'refapi'
+param workloadName = 'pilot'
 param environments = [
   { name: 'dev', budget: 20 } // PostgreSQL B1ms runs in dev only (~15-19 a month)
   { name: 'test', budget: 3 }
-  { name: 'prod', budget: 3 }
+  { name: 'prd', budget: 3 }
 ]
 param appRoles = ['Key Vault Secrets User']
 param deniedResourceTypes = [

@@ -2,7 +2,7 @@
 (local-first). ``change`` gives the agent a worktree, a Docker code sandbox and the change
 tools, so it can author, verify and open a pull request (M3).
 
-Approvals: when OPA requires one (prod), or a tool is on the always-ask list, the run
+Approvals: when OPA requires one (prd), or a tool is on the always-ask list, the run
 pauses and the CLI asks you. Runs and their checkpoints live in Postgres, so
 ``--thread`` continues an earlier conversation.
 """
@@ -220,7 +220,7 @@ def change(
 ) -> None:
     """Make a change through the change flow: author the Bicep in a sandbox, verify it
     (build, lint, policy, what-if, sandbox deploy, smoke test) and open a pull request that
-    auto-merges and deploys to dev, then test (prod waits for one approval)."""
+    auto-merges and deploys to dev, then test (prd waits for one approval)."""
     root = Path(os.getcwd())
     run_id = new_run_id()
     try:

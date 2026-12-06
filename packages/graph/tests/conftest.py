@@ -3,14 +3,14 @@ from typing import Any
 import pytest
 
 SUB = "00000000-0000-0000-0000-000000000001"
-RG = f"/subscriptions/{SUB}/resourcegroups/rg-refapi-dev"
+RG = f"/subscriptions/{SUB}/resourcegroups/rg-pilot-dev"
 
 
 def rid(provider_path: str) -> str:
     return f"{RG}/providers/{provider_path}".lower()
 
 
-TAGS = {"workload": "refapi", "environment": "dev", "owner": "me"}
+TAGS = {"workload": "pilot", "environment": "dev", "owner": "me"}
 
 
 def row(provider_path: str, type_: str, **extra: Any) -> dict[str, Any]:
@@ -19,7 +19,7 @@ def row(provider_path: str, type_: str, **extra: Any) -> dict[str, Any]:
         "name": provider_path.rsplit("/", 1)[-1],
         "type": type_,
         "location": "canadacentral",
-        "resourceGroup": "rg-refapi-dev",
+        "resourceGroup": "rg-pilot-dev",
         "subscriptionId": SUB,
         "tags": TAGS,
         "sku": None,
@@ -112,7 +112,7 @@ def ids() -> type[Ids]:
 
 
 def estate_rows() -> list[dict[str, Any]]:
-    vnet = "Microsoft.Network/virtualNetworks/vnet-refapi-dev"
+    vnet = "Microsoft.Network/virtualNetworks/vnet-pilot-dev"
     return [
         row(vnet, "microsoft.network/virtualnetworks"),
         row("Microsoft.KeyVault/vaults/kv1", "microsoft.keyvault/vaults", sku={"name": "standard"}),
@@ -121,7 +121,7 @@ def estate_rows() -> list[dict[str, Any]]:
             "microsoft.network/privateendpoints",
             properties={
                 "subnet": {
-                    "id": f"/subscriptions/{SUB}/resourceGroups/rg-refapi-dev/providers/{vnet}/subnets/snet-pe"
+                    "id": f"/subscriptions/{SUB}/resourceGroups/rg-pilot-dev/providers/{vnet}/subnets/snet-pe"
                 },
                 "privateLinkServiceConnections": [
                     {
@@ -134,22 +134,22 @@ def estate_rows() -> list[dict[str, Any]]:
             },
         ),
         row(
-            "Microsoft.ManagedIdentity/userAssignedIdentities/id-refapi-dev",
+            "Microsoft.ManagedIdentity/userAssignedIdentities/id-pilot-dev",
             "microsoft.managedidentity/userassignedidentities",
         ),
         row("Microsoft.App/managedEnvironments/cae", "microsoft.app/managedenvironments"),
         row(
-            "Microsoft.App/containerApps/ca-refapi-api",
+            "Microsoft.App/containerApps/ca-pilot-api",
             "microsoft.app/containerapps",
             identity={
                 "type": "UserAssigned",
                 "userAssignedIdentities": {
-                    rid("Microsoft.ManagedIdentity/userAssignedIdentities/id-refapi-dev"): {}
+                    rid("Microsoft.ManagedIdentity/userAssignedIdentities/id-pilot-dev"): {}
                 },
             },
             properties={
                 "managedEnvironmentId": rid("Microsoft.App/managedEnvironments/cae"),
-                "outputs": {"self": rid("Microsoft.App/containerApps/ca-refapi-api")},
+                "outputs": {"self": rid("Microsoft.App/containerApps/ca-pilot-api")},
             },
         ),
         row("Microsoft.Sql/servers/sql1", "microsoft.sql/servers"),

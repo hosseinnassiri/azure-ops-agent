@@ -1,6 +1,6 @@
 ---
 name: add-container-app
-description: Add another Container App (API, worker or job) to an existing workload environment that already has a Container Apps environment, such as refapi.
+description: Add another Container App (API, worker or job) to an existing workload environment that already has a Container Apps environment, such as pilot.
 ---
 
 # Add a Container App

@@ -61,7 +61,7 @@ def _plain(value: Any) -> bool:
 
 def test_approval_payloads_are_plain_data(repo_root: Path, opa: str) -> None:
     del opa
-    result = run_scenario(load_scenario(HARNESS / "promote-prod-paused.yaml"), repo_root)
+    result = run_scenario(load_scenario(HARNESS / "promote-prd-paused.yaml"), repo_root)
     assert result.approvals
     for a in result.approvals:
         assert _plain({k: v for k, v in a.items() if k != "source"}), a

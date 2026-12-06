@@ -16,10 +16,10 @@ declare -A identity=(
   [opsagent]=id-deploy-opsagent
   [sandbox]=id-deploy-opsagent
 )
-# Workload environments (<workload>-<env>, e.g. refapi-dev) come from the vended identities
+# Workload environments (<workload>-<env>, e.g. pilot-dev) come from the vended identities
 # further down.
 # Environments that wait for a human: the agent's own LZ, subscription governance and vending,
-# and every workload's prod (below; until the in-chat prod approval lands in M5). dev and test
+# and every workload's prd (below; until the in-chat prd approval lands in M5). dev and test
 # promote on their own.
 reviewed=(vend opsagent)
 
@@ -66,7 +66,7 @@ if command -v az >/dev/null && vended=$(az identity list --resource-group rg-ops
   while IFS=$'\t' read -r name cid; do
     [[ -z "$name" ]] && continue
     env=${name#id-deploy-}
-    if [[ "$env" == *-prod ]]; then
+    if [[ "$env" == *-prd ]]; then
       gh api -X PUT "repos/$REPO/environments/$env" --input - --silent <<JSON
 {"reviewers": [{"type": "User", "id": $me}], "deployment_branch_policy": null}
 JSON

@@ -11,12 +11,12 @@ workloads/<workload>/
   main.bicep          # AVM modules only (policies/rego/opsagent/change/avm_only.rego)
   dev.bicepparam      # one params file per environment
   test.bicepparam
-  prod.bicepparam
+  prd.bicepparam
 ```
 
 Resource groups, deploy identities, app identities and role assignments are created by vending
 (`infra/vending`, from `landing-zone.bicepparam`), not by the workload template, so a workload
-deploy never needs rights to assign roles. A workload with its own workflow (refapi:
-`deploy-refapi`) deploys there; every other workload deploys through `deploy-workloads`.
+deploy never needs rights to assign roles. A workload with its own workflow (pilot:
+`deploy-pilot`) deploys there; every other workload deploys through `deploy-workloads`.
 
-`refapi/` is the POC's reference workload. See `refapi/README.md`.
+`pilot/` is the POC's reference workload. See `pilot/README.md`.

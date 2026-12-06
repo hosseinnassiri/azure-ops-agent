@@ -19,9 +19,9 @@ Limits live in `policies/data/config.yaml` under `vending` and are checked by
    (opsagent, sandbox, vend, platform, deploy). The folder is `workloads/<name>/`. Check no
    `workloads/<name>/landing-zone.bicepparam` exists and no resource group `rg-<name>-*` exists
    in Azure (unless the request changes that workload).
-2. **Environments.** dev, test and prod unless the request names fewer. Never remove one
+2. **Environments.** dev, test and prd unless the request names fewer. Never remove one
    from an existing landing zone.
-3. **Budgets** (monthly, billing currency). Defaults: dev 3, test 2, prod 2. Each at most 25.
+3. **Budgets** (monthly, billing currency). Defaults: dev 3, test 2, prd 2. Each at most 25.
    Add up the budgets of every landing zone in `workloads/*/landing-zone.bicepparam` plus
    yours: the total must stay within 40. If it does not fit, stop and say so; do not shrink
    another workload's budget.
@@ -33,10 +33,10 @@ Limits live in `policies/data/config.yaml` under `vending` and are checked by
 5. **App roles.** Default `['Key Vault Secrets User']`. Allowed: Key Vault Secrets User,
    Key Vault Crypto User, AcrPull, Monitoring Metrics Publisher, Storage Blob Data
    Contributor. Anything else needs a human change (id-vend cannot grant it).
-6. **Cost guard.** Copy `deniedResourceTypes` from refapi's file exactly; you may add types,
+6. **Cost guard.** Copy `deniedResourceTypes` from pilot's file exactly; you may add types,
    never remove one.
 7. Keep the `readEnvironmentVariable(...)` lines for location, owner, costCenter,
-   budgetContactEmails, budgetStartDate and githubSubjectPrefix as refapi has them: the
+   budgetContactEmails, budgetStartDate and githubSubjectPrefix as pilot has them: the
    pipeline supplies those values. If the request names an owner, set `owner` to that value.
 8. Run `bicep_validate` with the path `workloads/<name>/landing-zone.bicepparam`.
 9. Hand over to the verifier (the orchestrator does this; if you are the orchestrator, do
@@ -55,10 +55,10 @@ param workloadName = 'shop'
 param environments = [
   { name: 'dev', budget: 3 }
   { name: 'test', budget: 2 }
-  { name: 'prod', budget: 2 }
+  { name: 'prd', budget: 2 }
 ]
 param appRoles = ['Key Vault Secrets User']
-param deniedResourceTypes = [ /* refapi's list, unchanged */ ]
+param deniedResourceTypes = [ /* pilot's list, unchanged */ ]
 param location = readEnvironmentVariable('OPSAGENT_LOCATION', 'canadacentral')
 param owner = readEnvironmentVariable('OPSAGENT_OWNER', 'TBD')
 param costCenter = readEnvironmentVariable('OPSAGENT_COST_CENTER', 'poc')
@@ -72,4 +72,4 @@ With a VNet in dev: `{ name: 'dev', budget: 3, addressPrefix: '10.100.0.0/24' }`
 After the landing zone exists, the workload's Bicep (`main.bicep` and `<env>.bicepparam` in
 the same folder) is a separate request for bicep_author; `deploy-workloads` deploys it with
 the vended identities. The workload template must use the vended app identity
-(`existing` `id-<name>-<env>`) like refapi does, not create its own.
+(`existing` `id-<name>-<env>`) like pilot does, not create its own.

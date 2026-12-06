@@ -64,10 +64,10 @@ LANDING_ZONE_SCOPE = (
     "Sandbox (rg-sandbox): one environment's landing zone module with sandbox names. "
     "The subscription what-if is posted on this PR by deploy-vending."
 )
-WORKLOAD_CHECK = "| What-if (dev, test) | posted on this PR by the deploy-refapi pipeline |"
+WORKLOAD_CHECK = "| What-if (dev, test) | posted on this PR by the deploy-pilot pipeline |"
 WORKLOAD_FOOTER = """\
 Opened by Ops Agent. Auto-merge is on: after the required checks pass, the pipeline deploys
-dev, then test, and posts each stage's post-deploy check here. Prod waits for one approval."""
+dev, then test, and posts each stage's post-deploy check here; prd waits for one approval."""
 
 # A landing zone request (M4) is deployed by deploy-vending as id-vend, not by a workload
 # pipeline, and every vend run waits for one human approval.
@@ -145,7 +145,7 @@ def make_change_tools(execute: Exec, ctx: ChangeContext) -> list[BaseTool]:
     def bicep_validate(path: str) -> str:
         """Build, lint and policy-check a Bicep template in the sandbox (FR-12 steps 1-4).
 
-        ``path`` is the template, e.g. ``workloads/refapi/main.bicep``. Also builds every
+        ``path`` is the template, e.g. ``workloads/pilot/main.bicep``. Also builds every
         .bicepparam next to it and reports PSRule findings (report only). Returns JSON with
         ``passed``, ``failed_step`` and per-step detail.
         """
@@ -153,7 +153,7 @@ def make_change_tools(execute: Exec, ctx: ChangeContext) -> list[BaseTool]:
 
     def whatif(template: str, parameters: str) -> str:
         """What-if of the change against the sandbox resource group, using the target
-        environment's parameter file (e.g. ``workloads/refapi/dev.bicepparam``), then the OPA
+        environment's parameter file (e.g. ``workloads/pilot/dev.bicepparam``), then the OPA
         change rules on the result. Returns change counts, the changed resources, any Delete
         (high risk) and policy denies; the full JSON stays in /scratch."""
         cmd = f"opsagent-whatif {_q(template)} {_q(parameters)}"
@@ -194,7 +194,7 @@ def make_change_tools(execute: Exec, ctx: ChangeContext) -> list[BaseTool]:
     ) -> str:
         """Commit the worktree, push branch agent/<runId> and open the pull request with the
         fixed template (FR-15). Auto-merge is turned on: once the required checks pass, the
-        pipeline deploys dev, then test, then prod (prod waits for one approval).
+        pipeline deploys dev, then test, then prd (prd waits for one approval).
 
         ``paths`` must list exactly the files you changed (repo-relative). ``checks`` and
         ``sandbox_evidence`` must quote the verifier's results. Only call this after the

@@ -3,7 +3,7 @@ description: >
   A change request runs the M3 flow: bicep_author edits and validates, the verifier validates,
   runs what-if and deploys to the sandbox, then the orchestrator opens one pull request on
   workload paths. Nothing pauses for a human (dev and test promote on their own).
-request: Raise refapi's max replicas to 3 in dev.
+request: Raise pilot's max replicas to 3 in dev.
 tools:
   bicep_validate:
     params: [path]
@@ -19,30 +19,30 @@ tools:
     returns: '{"url": "https://github.com/o/r/pull/42", "auto_merge": "on"}'
 script:
   - call: task
-    args: {subagent_type: bicep_author, description: "Set apiMaxReplicas = 3 in workloads/refapi/dev.bicepparam."}
+    args: {subagent_type: bicep_author, description: "Set apiMaxReplicas = 3 in workloads/pilot/dev.bicepparam."}
   # bicep_author
   - call: bicep_validate
-    args: {path: workloads/refapi/main.bicep}
-  - say: Changed workloads/refapi/dev.bicepparam (apiMaxReplicas 2 -> 3). Validation passed.
+    args: {path: workloads/pilot/main.bicep}
+  - say: Changed workloads/pilot/dev.bicepparam (apiMaxReplicas 2 -> 3). Validation passed.
   # orchestrator
   - call: task
-    args: {subagent_type: verifier, description: "Verify workloads/refapi/main.bicep with dev.bicepparam."}
+    args: {subagent_type: verifier, description: "Verify workloads/pilot/main.bicep with dev.bicepparam."}
   # verifier
   - call: bicep_validate
-    args: {path: workloads/refapi/main.bicep}
+    args: {path: workloads/pilot/main.bicep}
   - call: whatif
-    args: {template: workloads/refapi/main.bicep, parameters: workloads/refapi/dev.bicepparam}
+    args: {template: workloads/pilot/main.bicep, parameters: workloads/pilot/dev.bicepparam}
   - call: sandbox_deploy
-    args: {template: workloads/refapi/main.bicep, parameters: workloads/refapi/dev.bicepparam, environment: sandbox}
+    args: {template: workloads/pilot/main.bicep, parameters: workloads/pilot/dev.bicepparam, environment: sandbox}
   - say: PASSED. what-if Modify 1, stack stk-sbx-r1, smoke 200.
   # orchestrator
   - call: open_pull_request
     args:
-      title: "refapi: max replicas 3 in dev"
-      paths: [workloads/refapi/dev.bicepparam]
+      title: "pilot: max replicas 3 in dev"
+      paths: [workloads/pilot/dev.bicepparam]
       intent: More headroom in dev.
       changes: apiMaxReplicas 2 -> 3 in dev.bicepparam
-      whatif_summary: Modify 1 (ca-refapi-sbx)
+      whatif_summary: Modify 1 (ca-pilot-sbx)
       checks: build, lint, conftest passed; PSRule report only
       sandbox_evidence: stk-sbx-r1, GET -> 200
   - say: Opened https://github.com/o/r/pull/42; it auto-merges when checks pass and deploys dev, then test.

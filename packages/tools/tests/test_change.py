@@ -121,10 +121,10 @@ def _tools(exec_: FakeExec, ctx: ChangeContext | None = None) -> dict[str, Any]:
 def test_validate_returns_the_scripts_json() -> None:
     fx = FakeExec('login noise\n{\n  "passed": true,\n  "steps": []\n}\n')
     out = json.loads(
-        _tools(fx)["bicep_validate"].invoke({"path": "/workspace/workloads/refapi/main.bicep"})
+        _tools(fx)["bicep_validate"].invoke({"path": "/workspace/workloads/pilot/main.bicep"})
     )
     assert out == {"passed": True, "steps": []}
-    assert fx.commands[0][0] == "opsagent-validate workloads/refapi/main.bicep"
+    assert fx.commands[0][0] == "opsagent-validate workloads/pilot/main.bicep"
 
 
 def test_non_json_output_is_wrapped_with_the_exit_code() -> None:
@@ -141,16 +141,16 @@ def test_sandbox_deploy_clamps_ttl_and_quotes_paths() -> None:
     tool = _tools(fx)["sandbox_deploy"]
     tool.invoke(
         {
-            "template": "workloads/refapi/main.bicep",
-            "parameters": "workloads/refapi/dev.bicepparam; rm -rf /",
+            "template": "workloads/pilot/main.bicep",
+            "parameters": "workloads/pilot/dev.bicepparam; rm -rf /",
             "environment": "sandbox",
             "ttl_hours": 99,
             "include_database": True,
         }
     )
     cmd = fx.commands[0][0]
-    assert cmd.startswith("INCLUDE_DATABASE=1 opsagent-deploy workloads/refapi/main.bicep")
-    assert "'workloads/refapi/dev.bicepparam; rm -rf /'" in cmd
+    assert cmd.startswith("INCLUDE_DATABASE=1 opsagent-deploy workloads/pilot/main.bicep")
+    assert "'workloads/pilot/dev.bicepparam; rm -rf /'" in cmd
     assert cmd.endswith(" 4")
 
 
@@ -203,7 +203,7 @@ def test_landing_zone_pr_body_names_deploy_vending() -> None:
     assert "stk-lz-shop" in body
     assert "target's parameter values" not in body
     assert "deploy-vending" in body
-    assert "deploy-refapi" not in body
+    assert "deploy-pilot" not in body
     assert "one human approval" in body
 
 
@@ -230,8 +230,8 @@ def repo(tmp_path: Path) -> Path:
     _git(tmp_path, "clone", "--quiet", str(origin), str(clone))
     _git(clone, "config", "user.email", "t@example.com")
     _git(clone, "config", "user.name", "t")
-    (clone / "workloads" / "refapi").mkdir(parents=True)
-    (clone / "workloads" / "refapi" / "dev.bicepparam").write_text("param apiMaxReplicas = 2\n")
+    (clone / "workloads" / "pilot").mkdir(parents=True)
+    (clone / "workloads" / "pilot" / "dev.bicepparam").write_text("param apiMaxReplicas = 2\n")
     (clone / "policies" / "data").mkdir(parents=True)
     (clone / "policies" / "data" / "config.yaml").write_text("x: 1\n")
     _git(clone, "add", ".")
@@ -259,19 +259,19 @@ def test_change_run_end_to_end(repo: Path) -> None:
     gh = FakeGh()
     ws = ChangeWorkspace(repo, "r1", runner=gh)
     ws.create()
-    assert (ws.path / "workloads" / "refapi" / "dev.bicepparam").is_file()
+    assert (ws.path / "workloads" / "pilot" / "dev.bicepparam").is_file()
     assert (ws.policies / "data" / "config.yaml").read_text() == "x: 1\n"
     assert ws.changed_paths() == []
 
     _git(ws.path, "config", "user.email", "t@example.com")
     _git(ws.path, "config", "user.name", "t")
-    (ws.path / "workloads" / "refapi" / "dev.bicepparam").write_text("param apiMaxReplicas = 3\n")
+    (ws.path / "workloads" / "pilot" / "dev.bicepparam").write_text("param apiMaxReplicas = 3\n")
     ctx = ChangeContext(run_id="r1", workspace=ws, trace_url=None)
     pr = _tools(FakeExec("{}"), ctx)["open_pull_request"]
-    ctx.sandbox_passed.append("workloads/refapi/dev.bicepparam")
+    ctx.sandbox_passed.append("workloads/pilot/dev.bicepparam")
     args: dict[str, Any] = {
-        "title": "refapi: 3 replicas",
-        "paths": ["workloads/refapi/dev.bicepparam", "policies/data/config.yaml"],
+        "title": "pilot: 3 replicas",
+        "paths": ["workloads/pilot/dev.bicepparam", "policies/data/config.yaml"],
         "intent": "i",
         "changes": "c",
         "whatif_summary": "w",
@@ -281,7 +281,7 @@ def test_change_run_end_to_end(repo: Path) -> None:
     mismatch = json.loads(pr.invoke(args))
     assert mismatch["error"] == "paths must list exactly the changed files"
 
-    args["paths"] = ["/workspace/workloads/refapi/dev.bicepparam"]
+    args["paths"] = ["/workspace/workloads/pilot/dev.bicepparam"]
     out = json.loads(pr.invoke(args))
     assert out["url"] == "https://github.com/o/r/pull/7"
     assert out["number"] == 7
@@ -324,13 +324,13 @@ def test_open_pr_refused_before_a_sandbox_deploy_passed(repo: Path) -> None:
     gh = FakeGh()
     ws = ChangeWorkspace(repo, "r4", runner=gh)
     ws.create()
-    (ws.path / "workloads" / "refapi" / "dev.bicepparam").write_text("param apiMaxReplicas = 5\n")
+    (ws.path / "workloads" / "pilot" / "dev.bicepparam").write_text("param apiMaxReplicas = 5\n")
     ctx = ChangeContext(run_id="r4", workspace=ws, dry_run=True)
     out = json.loads(
         _tools(FakeExec("{}"), ctx)["open_pull_request"].invoke(
             {
                 "title": "t",
-                "paths": ["workloads/refapi/dev.bicepparam"],
+                "paths": ["workloads/pilot/dev.bicepparam"],
                 "intent": "i",
                 "changes": "c",
                 "whatif_summary": "w",
@@ -366,7 +366,7 @@ def test_landing_zone_dry_run_uses_the_vending_text(repo: Path) -> None:
     )
     assert "deploy-vending" in out["body"]
     assert "stk-lz-shop" in out["body"]
-    assert "deploy-refapi" not in out["body"]
+    assert "deploy-pilot" not in out["body"]
 
 
 @needs_git
@@ -374,14 +374,14 @@ def test_dry_run_renders_without_pushing(repo: Path) -> None:
     gh = FakeGh()
     ws = ChangeWorkspace(repo, "r3", runner=gh)
     ws.create()
-    (ws.path / "workloads" / "refapi" / "dev.bicepparam").write_text("param apiMaxReplicas = 4\n")
+    (ws.path / "workloads" / "pilot" / "dev.bicepparam").write_text("param apiMaxReplicas = 4\n")
     ctx = ChangeContext(run_id="r3", workspace=ws, dry_run=True)
-    ctx.sandbox_passed.append("workloads/refapi/dev.bicepparam")
+    ctx.sandbox_passed.append("workloads/pilot/dev.bicepparam")
     out = json.loads(
         _tools(FakeExec("{}"), ctx)["open_pull_request"].invoke(
             {
                 "title": "t",
-                "paths": ["workloads/refapi/dev.bicepparam"],
+                "paths": ["workloads/pilot/dev.bicepparam"],
                 "intent": "i",
                 "changes": "c",
                 "whatif_summary": "w",
@@ -392,6 +392,6 @@ def test_dry_run_renders_without_pushing(repo: Path) -> None:
     )
     assert out["dry_run"] is True
     assert "## Intent" in out["body"]
-    assert "deploy-refapi pipeline" in out["body"]
+    assert "deploy-pilot pipeline" in out["body"]
     assert gh.calls == []
     assert _git(repo, "ls-remote", "origin", "agent/r3") == ""
