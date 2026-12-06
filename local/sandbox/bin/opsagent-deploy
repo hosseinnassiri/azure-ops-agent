@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# sandbox_deploy (FR-12 steps 6-7, FR-13): deploys the change as Deployment Stack
+# stk-sbx-<runId> in rg-sandbox, tagged expiresAt (sandbox-cleanup deletes it with deleteAll),
+# then smoke-tests the apiUrl output when the template has one. Prints a summary object.
+# Usage: opsagent-deploy <template.bicep> <params.bicepparam> [ttl_hours]
+set -uo pipefail
+tpl=${1:?template}; params=${2:?params}; ttl=${3:-1}
+rg=${OPSAGENT_SANDBOX_RG:-rg-sandbox}
+stack="stk-sbx-$OPSAGENT_RUN_ID"
+out=/scratch/deploy; mkdir -p "$out"
+expires=$(date -u -d "+${ttl} hours" +%Y-%m-%dT%H:%M:%SZ)
+if ! err=$(opsagent-params "$params" "$out/params.json" 2>&1); then
+  jq -n --arg e "$err" '{passed: false, failed_step: "parameters", error: $e}'; exit 1
+fi
+start=$(date +%s)
+if ! err=$(az stack group create --resource-group "$rg" --name "$stack" \
+    --template-file "$tpl" --parameters "@$out/params.json" \
+    --tags "expiresAt=$expires" "runId=$OPSAGENT_RUN_ID" "managedBy=opsagent-sandbox" \
+    --action-on-unmanage deleteAll --deny-settings-mode none --yes --output json 2>&1 >"$out/stack.json"); then
+  jq -n --arg s "$stack" --arg e "${err:0:4000}" --arg x "$expires" \
+    '{passed: false, failed_step: "deploy", stack: $s, expires_at: $x, error: $e}'
+  exit 1
+fi
+secs=$(( $(date +%s) - start ))
+url=$(jq -r '.outputs.apiUrl.value // empty' "$out/stack.json")
+smoke="skipped (no apiUrl output)"; smoke_ok=true
+if [[ -n "$url" ]]; then
+  # Scale-to-zero apps need a cold start; retry for up to 2 minutes.
+  if code=$(curl --silent --show-error --retry 12 --retry-delay 10 --retry-all-errors \
+      -o /dev/null -w '%{http_code}' "$url" 2>&1) && [[ "$code" =~ ^[23] ]]; then
+    smoke="GET $url -> $code"
+  else
+    smoke="GET $url failed: $code"; smoke_ok=false
+  fi
+fi
+jq --arg s "$stack" --arg x "$expires" --arg sm "$smoke" --argjson ok "$smoke_ok" --argjson secs "$secs" '{
+  passed: $ok,
+  failed_step: (if $ok then null else "smoke" end),
+  stack: $s, stack_id: .id, expires_at: $x, deploy_seconds: $secs,
+  resources: [.resources[]?.id | split("/") | .[-2:] | join("/")],
+  outputs: (.outputs // {} | with_entries(.value = .value.value)),
+  smoke: $sm
+}' "$out/stack.json"
+$smoke_ok

@@ -21,8 +21,12 @@ metadata description = 'API on Container Apps with Azure SQL (Entra only) and Ke
 @maxLength(8)
 param workloadName string
 
-@allowed(['dev', 'test', 'prod'])
+@description('dev, test or prod. sandbox is used only by the agent\'s verification runs (FR-13).')
+@allowed(['dev', 'test', 'prod', 'sandbox'])
 param environmentName string
+
+@description('Verification run ID. Set by sandbox_deploy in rg-sandbox, so runs never share names.')
+param runId string = ''
 
 param location string = resourceGroup().location
 
@@ -54,22 +58,41 @@ param tags object
 
 // ---------- Names ----------
 
-var allTags = union(tags, { workload: workloadName, environment: environmentName })
-var suffix = take(uniqueString(resourceGroup().id), 6)
+// A sandbox run deploys the same template into the shared rg-sandbox, so every name carries
+// the run ('sbx' + 4 characters) and the run creates its own app identity.
+var isSandbox = environmentName == 'sandbox'
+var envKey = isSandbox ? 'sbx${take(uniqueString(runId), 4)}' : environmentName
+var allTags = union(tags, { workload: workloadName, environment: environmentName }, isSandbox ? { runId: runId } : {})
+// Unchanged for dev, test and prod: their names must not move.
+var suffix = take(isSandbox ? uniqueString(resourceGroup().id, runId) : uniqueString(resourceGroup().id), 6)
 var names = {
-  law: 'log-${workloadName}-${environmentName}'
-  id: 'id-${workloadName}-${environmentName}'
-  kv: 'kv-${workloadName}-${environmentName}-${suffix}'
-  pg: 'psql-${workloadName}-${environmentName}-${suffix}'
+  law: 'log-${workloadName}-${envKey}'
+  id: 'id-${workloadName}-${envKey}'
+  kv: take('kv-${workloadName}-${envKey}-${suffix}', 24) // sandbox: 24 exactly
+  pg: 'psql-${workloadName}-${envKey}-${suffix}'
   db: 'app'
-  cae: 'cae-${workloadName}-${environmentName}'
-  app: 'ca-${workloadName}-api'
+  cae: 'cae-${workloadName}-${envKey}'
+  app: isSandbox ? 'ca-${workloadName}-${envKey}' : 'ca-${workloadName}-api'
 }
 
-// ---------- Identity (created by vending, outside this stack) ----------
+// ---------- Identity (created by vending outside this stack; by the run in the sandbox) ----------
 
-resource appId 'Microsoft.ManagedIdentity/userAssignedIdentities@2024-11-30' existing = {
+resource vendedId 'Microsoft.ManagedIdentity/userAssignedIdentities@2024-11-30' existing = if (!isSandbox) {
   name: names.id
+}
+
+module sandboxId 'br/public:avm/res/managed-identity/user-assigned-identity:0.6.0' = if (isSandbox) {
+  params: {
+    name: names.id
+    location: location
+    tags: allTags
+  }
+}
+
+var app = {
+  id: isSandbox ? sandboxId!.outputs.resourceId : vendedId.id
+  principalId: isSandbox ? sandboxId!.outputs.principalId : vendedId!.properties.principalId
+  clientId: isSandbox ? sandboxId!.outputs.clientId : vendedId!.properties.clientId
 }
 
 // ---------- Monitoring ----------
@@ -93,7 +116,8 @@ module kv 'br/public:avm/res/key-vault/vault:0.15.0' = {
     tags: allTags
     sku: 'standard'
     enableRbacAuthorization: true
-    enablePurgeProtection: true
+    // Sandbox vaults are deleted after an hour; purge protection would keep each one for 7 days.
+    enablePurgeProtection: !isSandbox
     softDeleteRetentionInDays: 7
     publicNetworkAccess: 'Enabled' // exception: no private endpoints in the POC
     networkAcls: { bypass: 'AzureServices', defaultAction: 'Allow' }
@@ -126,7 +150,7 @@ module pg 'br/public:avm/res/db-for-postgre-sql/flexible-server:0.16.2' = if (da
     authConfig: { activeDirectoryAuth: 'Enabled', passwordAuth: 'Disabled', tenantId: tenant().tenantId }
     administrators: [
       {
-        objectId: appId.properties.principalId
+        objectId: app.principalId
         principalName: names.id
         principalType: 'ServicePrincipal'
       }
@@ -162,7 +186,7 @@ module api 'br/public:avm/res/app/container-app:0.23.1' = {
     tags: allTags
     environmentResourceId: cae.outputs.resourceId
     workloadProfileName: 'Consumption'
-    managedIdentities: { userAssignedResourceIds: [appId.id] }
+    managedIdentities: { userAssignedResourceIds: [app.id] }
     ingressExternal: true
     ingressTargetPort: apiPort
     ingressAllowInsecure: false
@@ -177,7 +201,7 @@ module api 'br/public:avm/res/app/container-app:0.23.1' = {
         image: apiImage
         resources: { cpu: json('0.25'), memory: '0.5Gi' }
         env: [
-          { name: 'AZURE_CLIENT_ID', value: appId.properties.clientId }
+          { name: 'AZURE_CLIENT_ID', value: app.clientId }
           { name: 'PGHOST', value: databaseEnabled ? (pg!.outputs.?fqdn ?? '') : '' }
           { name: 'PGDATABASE', value: names.db }
           { name: 'PGUSER', value: names.id }
@@ -201,4 +225,4 @@ module api 'br/public:avm/res/app/container-app:0.23.1' = {
 output apiUrl string = 'https://${api.outputs.fqdn}'
 output keyVaultUri string = kv.outputs.uri
 output databaseFqdn string = databaseEnabled ? (pg!.outputs.?fqdn ?? '') : ''
-output appIdentityClientId string = appId.properties.clientId
+output appIdentityClientId string = app.clientId

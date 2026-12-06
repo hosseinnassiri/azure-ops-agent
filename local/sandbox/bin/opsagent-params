@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Compiles a target .bicepparam (dev, test or prod values) to ARM parameters JSON and points it
+# at the sandbox: environmentName=sandbox, runId=$OPSAGENT_RUN_ID, and the database off unless
+# INCLUDE_DATABASE=1 (a PostgreSQL server adds ~10 minutes and cost to every run).
+# Usage: opsagent-params <params.bicepparam> <out.json>
+set -euo pipefail
+src=${1:?params file}; dst=${2:?output}
+run=${OPSAGENT_RUN_ID:?OPSAGENT_RUN_ID is not set}
+bicep build-params "$src" --stdout | jq -r '.parametersJson' > "$dst.raw"
+jq --arg run "$run" --argjson db "$([[ "${INCLUDE_DATABASE:-0}" == "1" ]] && echo true || echo false)" '
+  .parameters.environmentName = {value: "sandbox"}
+  | .parameters.runId = {value: $run}
+  | (if $db then . else .parameters.databaseEnabled = {value: false} end)
+' "$dst.raw" > "$dst"
+rm -f "$dst.raw"

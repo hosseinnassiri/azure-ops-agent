@@ -1,7 +1,10 @@
 name: bicep_author
 description: >
-  Writes or changes Bicep using AVM modules and repo conventions, in the /workspace worktree.
-  Returns the changed file paths and a short rationale.
+  Writes or changes Bicep using AVM modules and repo conventions, in the /workspace worktree
+  (change runs only). Validates its edit with bicep_validate and returns the changed file
+  paths and a short rationale.
 model_role: strong
 prompt: prompts/bicep_author.md
-tools: [sandbox_exec, bicep_validate]
+# File tools (read_file, edit_file, write_file, ls, glob, grep) and execute come from the
+# run's sandbox backend; they are not listed here.
+tools: [bicep_validate, graph_query]

@@ -15,6 +15,7 @@ on:
 permissions:
   contents: read
   id-token: write
+  pull-requests: write  # deploy-rg-stack asks for it (PR comments; off for this stack)
 
 concurrency:
   group: deploy-agent-lz

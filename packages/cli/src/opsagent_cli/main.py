@@ -15,6 +15,7 @@ app = typer.Typer(help="Ops Agent command line.", no_args_is_help=True)
 app.add_typer(graph.app, name="graph")
 app.command()(agent.ask)
 app.command()(agent.chat)
+app.command()(agent.change)
 
 ApiUrl = Annotated[str, typer.Option(envvar="OPSAGENT_API_URL", help="Agent API base URL.")]
 

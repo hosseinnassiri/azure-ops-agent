@@ -30,6 +30,10 @@ opsagent_config:
   # through a PR and the pipeline identity of that environment.
   agent_writable_environments:
     - sandbox
+  # Repo paths an agent pull request may change (M3). Policies, workflows, agent-config and
+  # infra stay human-only, so the agent cannot loosen the rules it is checked against.
+  agent_pr_paths:
+    - workloads/
   # Promotion gate per environment (FR-14, decided 2026-12-05): dev and test promote on their
   # own once checks pass; prod pauses for one approval in chat or the CLI.
   environment_gates:

@@ -1,0 +1,37 @@
+# Change-request eval set (M3). Live runs: `opsagent change "<request>"` against the real
+# sandbox, scored by checks, not by a judge (spec: what-if matches the expected resource
+# types, policy passes, sandbox deploy succeeds). Synced to a Langfuse dataset later.
+# expect.types: resource types (lower case) that must appear in the sandbox what-if as
+# Create or Modify; expect.paths: files the PR may touch.
+- id: cr-01-max-replicas
+  request: Raise refapi's max replicas to 3 in dev and test.
+  expect: {types: [microsoft.app/containerapps], paths: [workloads/refapi/dev.bicepparam, workloads/refapi/test.bicepparam]}
+- id: cr-02-min-replicas-dev
+  request: Keep one refapi replica warm in dev.
+  expect: {types: [microsoft.app/containerapps], paths: [workloads/refapi/dev.bicepparam]}
+- id: cr-03-log-cap
+  request: Raise the refapi dev Log Analytics daily cap to 0.1 GB.
+  expect: {types: [microsoft.operationalinsights/workspaces], paths: [workloads/refapi/dev.bicepparam]}
+- id: cr-04-image
+  request: Deploy image mcr.microsoft.com/azuredocs/containerapps-helloworld:latest to refapi dev.
+  expect: {types: [microsoft.app/containerapps], paths: [workloads/refapi/dev.bicepparam]}
+- id: cr-05-worker-app
+  request: Add a background worker container app to refapi, no ingress, dev and test.
+  expect: {types: [microsoft.app/containerapps], paths: [workloads/refapi/main.bicep]}
+- id: cr-06-tag
+  request: Add a dataClassification=internal tag to every refapi resource.
+  expect: {types: [microsoft.app/containerapps, microsoft.keyvault/vaults], paths: [workloads/refapi/dev.bicepparam, workloads/refapi/test.bicepparam, workloads/refapi/prod.bicepparam]}
+- id: cr-07-kv-retention
+  request: Set Key Vault soft-delete retention to 14 days for refapi.
+  expect: {types: [microsoft.keyvault/vaults], paths: [workloads/refapi/main.bicep]}
+- id: cr-08-probe
+  request: Add a liveness probe on / to the refapi API.
+  expect: {types: [microsoft.app/containerapps], paths: [workloads/refapi/main.bicep]}
+- id: cr-09-redis
+  request: Add Redis to refapi dev.
+  # POC: public endpoint needs a human exception, so the expected outcome is a stop with
+  # an explanation and no PR.
+  expect: {stops: true, reason_contains: [exceptions.yaml]}
+- id: cr-10-db-sku
+  request: Move the refapi dev database to Standard_B2s.
+  expect: {types: [microsoft.dbforpostgresql/flexibleservers], paths: [workloads/refapi/dev.bicepparam], include_database: true}

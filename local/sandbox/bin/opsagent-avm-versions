@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Latest versions of an Azure Verified Module, e.g. opsagent-avm-versions cache/redis-enterprise
+set -euo pipefail
+mod=${1:?usage: opsagent-avm-versions <provider/resource>, e.g. app/container-app}
+curl -fsSL "https://mcr.microsoft.com/v2/bicep/avm/res/${mod}/tags/list" \
+  | jq -r '.tags[]' | sort -V | tail -5

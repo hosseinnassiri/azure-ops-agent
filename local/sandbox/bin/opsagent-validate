@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# bicep_validate (FR-12 steps 1-4): build, lint, OPA change rules on the compiled template,
+# build-params for every .bicepparam next to it, then PSRule for Azure (report only, as in CI
+# until the baseline is tuned). Prints one JSON object; exit 0 when every blocking step passed.
+# Usage: opsagent-validate <path/to/main.bicep>
+set -uo pipefail
+tpl=${1:?usage: opsagent-validate <template.bicep>}
+policies=${OPSAGENT_POLICIES:-/opt/opsagent/policies}
+out=/scratch/validate
+mkdir -p "$out"
+dir=$(dirname "$tpl")
+steps='[]'
+failed=""
+
+add() { # name status detail
+  steps=$(jq -c --arg n "$1" --arg s "$2" --arg d "$3" '. + [{step: $n, status: $s, detail: ($d | .[0:4000])}]' <<<"$steps")
+  if [[ "$2" == "fail" && -z "$failed" ]]; then failed=$1; fi
+}
+
+if log=$(bicep build "$tpl" --outfile "$out/template.json" 2>&1); then add build pass "$log"; else add build fail "$log"; fi
+if [[ -z "$failed" ]]; then
+  log=$(bicep lint "$tpl" 2>&1); rc=$?
+  if (( rc == 0 )) && ! grep -q ': Error ' <<<"$log"; then add lint pass "$log"; else add lint fail "$log"; fi
+fi
+if [[ -z "$failed" ]]; then
+  for p in "$dir"/*.bicepparam; do
+    [[ -e "$p" ]] || continue
+    if log=$(bicep build-params "$p" --outfile "$out/$(basename "$p").json" 2>&1); then
+      add "build-params $(basename "$p")" pass "$log"
+    else
+      add "build-params $(basename "$p")" fail "$log"
+    fi
+  done
+fi
+if [[ -z "$failed" ]]; then
+  denies=$(opa eval --format raw -d "$policies/rego" -d "$policies/data" -i "$out/template.json" \
+    'concat("\n", sort([m | some m in data.opsagent.change.deny]))' 2>&1)
+  if [[ -z "$denies" ]]; then add conftest pass "no policy denies"; else add conftest fail "$denies"; fi
+fi
+if [[ -z "$failed" ]]; then
+  log=$(pwsh -NoProfile -Command "Import-Module PSRule.Rules.Azure; \
+    \$r = Invoke-PSRule -InputPath '$dir' -Module PSRule.Rules.Azure -Option /workspace/ps-rule.yaml -Outcome Fail,Error -WarningAction SilentlyContinue; \
+    \$r | ForEach-Object { '{0}: {1}' -f \$_.RuleName, \$_.TargetName } | Select-Object -First 40" 2>&1)
+  if [[ -z "$log" ]]; then add psrule pass "no findings"; else add psrule warn "report only: $log"; fi
+fi
+
+jq -n --arg t "$tpl" --arg f "$failed" --argjson s "$steps" \
+  '{template: $t, passed: ($f == ""), failed_step: (if $f == "" then null else $f end), steps: $s}'
+[[ -z "$failed" ]]

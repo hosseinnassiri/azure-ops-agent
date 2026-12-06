@@ -5,3 +5,6 @@
 *.rego text eol=lf
 *.yml text eol=lf
 *.yaml text eol=lf
+# Sandbox image scripts (no extension) and its Dockerfile run inside Linux.
+local/sandbox/bin/* text eol=lf
+local/sandbox/Dockerfile text eol=lf

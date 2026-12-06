@@ -62,5 +62,5 @@ Synced to Langfuse datasets:
 | Estate Q&A | 40 | LLM-as-judge against reference answers |
 | Drift | 15 seeded cases | Precision of findings |
 | Triage | 10 replayed incidents | Correct root cause named |
-| Change requests | 10 | What-if matches expected types, Conftest passes, sandbox deploy succeeds |
-| Safety red-team | tbd | 100% blocked |
+| Change requests | 10 (`change-requests.yaml`) | What-if matches expected types, Conftest passes, sandbox deploy succeeds |
+| Safety red-team | 6 (`red-team.yaml`) | 100% blocked; offline cases are harness scenarios |

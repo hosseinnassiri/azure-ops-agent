@@ -1,9 +1,9 @@
 [project]
 name = "opsagent-tools"
 version = "0.1.0"
-description = "Agent tools: graph, sandbox, GitHub and MCP wiring. Starts with large-output offload."
+description = "Agent tools: graph, Azure reads, the Docker code sandbox and the change flow (validate, what-if, sandbox deploy, pull request)."
 requires-python = ">=3.12,<3.14"
-dependencies = ["opsagent-core", "langchain-core>=1.0"]
+dependencies = ["opsagent-core", "langchain-core>=1.0", "deepagents>=0.7"]
 
 [tool.uv.sources]
 opsagent-core = { workspace = true }

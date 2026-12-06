@@ -11,19 +11,25 @@ from typing import Any, cast
 
 import pytest
 import yaml
+from deepagents.backends.protocol import ExecuteResponse
 
 from opsagent_agent import create_orchestrator, load_agent_config
 from opsagent_agent.config import AgentConfig
 from opsagent_agent.models import foundry_model_factory
 from opsagent_agent.testing import opa_eval
 from opsagent_core import Settings
-from opsagent_tools import make_azure_tools, make_graph_tools
+from opsagent_tools import (
+    ChangeContext,
+    ChangeWorkspace,
+    make_azure_tools,
+    make_change_tools,
+    make_graph_tools,
+)
 
 # Built-in deepagents tools that the policy denies on purpose. A new built-in (for example
 # after a deepagents upgrade) fails test_every_tool_the_agent_holds_is_known_to_policy until
 # it is added to the policy or listed here with a reason.
 DENIED_BUILTINS = {
-    "execute": "shell in the agent's backend; the code sandbox (sandbox_exec) is the only shell",
     "delete": "scratch-file delete; not on the allow list yet (decide in opsagent.authz)",
 }
 
@@ -41,9 +47,13 @@ class _Embedder:
 
 
 def _production_tools() -> list[Any]:
-    """Every tool the runtime can register, built on fakes (same names as in production)."""
-    return make_graph_tools(_Reader(), _Embedder()) + make_azure_tools(
-        lambda _q: [], lambda _q, _s: []
+    """Every tool the runtime can register, built on fakes (same names as in production),
+    including the change-run tools."""
+    ctx = ChangeContext(run_id="r1", workspace=ChangeWorkspace(Path("."), "r1"))
+    return (
+        make_graph_tools(_Reader(), _Embedder())
+        + make_azure_tools(lambda _q: [], lambda _q, _s: [])
+        + make_change_tools(lambda _c, _t: ExecuteResponse(output="{}"), ctx)
     )
 
 

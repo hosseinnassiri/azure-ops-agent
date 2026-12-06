@@ -1,0 +1,214 @@
+"""Change-flow tools (M3, FR-12 to FR-16): validate, what-if and deploy in the sandbox, then
+open the pull request.
+
+- ``bicep_validate``: build, lint, OPA change rules, build-params, PSRule (report only).
+- ``whatif``: what-if against rg-sandbox with the target's parameter values, plus the OPA
+  change rules on the result. The what-if against dev and test runs in the PR pipeline with
+  each environment's deploy identity, since the agent is only Reader there.
+- ``sandbox_deploy``: Deployment Stack ``stk-sbx-<runId>`` in rg-sandbox, expiring after
+  ``ttl_hours``, then a smoke test.
+- ``open_pull_request``: commit, push ``agent/<runId>``, PR with the FR-15 body, auto-merge.
+
+Each sandbox tool runs a script baked into the sandbox image (``local/sandbox/bin``), so a run
+cannot change how it is checked.
+"""
+
+import json
+import shlex
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Literal
+
+from deepagents.backends.protocol import ExecuteResponse
+from langchain_core.tools import BaseTool, StructuredTool
+
+from opsagent_tools.workspace import ChangeWorkspace, WorkspaceError
+
+Exec = Callable[[str, int], ExecuteResponse]
+
+VALIDATE_TIMEOUT = 600
+WHATIF_TIMEOUT = 600
+DEPLOY_TIMEOUT = 2400
+
+PR_TEMPLATE = """\
+## Intent
+{intent}
+
+## Changes
+{changes}
+
+## What-if summary
+Sandbox (rg-sandbox, with the target's parameter values):
+
+{whatif}
+
+## Checks
+{checks}
+
+| Check | Result |
+| --- | --- |
+| What-if (dev, test) | posted on this PR by the deploy-refapi pipeline |
+
+## Sandbox evidence
+{sandbox}
+
+## Trace
+- Run ID: `{run_id}`
+- Langfuse trace: {trace}
+
+Opened by Ops Agent. Auto-merge is on: after the required checks pass, the pipeline deploys
+dev, then test, and posts each stage's post-deploy check here. Prod waits for one approval.
+"""
+
+
+@dataclass
+class ChangeContext:
+    """Per-run values the tools need but the model does not choose."""
+
+    run_id: str
+    workspace: ChangeWorkspace
+    trace_url: str | None = None
+    auto_merge: bool = True
+    dry_run: bool = False
+    """Check and render the pull request but do not commit, push or open it."""
+    opened: list[str] = field(default_factory=list[str])
+
+
+def _q(path: str) -> str:
+    return shlex.quote(path.removeprefix("/workspace/"))
+
+
+def _result(resp: ExecuteResponse) -> str:
+    """The script's JSON summary, compacted; anything else is wrapped with the exit code."""
+    text = resp.output.strip()
+    start = text.find("{")
+    if start >= 0:
+        try:
+            return json.dumps(json.loads(text[start:]))
+        except json.JSONDecodeError:
+            pass
+    return json.dumps({"passed": False, "exit_code": resp.exit_code, "output": text[-6000:]})
+
+
+def render_pr_body(
+    ctx: ChangeContext,
+    *,
+    intent: str,
+    changes: str,
+    whatif_summary: str,
+    checks: str,
+    sandbox_evidence: str,
+) -> str:
+    return PR_TEMPLATE.format(
+        intent=intent.strip(),
+        changes=changes.strip(),
+        whatif=whatif_summary.strip(),
+        checks=checks.strip(),
+        sandbox=sandbox_evidence.strip(),
+        run_id=ctx.run_id,
+        trace=ctx.trace_url or "(tracing off)",
+    )
+
+
+def make_change_tools(execute: Exec, ctx: ChangeContext) -> list[BaseTool]:
+    def bicep_validate(path: str) -> str:
+        """Build, lint and policy-check a Bicep template in the sandbox (FR-12 steps 1-4).
+
+        ``path`` is the template, e.g. ``workloads/refapi/main.bicep``. Also builds every
+        .bicepparam next to it and reports PSRule findings (report only). Returns JSON with
+        ``passed``, ``failed_step`` and per-step detail.
+        """
+        return _result(execute(f"opsagent-validate {_q(path)}", VALIDATE_TIMEOUT))
+
+    def whatif(template: str, parameters: str) -> str:
+        """What-if of the change against the sandbox resource group, using the target
+        environment's parameter file (e.g. ``workloads/refapi/dev.bicepparam``), then the OPA
+        change rules on the result. Returns change counts, the changed resources, any Delete
+        (high risk) and policy denies; the full JSON stays in /scratch."""
+        cmd = f"opsagent-whatif {_q(template)} {_q(parameters)}"
+        return _result(execute(cmd, WHATIF_TIMEOUT))
+
+    def sandbox_deploy(
+        template: str,
+        parameters: str,
+        environment: Literal["sandbox"],
+        ttl_hours: int = 1,
+        include_database: bool = False,
+    ) -> str:
+        """Deploy the change into rg-sandbox as Deployment Stack stk-sbx-<runId> and
+        smoke-test it (FR-12 steps 6-7, FR-13). ``environment`` must be "sandbox".
+
+        Uses the target's parameter file with sandbox names. The stack expires after
+        ``ttl_hours`` (1 to 4) and the cleanup job deletes it. Leave ``include_database``
+        off unless the change touches the database: it adds about 10 minutes and cost.
+        """
+        del environment  # checked by OPA; the script only ever targets rg-sandbox
+        ttl = max(1, min(ttl_hours, 4))
+        env = "INCLUDE_DATABASE=1 " if include_database else ""
+        cmd = f"{env}opsagent-deploy {_q(template)} {_q(parameters)} {ttl}"
+        return _result(execute(cmd, DEPLOY_TIMEOUT))
+
+    def open_pull_request(  # noqa: PLR0911, PLR0917 - tool schema; each refusal returns early
+        title: str,
+        paths: list[str],
+        intent: str,
+        changes: str,
+        whatif_summary: str,
+        checks: str,
+        sandbox_evidence: str,
+        environment: Literal["dev"] = "dev",
+    ) -> str:
+        """Commit the worktree, push branch agent/<runId> and open the pull request with the
+        fixed template (FR-15). Auto-merge is turned on: once the required checks pass, the
+        pipeline deploys dev, then test, then prod (prod waits for one approval).
+
+        ``paths`` must list exactly the files you changed (repo-relative). ``checks`` and
+        ``sandbox_evidence`` must quote the verifier's results. Only call this after the
+        verifier passed. ``environment`` is the first stage the change reaches ("dev").
+        """
+        del environment
+        ws = ctx.workspace
+        if ctx.opened:
+            return json.dumps({"error": f"this run already opened {ctx.opened[0]}"})
+        try:
+            actual = ws.changed_paths()
+        except WorkspaceError as exc:
+            return json.dumps({"error": str(exc)})
+        declared = sorted({p.strip().removeprefix("/workspace/").lstrip("/") for p in paths})
+        if not actual:
+            return json.dumps({"error": "nothing changed in the worktree"})
+        if declared != actual:
+            return json.dumps(
+                {
+                    "error": "paths must list exactly the changed files",
+                    "declared": declared,
+                    "changed": actual,
+                }
+            )
+        body = render_pr_body(
+            ctx,
+            intent=intent,
+            changes=changes,
+            whatif_summary=whatif_summary,
+            checks=checks,
+            sandbox_evidence=sandbox_evidence,
+        )
+        if ctx.dry_run:
+            ctx.opened.append("(dry run)")
+            return json.dumps({"dry_run": True, "title": title, "paths": actual, "body": body})
+        try:
+            sha = ws.commit_and_push(title)
+            pr = ws.open_pull_request(title, body, auto_merge=ctx.auto_merge)
+        except WorkspaceError as exc:
+            return json.dumps({"error": str(exc)})
+        ctx.opened.append(pr.url)
+        return json.dumps(
+            {"url": pr.url, "number": pr.number, "commit": sha, "auto_merge": pr.auto_merge}
+        )
+
+    return [
+        StructuredTool.from_function(bicep_validate),
+        StructuredTool.from_function(whatif),
+        StructuredTool.from_function(sandbox_deploy),
+        StructuredTool.from_function(open_pull_request),
+    ]

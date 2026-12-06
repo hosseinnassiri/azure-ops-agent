@@ -65,6 +65,11 @@ if docker info >/dev/null 2>&1; then
     elif [[ -n $unhealthy ]]; then bad "compose services not healthy: $unhealthy"
     else ok "compose stack up ($running containers)"; fi
   fi
+  if docker image inspect opsagent-sandbox:local >/dev/null 2>&1; then
+    ok "sandbox image opsagent-sandbox:local exists"
+  else
+    warn "no sandbox image: opsagent change needs it (docker build -t opsagent-sandbox:local local/sandbox)"
+  fi
 else
   bad "Docker is not running (start Docker Desktop)"
 fi

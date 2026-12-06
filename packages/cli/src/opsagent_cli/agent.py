@@ -1,4 +1,6 @@
-"""``opsagent ask`` and ``opsagent chat``: run the agent in this process (local-first).
+"""``opsagent ask``, ``opsagent chat`` and ``opsagent change``: run the agent in this process
+(local-first). ``change`` gives the agent a worktree, a Docker code sandbox and the change
+tools, so it can author, verify and open a pull request (M3).
 
 Approvals: when OPA requires one (prod), or a tool is on the always-ask list, the run
 pauses and the CLI asks you. Runs and their checkpoints live in Postgres, so
@@ -7,8 +9,10 @@ pauses and the CLI asks you. Runs and their checkpoints live in Postgres, so
 
 import json
 import os
+import secrets
 import uuid
 from collections.abc import Mapping
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Any, NoReturn, cast
 
@@ -84,14 +88,26 @@ def _print_update(update: Mapping[str, Any]) -> None:
                 typer.secho(f"  -> {call['name']} {args[:160]}", fg=typer.colors.BRIGHT_BLACK)
 
 
-def run_turn(rt: Any, text: str, thread_id: str, settings: Settings, no_input: bool) -> str:
-    run_id = str(uuid.uuid4())
+def run_turn(
+    rt: Any,
+    text: str,
+    thread_id: str,
+    settings: Settings,
+    no_input: bool,
+    *,
+    run_id: str | None = None,
+) -> str:
+    run_id = run_id or str(uuid.uuid4())
+    change_session = getattr(rt, "change", None)
     config: dict[str, Any] = {
         "configurable": {"thread_id": thread_id},
         "metadata": {"run_id": run_id, "trigger": "chat", "requester": settings.requester},
         "callbacks": list(rt.tracer.callbacks(run_id, {"thread": thread_id})),
-        "recursion_limit": 150,
+        # A change run (author, verifier with retries, PR) takes many more steps than Q&A.
+        "recursion_limit": 400 if change_session is not None else 150,
     }
+    if change_session is not None:
+        change_session.ctx.trace_url = rt.tracer.trace_url(run_id)
     payload: Any = {"messages": [{"role": "user", "content": text}]}
     while True:
         for update in rt.graph.stream(payload, config, stream_mode="updates"):
@@ -114,7 +130,7 @@ def _fail(exc: Exception) -> NoReturn:
     raise typer.Exit(code=1) from exc
 
 
-def _open(root: Path) -> tuple[Settings, Any]:
+def _settings(root: Path) -> Settings:
     load_local_env(root)
     settings = Settings()
     uses_foundry = any(
@@ -125,9 +141,19 @@ def _open(root: Path) -> tuple[Settings, Any]:
             "OPSAGENT_FOUNDRY_ENDPOINT is not set: deploy infra/agent-lz, then run "
             "scripts/local-env.sh"
         )
+    return settings
+
+
+def _open(root: Path) -> tuple[Settings, Any]:
+    settings = _settings(root)
     from opsagent_agent.runtime import open_runtime  # noqa: PLC0415
 
     return settings, open_runtime(settings, root)
+
+
+def new_run_id() -> str:
+    """Short, sortable and safe in branch, container and stack names."""
+    return datetime.now(UTC).strftime("%Y%m%d-%H%M") + "-" + secrets.token_hex(2)
 
 
 def ask(
@@ -170,3 +196,53 @@ def chat(thread: ThreadOpt = None) -> None:
         if _setup_error(exc):
             _fail(exc)
         raise
+
+
+KeepOpt = Annotated[
+    bool, typer.Option("--keep", help="Keep the worktree under .opsagent/ after the run.")
+]
+NoPrOpt = Annotated[
+    bool,
+    typer.Option("--no-pr", help="Verify in the sandbox, print the PR instead of opening it."),
+]
+BaseOpt = Annotated[
+    str | None,
+    typer.Option("--base", help="Start from origin/<branch> instead of main (trials)."),
+]
+
+
+def change(
+    request: Annotated[str, typer.Argument(help="The change to make, in plain words.")],
+    no_input: AutoReject = False,
+    keep: KeepOpt = False,
+    no_pr: NoPrOpt = False,
+    base: BaseOpt = None,
+) -> None:
+    """Make a change through the change flow: author the Bicep in a sandbox, verify it
+    (build, lint, policy, what-if, sandbox deploy, smoke test) and open a pull request that
+    auto-merges and deploys to dev, then test (prod waits for one approval)."""
+    root = Path(os.getcwd())
+    run_id = new_run_id()
+    try:
+        settings = _settings(root)
+        if base:
+            settings = settings.model_copy(update={"change_base": base})
+        from opsagent_agent.runtime import open_change_session, open_runtime  # noqa: PLC0415
+
+        typer.secho(f"run {run_id}: worktree, sandbox and agent starting", err=True)
+        with (
+            open_change_session(settings, root, run_id, keep=keep, dry_run=no_pr) as session,
+            open_runtime(settings, root, change=session) as rt,
+        ):
+            for note in rt.notes:
+                typer.secho(f"note: {note}", fg=typer.colors.BRIGHT_BLACK, err=True)
+            typer.echo(run_turn(rt, request, run_id, settings, no_input, run_id=run_id))
+            for url in session.ctx.opened:
+                typer.secho(f"pull request: {url}", fg=typer.colors.GREEN, err=True)
+    except Exception as exc:
+        from opsagent_tools import SandboxError, WorkspaceError  # noqa: PLC0415
+
+        if _setup_error(exc) or isinstance(exc, SandboxError | WorkspaceError):
+            _fail(exc)
+        raise
+    typer.secho(f"run: {run_id}", fg=typer.colors.BRIGHT_BLACK, err=True)
