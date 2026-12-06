@@ -105,14 +105,14 @@ module kv 'br/public:avm/res/key-vault/vault:0.15.0' = {
 // Azure SQL replaced 2026-12-06: the POC subscription can't create SQL servers in Canada Central
 // (ProvisioningDisabled).
 
-module pg 'br/public:avm/res/db-for-postgre-sql/flexible-server:0.9.1' = if (databaseEnabled) {
+module pg 'br/public:avm/res/db-for-postgre-sql/flexible-server:0.16.2' = if (databaseEnabled) {
   params: {
     name: names.pg
     location: location
     tags: allTags
     skuName: databaseSku
     tier: 'Burstable'
-    availabilityZone: ''
+    availabilityZone: -1
     highAvailability: 'Disabled'
     geoRedundantBackup: 'Disabled'
     backupRetentionDays: 7
@@ -122,8 +122,8 @@ module pg 'br/public:avm/res/db-for-postgre-sql/flexible-server:0.9.1' = if (dat
     // Defender for open-source databases is billed per server; off for the POC.
     serverThreatProtection: 'Disabled'
     enableAdvancedThreatProtection: false
-    // No administratorLogin/password: password auth stays disabled, Entra ID only.
-    tenantId: tenant().tenantId
+    // Entra ID only: no administratorLogin/password.
+    authConfig: { activeDirectoryAuth: 'Enabled', passwordAuth: 'Disabled', tenantId: tenant().tenantId }
     administrators: [
       {
         objectId: appId.properties.principalId
@@ -178,7 +178,7 @@ module api 'br/public:avm/res/app/container-app:0.23.1' = {
         resources: { cpu: json('0.25'), memory: '0.5Gi' }
         env: [
           { name: 'AZURE_CLIENT_ID', value: appId.properties.clientId }
-          { name: 'PGHOST', value: databaseEnabled ? pg!.outputs.fqdn : '' }
+          { name: 'PGHOST', value: databaseEnabled ? (pg!.outputs.?fqdn ?? '') : '' }
           { name: 'PGDATABASE', value: names.db }
           { name: 'PGUSER', value: names.id }
           { name: 'KEY_VAULT_URI', value: kv.outputs.uri }
@@ -200,5 +200,5 @@ module api 'br/public:avm/res/app/container-app:0.23.1' = {
 
 output apiUrl string = 'https://${api.outputs.fqdn}'
 output keyVaultUri string = kv.outputs.uri
-output databaseFqdn string = databaseEnabled ? pg!.outputs.fqdn : ''
+output databaseFqdn string = databaseEnabled ? (pg!.outputs.?fqdn ?? '') : ''
 output appIdentityClientId string = appId.properties.clientId
