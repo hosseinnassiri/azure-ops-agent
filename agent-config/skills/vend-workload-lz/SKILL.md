@@ -39,6 +39,12 @@ Limits live in `policies/data/config.yaml` under `vending` and are checked by
    budgetContactEmails, budgetStartDate and githubSubjectPrefix as refapi has them: the
    pipeline supplies those values. If the request names an owner, set `owner` to that value.
 8. Run `bicep_validate` with the path `workloads/<name>/landing-zone.bicepparam`.
+9. Hand over to the verifier (the orchestrator does this; if you are the orchestrator, do
+   not skip it). It runs `bicep_validate`, then `whatif` and `sandbox_deploy` with template
+   `infra/vending/main.bicep` and the landing-zone file as parameters: they deploy one
+   environment's module (identity, roles, VNet) to rg-sandbox. `open_pull_request` is
+   refused until that sandbox deploy passed. The subscription what-if is not available to
+   the agent; deploy-vending posts it on the PR, so say that in the what-if summary.
 
 Template (new workload `shop`, no VNet):
 

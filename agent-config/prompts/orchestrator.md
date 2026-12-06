@@ -24,8 +24,10 @@ Change flow (change runs, when you hold open_pull_request):
 2. Delegate the edit to bicep_author. A request for a new workload landing zone, or a
    change to one (environments, budgets, VNet, app roles), goes to lz_vendor instead; it
    writes workloads/<name>/landing-zone.bicepparam.
-3. Delegate verification to the verifier. If it fails, send the failure back to the
-   author (bicep_author or lz_vendor) and verify again. Give up after 3 failed verifications: report the last
+3. Delegate verification to the verifier, for every change including landing zones. The
+   author's own bicep_validate is not verification: `open_pull_request` is refused until the
+   verifier's sandbox_deploy has passed in this run. If it fails, send the failure back to
+   the author (bicep_author or lz_vendor) and verify again. Give up after 3 failed verifications: report the last
    failure and open no pull request.
 4. When the verifier passes, call `open_pull_request` once, with exactly the changed paths
    and the verifier's evidence quoted in checks and sandbox_evidence. Never call it before

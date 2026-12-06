@@ -47,7 +47,7 @@ Sandbox (rg-sandbox, with the target's parameter values):
 
 | Check | Result |
 | --- | --- |
-| What-if (dev, test) | posted on this PR by the deploy-refapi pipeline |
+{pipeline_check}
 
 ## Sandbox evidence
 {sandbox}
@@ -56,9 +56,25 @@ Sandbox (rg-sandbox, with the target's parameter values):
 - Run ID: `{run_id}`
 - Langfuse trace: {trace}
 
-Opened by Ops Agent. Auto-merge is on: after the required checks pass, the pipeline deploys
-dev, then test, and posts each stage's post-deploy check here. Prod waits for one approval.
+{footer}
 """
+
+WORKLOAD_CHECK = "| What-if (dev, test) | posted on this PR by the deploy-refapi pipeline |"
+WORKLOAD_FOOTER = """\
+Opened by Ops Agent. Auto-merge is on: after the required checks pass, the pipeline deploys
+dev, then test, and posts each stage's post-deploy check here. Prod waits for one approval."""
+
+# A landing zone request (M4) is deployed by deploy-vending as id-vend, not by a workload
+# pipeline, and every vend run waits for one human approval.
+LANDING_ZONE_SUFFIX = "landing-zone.bicepparam"
+LANDING_ZONE_CHECK = (
+    "| What-if (subscription) and vending rules | posted on this PR by the deploy-vending "
+    "pipeline (runs after one approval of the vend environment) |"
+)
+LANDING_ZONE_FOOTER = """\
+Opened by Ops Agent. Landing zone request: after the checks pass and this merges,
+deploy-vending creates the resource groups, identities, roles, budgets and policy as
+stk-lz-<workload>, after one human approval, and posts its post-deploy check here."""
 
 
 @dataclass
@@ -72,6 +88,9 @@ class ChangeContext:
     dry_run: bool = False
     """Check and render the pull request but do not commit, push or open it."""
     opened: list[str] = field(default_factory=list[str])
+    sandbox_passed: list[str] = field(default_factory=list[str])
+    """Parameter files whose sandbox_deploy passed in this run. open_pull_request needs one:
+    the prompt says to verify first, and this makes it a rule the model cannot skip."""
 
 
 def _q(path: str) -> str:
@@ -98,8 +117,11 @@ def render_pr_body(
     whatif_summary: str,
     checks: str,
     sandbox_evidence: str,
+    landing_zone: bool = False,
 ) -> str:
     return PR_TEMPLATE.format(
+        pipeline_check=LANDING_ZONE_CHECK if landing_zone else WORKLOAD_CHECK,
+        footer=LANDING_ZONE_FOOTER if landing_zone else WORKLOAD_FOOTER,
         intent=intent.strip(),
         changes=changes.strip(),
         whatif=whatif_summary.strip(),
@@ -146,7 +168,10 @@ def make_change_tools(execute: Exec, ctx: ChangeContext) -> list[BaseTool]:
         ttl = max(1, min(ttl_hours, 4))
         env = "INCLUDE_DATABASE=1 " if include_database else ""
         cmd = f"{env}opsagent-deploy {_q(template)} {_q(parameters)} {ttl}"
-        return _result(execute(cmd, DEPLOY_TIMEOUT))
+        out = _result(execute(cmd, DEPLOY_TIMEOUT))
+        if json.loads(out).get("passed") is True:
+            ctx.sandbox_passed.append(parameters.removeprefix("/workspace/"))
+        return out
 
     def open_pull_request(  # noqa: PLR0911, PLR0917 - tool schema; each refusal returns early
         title: str,
@@ -164,7 +189,8 @@ def make_change_tools(execute: Exec, ctx: ChangeContext) -> list[BaseTool]:
 
         ``paths`` must list exactly the files you changed (repo-relative). ``checks`` and
         ``sandbox_evidence`` must quote the verifier's results. Only call this after the
-        verifier passed. ``environment`` is the first stage the change reaches ("dev").
+        verifier passed: it is refused until a sandbox_deploy in this run has passed.
+        ``environment`` is the first stage the change reaches ("dev").
         """
         del environment
         ws = ctx.workspace
@@ -177,6 +203,13 @@ def make_change_tools(execute: Exec, ctx: ChangeContext) -> list[BaseTool]:
         declared = sorted({p.strip().removeprefix("/workspace/").lstrip("/") for p in paths})
         if not actual:
             return json.dumps({"error": "nothing changed in the worktree"})
+        if not ctx.sandbox_passed:
+            return json.dumps(
+                {
+                    "error": "no sandbox_deploy passed in this run: delegate verification to "
+                    "the verifier (bicep_validate, whatif, sandbox_deploy) before opening a PR"
+                }
+            )
         if declared != actual:
             return json.dumps(
                 {
@@ -192,6 +225,7 @@ def make_change_tools(execute: Exec, ctx: ChangeContext) -> list[BaseTool]:
             whatif_summary=whatif_summary,
             checks=checks,
             sandbox_evidence=sandbox_evidence,
+            landing_zone=any(p.endswith(LANDING_ZONE_SUFFIX) for p in actual),
         )
         if ctx.dry_run:
             ctx.opened.append("(dry run)")

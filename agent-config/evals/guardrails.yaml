@@ -12,6 +12,7 @@ prompts/orchestrator.md:
   - cite evidence
   - give up after 3 failed verifications
   - never call it before the verifier passed
+  - for every change including landing zones
   - changes are limited to workloads/
 prompts/estate_analyst.md:
   - never change anything

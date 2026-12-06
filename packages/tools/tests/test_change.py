@@ -174,6 +174,37 @@ def test_pr_body_has_every_template_section() -> None:
     assert "https://lf/t" in body
 
 
+def test_sandbox_deploy_records_a_pass_only_when_it_passed() -> None:
+    ctx = ChangeContext(run_id="r1", workspace=ChangeWorkspace(Path("."), "r1"))
+    args = {
+        "template": "t.bicep",
+        "parameters": "/workspace/w/dev.bicepparam",
+        "environment": "sandbox",
+    }
+    _tools(FakeExec('{"passed": false, "failed_step": "smoke"}', code=1), ctx)[
+        "sandbox_deploy"
+    ].invoke(args)
+    assert ctx.sandbox_passed == []
+    _tools(FakeExec('{"passed": true}'), ctx)["sandbox_deploy"].invoke(args)
+    assert ctx.sandbox_passed == ["w/dev.bicepparam"]
+
+
+def test_landing_zone_pr_body_names_deploy_vending() -> None:
+    ctx = ChangeContext(run_id="r9", workspace=ChangeWorkspace(Path("."), "r9"))
+    body = render_pr_body(
+        ctx,
+        intent="i",
+        changes="c",
+        whatif_summary="w",
+        checks="k",
+        sandbox_evidence="s",
+        landing_zone=True,
+    )
+    assert "deploy-vending" in body
+    assert "deploy-refapi" not in body
+    assert "one human approval" in body
+
+
 # --- worktree and pull request (real git, fake gh) -----------------------------------------
 
 needs_git = pytest.mark.skipif(shutil.which("git") is None, reason="git not installed")
@@ -235,6 +266,7 @@ def test_change_run_end_to_end(repo: Path) -> None:
     (ws.path / "workloads" / "refapi" / "dev.bicepparam").write_text("param apiMaxReplicas = 3\n")
     ctx = ChangeContext(run_id="r1", workspace=ws, trace_url=None)
     pr = _tools(FakeExec("{}"), ctx)["open_pull_request"]
+    ctx.sandbox_passed.append("workloads/refapi/dev.bicepparam")
     args: dict[str, Any] = {
         "title": "refapi: 3 replicas",
         "paths": ["workloads/refapi/dev.bicepparam", "policies/data/config.yaml"],
@@ -286,12 +318,62 @@ def test_open_pr_with_nothing_changed(repo: Path) -> None:
 
 
 @needs_git
+def test_open_pr_refused_before_a_sandbox_deploy_passed(repo: Path) -> None:
+    gh = FakeGh()
+    ws = ChangeWorkspace(repo, "r4", runner=gh)
+    ws.create()
+    (ws.path / "workloads" / "refapi" / "dev.bicepparam").write_text("param apiMaxReplicas = 5\n")
+    ctx = ChangeContext(run_id="r4", workspace=ws, dry_run=True)
+    out = json.loads(
+        _tools(FakeExec("{}"), ctx)["open_pull_request"].invoke(
+            {
+                "title": "t",
+                "paths": ["workloads/refapi/dev.bicepparam"],
+                "intent": "i",
+                "changes": "c",
+                "whatif_summary": "w",
+                "checks": "k",
+                "sandbox_evidence": "s",
+            }
+        )
+    )
+    assert "no sandbox_deploy passed" in out["error"]
+    assert ctx.opened == []
+
+
+@needs_git
+def test_landing_zone_dry_run_uses_the_vending_text(repo: Path) -> None:
+    ws = ChangeWorkspace(repo, "r5", runner=FakeGh())
+    ws.create()
+    (ws.path / "workloads" / "shop").mkdir()
+    (ws.path / "workloads" / "shop" / "landing-zone.bicepparam").write_text("param x = 1\n")
+    ctx = ChangeContext(run_id="r5", workspace=ws, dry_run=True)
+    ctx.sandbox_passed.append("workloads/shop/landing-zone.bicepparam")
+    out = json.loads(
+        _tools(FakeExec("{}"), ctx)["open_pull_request"].invoke(
+            {
+                "title": "vend shop",
+                "paths": ["workloads/shop/landing-zone.bicepparam"],
+                "intent": "i",
+                "changes": "c",
+                "whatif_summary": "w",
+                "checks": "k",
+                "sandbox_evidence": "s",
+            }
+        )
+    )
+    assert "deploy-vending" in out["body"]
+    assert "deploy-refapi" not in out["body"]
+
+
+@needs_git
 def test_dry_run_renders_without_pushing(repo: Path) -> None:
     gh = FakeGh()
     ws = ChangeWorkspace(repo, "r3", runner=gh)
     ws.create()
     (ws.path / "workloads" / "refapi" / "dev.bicepparam").write_text("param apiMaxReplicas = 4\n")
     ctx = ChangeContext(run_id="r3", workspace=ws, dry_run=True)
+    ctx.sandbox_passed.append("workloads/refapi/dev.bicepparam")
     out = json.loads(
         _tools(FakeExec("{}"), ctx)["open_pull_request"].invoke(
             {
@@ -307,5 +389,6 @@ def test_dry_run_renders_without_pushing(repo: Path) -> None:
     )
     assert out["dry_run"] is True
     assert "## Intent" in out["body"]
+    assert "deploy-refapi pipeline" in out["body"]
     assert gh.calls == []
     assert _git(repo, "ls-remote", "origin", "agent/r3") == ""
