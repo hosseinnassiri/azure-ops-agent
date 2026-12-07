@@ -5,6 +5,12 @@ name: deploy-pilot
 # (stk-pilot-<env>) with its own deploy identity, and each waiting for the previous stage's
 # post-deploy check (FR-16). The prd stage needs one approval: for now the GitHub "pilot-prd"
 # environment's required reviewer; the in-chat approval replaces it in M5.
+#
+# The app in workloads/pilot/app is built first (job image): tests, then a Docker build. On
+# pull requests it is only built, and a code change must bump app/VERSION. After merge the
+# image is pushed to ghcr.io/<owner>/pilot-api:<VERSION> unless that tag exists, before dev
+# deploys it (main.bicep's apiImage default reads the same VERSION file). The post-deploy smoke
+# test calls the app's /healthz (output healthUrl).
 
 on:
   workflow_dispatch:
@@ -18,13 +24,86 @@ permissions:
   contents: read
   id-token: write
   pull-requests: write  # what-if and post-deploy comments on the PR (FR-15)
+  packages: write  # push the pilot-api image to GHCR (job image, after merge only)
 
 concurrency:
   group: deploy-pilot
   cancel-in-progress: false
 
 jobs:
+  image:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: workloads/pilot/app
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+      - name: Tests
+        run: uv sync --locked && uv run pytest
+      - name: Image name and version
+        id: meta
+        run: |
+          version=$(tr -d '[:space:]' < VERSION)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::app/VERSION must be x.y.z, got '$version'"; exit 1; }
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/pilot-api"
+          grep -q "ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/pilot-api:" ../main.bicep \
+            || { echo "::error::main.bicep's apiImage default does not point at $image"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+      - name: App changes bump VERSION (pull requests)
+        if: github.event_name == 'pull_request'
+        run: |
+          base=${{ github.event.pull_request.base.sha }}
+          changed=$(git diff --name-only "$base" HEAD -- . ':!VERSION' ':!tests' ':!*.md')
+          if [[ -n "$changed" ]] && git diff --quiet "$base" HEAD -- VERSION; then
+            echo "::error::workloads/pilot/app changed but app/VERSION did not; bump it so the new image gets a new tag:"
+            echo "$changed"
+            exit 1
+          fi
+      - name: Tag already published?
+        id: exists
+        run: |
+          if docker manifest inspect "${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.version }}" > /dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.version }} is already published"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        if: github.event_name != 'pull_request' && steps.exists.outputs.exists != 'true'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Build (and push after merge)
+        uses: docker/build-push-action@v7
+        with:
+          context: workloads/pilot/app
+          build-args: APP_VERSION=${{ steps.meta.outputs.version }}
+          push: ${{ github.event_name != 'pull_request' && steps.exists.outputs.exists != 'true' }}
+          tags: |
+            ${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.version }}
+            ${{ steps.meta.outputs.image }}:sha-${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Container Apps can pull it anonymously
+        if: github.event_name != 'pull_request'
+        run: |
+          docker logout ghcr.io || true
+          ref="${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.version }}"
+          if ! docker manifest inspect "$ref" > /dev/null; then
+            echo "::error::$ref is not public. Make the pilot-api package public once: GitHub > your profile > Packages > pilot-api > Package settings > Change visibility > Public."
+            exit 1
+          fi
+
   dev:
+    needs: image
     # Repo-level variable, set once the bootstrap has run.
     if: vars.AZURE_SUBSCRIPTION_ID != ''
     uses: ./.github/workflows/deploy-rg-stack.yml
@@ -35,7 +114,7 @@ jobs:
       template: workloads/pilot/main.bicep
       parameters: workloads/pilot/dev.bicepparam
       plan-only: ${{ github.event_name == 'pull_request' }}
-      smoke-url-output: apiUrl
+      smoke-url-output: healthUrl
       comment-on-pr: true
 
   test:
@@ -48,7 +127,7 @@ jobs:
       template: workloads/pilot/main.bicep
       parameters: workloads/pilot/test.bicepparam
       plan-only: ${{ github.event_name == 'pull_request' }}
-      smoke-url-output: apiUrl
+      smoke-url-output: healthUrl
       comment-on-pr: true
 
   prd:
@@ -61,5 +140,5 @@ jobs:
       stack: stk-pilot-prd
       template: workloads/pilot/main.bicep
       parameters: workloads/pilot/prd.bicepparam
-      smoke-url-output: apiUrl
+      smoke-url-output: healthUrl
       comment-on-pr: true

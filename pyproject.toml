@@ -42,7 +42,7 @@ dev = [
 [tool.ruff]
 line-length = 100
 target-version = "py312"
-src = ["packages/*/src", "tests"]
+src = ["packages/*/src", "workloads/*/app/src", "tests"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "N", "S", "SIM", "RUF", "PL", "PT", "C4", "ASYNC"]
@@ -50,6 +50,7 @@ ignore = ["PLR0913"]
 
 [tool.ruff.lint.per-file-ignores]
 "packages/*/tests/**" = ["S101", "PLR2004", "E501"]
+"workloads/*/app/tests/**" = ["S101", "PLR2004", "E501"]
 "tests/**" = ["S101", "PLR2004"]
 
 [tool.pyright]
