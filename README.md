@@ -8,8 +8,8 @@ writes only to its sandbox resource group and to Git, and every real change goes
 POC shape (decided 2026-12-05): one Azure subscription with resource groups as landing zones,
 and the agent running locally (uv + Docker Compose) against Azure targets.
 
-Design: [architecture](https://claude.ai/artifact/9Xo3oCqHyrJgX53HNcDtNL) and
-[POC spec and plan](https://claude.ai/artifact/E13L6XTX74ftCGzLbME5ji).
+Design: [architecture](docs/architecture.md) and [POC spec and plan](docs/poc-spec.md), kept in
+this repo as the source of truth (see [docs/](docs/README.md)).
 Status: **M0 Foundations** (weeks 1 to 2). See [docs/backlog.md](docs/backlog.md).
 
 ## Layout
