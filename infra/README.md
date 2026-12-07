@@ -29,7 +29,7 @@ standing in for landing zones. All Bicep uses Azure Verified Modules pinned to e
 | Identity | Rights | GitHub environment |
 | --- | --- | --- |
 | `id-vend` | Contributor, RBAC Administrator (condition: Reader, Contributor, AcrPull, Key Vault Secrets User, Key Vault Crypto User, Monitoring Metrics Publisher, Storage Blob Data Contributor; service principals only), Resource Policy Contributor, all on the subscription | `vend` |
-| `id-deploy-opsagent` | Contributor on `rg-opsagent` and `rg-sandbox` | `opsagent`, `sandbox` |
+| `id-deploy-opsagent` | Contributor on `rg-opsagent` and `rg-sandbox`; constrained RBAC Administrator on `rg-sandbox` (cleanup deletes the sandbox's role assignments) | `opsagent`, `sandbox` |
 | `id-deploy-<workload>-<env>` (made by vending) | Contributor on `rg-<workload>-<env>` | `<workload>-<env>` |
 | `sp-opsagent-local` (agent, app registration with a certificate) | Reader on the subscription; Contributor and constrained RBAC Administrator on `rg-sandbox`; Key Vault Secrets User, Service Bus Data Receiver, Azure AI User and Cognitive Services OpenAI User on `rg-opsagent` | none (runs on your machine) |
 
@@ -41,7 +41,7 @@ deploys.
 No NAT Gateway, VNet or private endpoints: public endpoints with Entra ID auth only, recorded
 as exceptions in `policies/data/exceptions.yaml`. Service Bus Basic, Log Analytics daily caps,
 Container Apps scale to zero, one Burstable PostgreSQL server (pilot dev only), no Application Insights (not covered by the
-credit). Budgets: subscription (50, alerts at 50/80/100%) and `rg-sandbox` (10). Foundry Global
+credit). Budgets: subscription (50, alerts at 50/80/100%) and `rg-sandbox` (3). Foundry Global
 Standard deployments are pay per token; token budgets per run are in `OPSAGENT_BUDGET_*`.
 Each vended landing zone adds a budget per environment, all inside 40 a month together, and a
 cost guard policy (`vending/README.md`).

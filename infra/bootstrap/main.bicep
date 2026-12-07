@@ -317,6 +317,23 @@ module agentSandbox 'br/public:avm/res/authorization/role-assignment/rg-scope:0.
   }
 ]
 
+// The sandbox-cleanup job deletes leftover stacks. Contributor cannot delete role
+// assignments, so a stack holding one (a landing zone sandbox run grants its app identity
+// roles) failed to delete; this lets the job remove the same roles the agent may grant.
+module cleanupSandboxRbac 'br/public:avm/res/authorization/role-assignment/rg-scope:0.1.1' = {
+  name: 'bootstrap-ra-deploy-opsagent-sandbox-rbac'
+  scope: resourceGroup('rg-sandbox')
+  dependsOn: [platformRgs]
+  params: {
+    principalId: deployIds[opsIdx].outputs.principalId
+    principalType: 'ServicePrincipal'
+    roleDefinitionIdOrName: role.rbacAdmin
+    description: 'id-deploy-opsagent: delete sandbox role assignments during cleanup'
+    conditionVersion: '2.0'
+    condition: constrainedRbac(sandboxDelegableRoles)
+  }
+}
+
 var agentOpsRoles = [
   { id: role.kvSecretsUser, purpose: 'read its own secrets (GitHub App key)' }
   { id: role.sbDataReceiver, purpose: 'receive alerts from the agent-triggers queue' }

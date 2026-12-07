@@ -21,6 +21,8 @@ deleted=0
 # --- 1 and 2: stacks -----------------------------------------------------------------------
 
 stacks=$(az stack group list --resource-group "$rg" --output json)
+echo "stacks in $rg:"
+jq -r '.[] | "  \(.name) expiresAt=\(.tags.expiresAt // "none") state=\(.provisioningState) resources=\(.resources | length)"' <<<"$stacks"
 
 while IFS=$'\t' read -r name expires created; do
   [[ -z "$name" ]] && continue
@@ -34,9 +36,12 @@ while IFS=$'\t' read -r name expires created; do
   fi
   echo "delete stack $name: $why"
   [[ "$dry" == "1" ]] && continue
-  az stack group delete --resource-group "$rg" --name "$name" \
-    --action-on-unmanage deleteAll --yes --output none ||
-    echo "  failed to delete $name; the next run retries"
+  if ! az stack group delete --resource-group "$rg" --name "$name" \
+      --action-on-unmanage deleteAll --yes --output none; then
+    echo "  failed to delete $name; the next run retries. Resources it could not delete:"
+    az stack group show --resource-group "$rg" --name "$name" --output json |
+      jq -r '.failedResources[]? | "    \(.id | split("/") | .[-2:] | join("/")): \(.error.code // "") \(.error.message // "" | .[0:300])"' || true
+  fi
   deleted=$((deleted + 1))
 done < <(jq -r '.[] | select(.name | startswith("stk-sbx-"))
   | [.name, (.tags.expiresAt // "missing"), (.systemData.createdAt // "")] | @tsv' <<<"$stacks")
@@ -49,6 +54,8 @@ managed=$(az stack group list --resource-group "$rg" --output json |
 resources=$(az rest --method get \
   --url "/subscriptions/{subscriptionId}/resourceGroups/$rg/resources?\$expand=createdTime&api-version=2021-04-01" \
   --output json | jq '.value')
+
+echo "resources in $rg: $(jq length <<<"$resources"), managed by a stack: $(jq length <<<"$managed")"
 
 # Container apps before their environment, and both before the Log Analytics workspace.
 orphans=$(jq -r --argjson managed "$managed" --argjson cutoff "$cutoff" '
