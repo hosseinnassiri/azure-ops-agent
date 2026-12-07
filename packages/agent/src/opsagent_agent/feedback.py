@@ -35,6 +35,7 @@ from opsagent_tools.feedback import (
     Issue,
     findings_from_opa,
     flatten_whatif,
+    unevaluated,
 )
 
 log = logging.getLogger(__name__)
@@ -149,7 +150,18 @@ def run_scan(
         changes: list[dict[str, Any]] = []
         drift_ok = True
         try:
-            changes = flatten_whatif(whatif(t))
+            raw_whatif = whatif(t)
+            changes = flatten_whatif(raw_whatif)
+            skipped = [
+                c
+                for c in cast(list[Mapping[str, Any]], raw_whatif.get("changes") or [])
+                if unevaluated(c)
+            ]
+            if skipped:
+                report.notes.append(
+                    f"{t.workload}-{t.environment}: what-if could not evaluate "
+                    f"{len(skipped)} resource name(s); not counted as drift"
+                )
         except Exception as exc:
             drift_ok = False
             report.errors.append(f"{t.workload}-{t.environment} what-if: {exc}")

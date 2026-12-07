@@ -42,8 +42,31 @@ def _leaves(node: Mapping[str, Any], prefix: str) -> Iterable[tuple[str, Any, An
     if children:
         for child in children:
             yield from _leaves(child, path)
-    elif node.get("propertyChangeType") != "NoEffect":
+    elif node.get("propertyChangeType") not in {"NoEffect", "Delete"} and not _same(
+        node.get("before"), node.get("after")
+    ):
         yield path, node.get("before"), node.get("after")
+
+
+def _bare(value: Any) -> Any:
+    """A value without empty lists, empty objects and nulls, which ARM treats as unset."""
+    if isinstance(value, Mapping):
+        items = {str(k): _bare(v) for k, v in cast(Mapping[str, Any], value).items()}
+        return {k: v for k, v in items.items() if v not in (None, [], {})}
+    if isinstance(value, list):
+        return [_bare(v) for v in cast(list[Any], value)]
+    return value
+
+
+def _same(before: Any, after: Any) -> bool:
+    """What-if noise that is not drift:
+    - the template sends null for a property it does not set (an AVM module passing an
+      unset optional parameter): Azure keeps the live value, so nothing changes;
+    - the values differ only by empty lists, empty objects or nulls on one side (Azure
+      returns ``ipRules: []`` where the template sent nothing, or the other way round).
+    A property the template leaves out entirely is a ``Delete`` property change, which an
+    incremental deploy does not remove either, so it is skipped before this."""
+    return after is None or _bare(before) == _bare(after)
 
 
 def _short(value: Any) -> Any:
@@ -51,10 +74,20 @@ def _short(value: Any) -> Any:
     return value if len(text) <= MAX_VALUE_CHARS else text[:MAX_VALUE_CHARS] + "..."
 
 
+def unevaluated(change: Mapping[str, Any]) -> bool:
+    """A what-if change whose resource ID is still a template expression (what-if could not
+    work out the name, e.g. a lambda over a runtime value): not a resource, so not drift."""
+    rid = str(change.get("resourceId", ""))
+    return "[" in rid or "(" in rid or not rid.lower().startswith("/subscriptions/")
+
+
 def flatten_whatif(whatif: Mapping[str, Any]) -> list[dict[str, Any]]:
-    """Changes with their effective property paths and values, for opsagent.feedback."""
+    """Changes with their effective property paths and values, for opsagent.feedback.
+    Changes on unevaluated resource IDs are left out (``unevaluated``)."""
     out: list[dict[str, Any]] = []
     for change in cast(list[Mapping[str, Any]], whatif.get("changes") or []):
+        if unevaluated(change):
+            continue
         state = cast(Mapping[str, Any], change.get("after") or change.get("before") or {})
         leaves = [
             leaf

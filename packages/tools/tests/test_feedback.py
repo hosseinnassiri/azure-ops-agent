@@ -51,7 +51,7 @@ WHATIF: dict[str, Any] = {
                 }
             ],
         },
-        {"changeType": "NoChange", "resourceId": "/x/y", "before": {"type": "A/b"}},
+        {"changeType": "NoChange", "resourceId": "/subscriptions/s/x/y", "before": {"type": "A/b"}},
     ]
 }
 
@@ -66,7 +66,7 @@ def test_flatten_keeps_effective_paths_and_values() -> None:
     assert changes[0]["resourceType"] == "Microsoft.App/containerApps"
     assert changes[1] == {
         "changeType": "NoChange",
-        "resourceId": "/x/y",
+        "resourceId": "/subscriptions/s/x/y",
         "properties": [],
         "values": {},
         "resourceType": "A/b",
@@ -79,13 +79,70 @@ def test_flatten_shortens_large_values() -> None:
             {
                 "changeType": "Modify",
                 "resourceId": CA,
-                "delta": [{"path": "p", "propertyChangeType": "Modify", "before": "x" * 1000}],
+                "delta": [
+                    {
+                        "path": "p",
+                        "propertyChangeType": "Modify",
+                        "before": "x" * 1000,
+                        "after": "y",
+                    }
+                ],
             }
         ]
     }
     value = flatten_whatif(big)[0]["values"]["p"]["before"]
     assert len(value) < 400
     assert value.endswith("...")
+
+
+KV = "/subscriptions/s/resourceGroups/rg-pilot-dev/providers/Microsoft.KeyVault/vaults/kv-pilot-dev"
+
+
+def _modify(*delta: dict[str, Any], rid: str = KV, change: str = "Modify") -> dict[str, Any]:
+    return {"changes": [{"changeType": change, "resourceId": rid, "delta": list(delta)}]}
+
+
+def test_flatten_drops_empty_and_unset_noise() -> None:
+    acls_before: dict[str, Any] = {
+        "bypass": "AzureServices",
+        "defaultAction": "Allow",
+        "ipRules": [],
+        "virtualNetworkRules": [],
+    }
+    acls_after = {"bypass": "AzureServices", "defaultAction": "Allow"}
+    noise = _modify(
+        # only empty lists differ
+        {
+            "path": "properties.networkAcls",
+            "propertyChangeType": "Modify",
+            "before": acls_before,
+            "after": acls_after,
+        },
+        # template passes null for an unset AVM parameter (storage.type)
+        {
+            "path": "properties.storage.type",
+            "propertyChangeType": "Modify",
+            "before": "Premium_LRS",
+            "after": None,
+        },
+        # template leaves the property out
+        {"path": "properties.extra", "propertyChangeType": "Delete", "before": 1},
+    )
+    assert flatten_whatif(noise)[0]["properties"] == []
+    real = _modify(
+        {
+            "path": "properties.networkAcls",
+            "propertyChangeType": "Modify",
+            "before": {**acls_before, "defaultAction": "Deny"},
+            "after": acls_after,
+        },
+    )
+    assert flatten_whatif(real)[0]["properties"] == ["properties.networkAcls"]
+
+
+def test_flatten_skips_unevaluated_resource_ids() -> None:
+    garbled = "[filter(...), lambda('x', not(empty(lambdaVariables('x')))))[1])]"
+    assert flatten_whatif(_modify(rid=garbled, change="Unsupported")) == []
 
 
 def _finding(**kw: Any) -> Finding:

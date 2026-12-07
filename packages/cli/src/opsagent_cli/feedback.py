@@ -89,6 +89,9 @@ def _scan(root: Path, *, file_issues: bool, only: Sequence[Any] = ()) -> int:
         typer.echo(
             f"  {f.kind}/{f.klass} {f.workload}-{f.environment} {f.resource_name}{props} ({fix})"
         )
+        for path, value in f.evidence.items():
+            v = cast(dict[str, Any], value) if isinstance(value, dict) else {}
+            typer.echo(f"      {path}: {v.get('before')!r} -> {v.get('after')!r}")
     if file_issues:
         result = sync_issues(tracker, report.findings, report.scanned, scan_id)
         for line in result.lines():
