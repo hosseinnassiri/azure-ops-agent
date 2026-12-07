@@ -1,8 +1,8 @@
 # Docs
 
 The design lives here, next to the code it describes. Change it in a PR like anything else;
-the repo copy is the source of truth. The Claude Docs these were first written in are frozen
-snapshots from 2026-12-07 and are no longer updated.
+the repo copy is the source of truth. The Claude Docs these were first written in stay as
+readable mirrors and are refreshed from these files after a design change merges; edit here, not there.
 
 | Doc | What it holds |
 | --- | --- |

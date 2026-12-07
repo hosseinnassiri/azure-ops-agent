@@ -1,7 +1,7 @@
 # Ops Agent POC: Spec and Plan
 
 First written 2026-11-30, moved into the repo 2026-12-07. **This file is the source of truth.** The
-Claude Doc it came from is a frozen snapshot; change the spec here, in a PR. Progress is ticked off
+Claude Doc it came from is a mirror refreshed from this file; change the spec here, in a PR. Progress is ticked off
 in [backlog.md](backlog.md), and undecided items are in [open-decisions.md](open-decisions.md).
 
 This spec turns the [architecture](architecture.md) into a buildable proof of concept: an agent that vends a workload landing zone and changes its dev, test and prd environments end to end, inside one subscription, in about 12 weeks.

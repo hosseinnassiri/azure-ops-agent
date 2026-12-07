@@ -1,7 +1,7 @@
 # Azure Ops Agent: Architecture
 
 First written 2026-11-30, moved into the repo 2026-12-07. **This file is the source of truth.** The
-Claude Doc it came from is a frozen snapshot; change the design here, in a PR.
+Claude Doc it came from is a mirror refreshed from this file; change the design here, in a PR.
 
 How to read it: most sections describe the **target design** (management groups, a platform
 landing zone, one subscription per workload environment, the harness hosted in Azure). The POC
