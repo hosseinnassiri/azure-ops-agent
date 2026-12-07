@@ -1,29 +1,44 @@
-# Scheduled jobs of the feedback loop (M5). One catalog for every place the jobs run:
+# Jobs of the feedback loop (M5). One catalog for every place the jobs run:
 #
-# - Now (agent on your PC): `uv run opsagent jobs serve` runs these on their crons while it
-#   is open (a terminal you leave running). Logs: .opsagent/logs/<job>-<date>.log.
-# - Later (agent hosted in Azure): each entry becomes an Azure Container Apps job with a
-#   schedule trigger in rg-opsagent, running `opsagent jobs run <name>` from the agent image
-#   (docs/backlog.md, "Agent in Azure"). Same names, crons and commands.
+# - Now (agent on your PC): `uv run opsagent jobs serve` runs these while it is open (a
+#   terminal you leave running): on their crons, and on events from the agent-triggers
+#   Service Bus queue. Logs: .opsagent/logs/<job>-<date>.log.
+# - Later (agent hosted in Azure): each cron becomes an Azure Container Apps job with a
+#   schedule trigger running `opsagent jobs run <name>`, and the events one Container Apps
+#   job with a Service Bus trigger running `opsagent jobs serve --drain`, both from the agent
+#   image in rg-opsagent (docs/backlog.md, "Later: agent in Azure").
 #
 # cron: five fields (minute hour day-of-month month day-of-week), in UTC like Container Apps
-# jobs. 07:00 UTC is 02:00 in Canada Central's winter time (EST), 03:00 in summer.
+#   jobs. 07:00 UTC is 02:00 in Canada Central's winter time (EST), 03:00 in summer.
+# event: an event that also starts the job (opsagent_agent.events):
+#   resource-change  a change made outside the pipeline in rg-<workload>-<env> (Event Grid);
+#                    the job gets --target <workload>/<env>, after 3 quiet minutes
+#   alert            an Azure Monitor alert fired on a workload resource group
 # timeout_minutes: the run is stopped after this (Container Apps: replicaTimeout).
 # catch_up: when the PC was off at the scheduled time, run once when `jobs serve` starts.
-# The command of every job is `opsagent jobs run <name>`.
+# A job's command is `opsagent jobs run <name>`.
 jobs:
   - name: drift-nightly
     cron: "0 7 * * *"
     timeout_minutes: 180
     catch_up: true
     description: >-
-      What-if main against every workload environment and read Azure Policy states; file one
-      issue per finding; then fix runs for the oldest auto-fix findings (dev and test).
+      Safety net for missed events and drift no event shows (main changed without a deploy,
+      Azure changed a default): what-if main against every workload environment and read
+      Azure Policy states; one issue per finding; fix runs for the oldest auto-fix findings.
+
+  - name: drift-check
+    event: resource-change
+    timeout_minutes: 60
+    description: >-
+      The nightly scan for one workload environment, minutes after someone changed it
+      outside the pipeline (portal, CLI); fix runs for its auto-fix findings.
 
   - name: alert-triage
-    cron: "*/10 * * * *"
+    event: alert
+    cron: "0 * * * *"
     timeout_minutes: 60
-    catch_up: false
     description: >-
       Fired Azure Monitor alerts on workload resource groups become issues; each gets a
       read-only triage comment, and a fix run when the cause is in the workload's Bicep.
+      Starts when an alert fires; the hourly run catches alerts whose event was lost.

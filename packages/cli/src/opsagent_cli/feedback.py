@@ -12,14 +12,19 @@
   resource groups become issues; each gets a read-only triage comment, and a fix run when
   the triage puts the cause in the workload's Bicep (dev and test only).
 
-- ``jobs serve`` runs the job catalog (agent-config/jobs.yaml) on its crons until stopped.
-  Once the agent is hosted, the same catalog becomes Azure Container Apps scheduled jobs.
+- ``jobs run drift-check --target <wl>/<env>``: the nightly job for one environment, started
+  by a resource change made outside the pipeline (opsagent_agent.events).
+- ``jobs serve`` runs the job catalog (agent-config/jobs.yaml) on its crons and on events
+  from the agent-triggers queue until stopped. Once the agent is hosted, the same catalog
+  becomes Azure Container Apps jobs (schedule-triggered, and event-driven running
+  ``jobs serve --drain``).
 """
 
 import os
 import subprocess
 import sys
 import time
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Any, cast
@@ -39,7 +44,7 @@ jobs_app = typer.Typer(help="Scheduled jobs, run by hand or by the scheduler.")
 
 REPO_VARIABLES = ("OPSAGENT_OWNER", "OPSAGENT_COST_CENTER", "OPSAGENT_LOCATION")
 TRIAGE_HEADING = "### Ops Agent triage"
-JOBS = ("drift-nightly", "alert-triage")
+JOBS = ("drift-nightly", "drift-check", "alert-triage")
 
 
 def _repo_variables(tracker: Any) -> None:
@@ -60,7 +65,7 @@ def _repo_variables(tracker: Any) -> None:
             os.environ[name] = str(found)
 
 
-def _scan(root: Path, *, file_issues: bool) -> int:
+def _scan(root: Path, *, file_issues: bool, only: Sequence[Any] = ()) -> int:
     """Run one scan and print what it found. Returns the number of failed environments."""
     from opsagent_agent.feedback import scan_estate  # noqa: PLC0415
     from opsagent_tools.feedback import IssueTracker, sync_issues  # noqa: PLC0415
@@ -70,7 +75,7 @@ def _scan(root: Path, *, file_issues: bool) -> int:
     _repo_variables(tracker)
     scan_id = new_run_id()
     typer.secho(f"scan {scan_id}: sandbox starting", err=True)
-    report = scan_estate(settings, root, scan_id)
+    report = scan_estate(settings, root, scan_id, only)
     for note in report.notes:
         typer.secho(f"note: {note}", fg=typer.colors.BRIGHT_BLACK, err=True)
     for err in report.errors:
@@ -97,12 +102,28 @@ ScanIssuesOpt = Annotated[
 ]
 
 
-def scan(file_issues: ScanIssuesOpt = True) -> None:
+TargetOpt = Annotated[
+    list[str] | None,
+    typer.Option("--target", help="Only this workload environment, e.g. pilot/dev (repeatable)."),
+]
+
+
+def _targets(values: list[str] | None) -> list[Any]:
+    from opsagent_agent.feedback import parse_target  # noqa: PLC0415
+
+    try:
+        return [parse_target(v) for v in values or []]
+    except ValueError as exc:
+        fail(exc)
+
+
+def scan(file_issues: ScanIssuesOpt = True, target: TargetOpt = None) -> None:
     """Drift and compliance scan of every workload environment (read-only): what-if of main
     and Azure Policy states, one GitHub issue per finding."""
     root = Path(os.getcwd())
+    only = _targets(target)
     try:
-        failed = _scan(root, file_issues=file_issues)
+        failed = _scan(root, file_issues=file_issues, only=only)
     except Exception as exc:
         if change_failed(exc) or isinstance(exc, RuntimeError):
             fail(exc)
@@ -225,40 +246,8 @@ def _alert_triage(root: Path, max_fixes: int | None) -> int:
     return failed
 
 
-@jobs_app.command("run")
-def run_job(
-    name: Annotated[str, typer.Argument(help="Job name: drift-nightly or alert-triage.")],
-    max_fixes: MaxFixesOpt = None,
-) -> None:
-    """Run a scheduled job now. drift-nightly: scan, then fix runs for auto-fix findings.
-    alert-triage: fired alerts become issues, each gets a triage comment, and a fix run
-    when the cause is in the workload's Bicep (dev and test)."""
-    if name not in JOBS:
-        fail(ValueError(f"unknown job {name!r} (known: {', '.join(JOBS)})"))
-    root = Path(os.getcwd())
-    typer.echo(f"job {name} started {datetime.now(UTC):%Y-%m-%d %H:%M:%S} UTC")
-    if name == "alert-triage":
-        try:
-            failed = _alert_triage(root, max_fixes)
-        except Exception as exc:
-            if change_failed(exc) or isinstance(exc, RuntimeError):
-                fail(exc)
-            raise
-        if failed:
-            raise typer.Exit(code=1)
-        return
-    from opsagent_agent.feedback import LoopConfig, pick_fixes  # noqa: PLC0415
-    from opsagent_tools.feedback import IssueTracker  # noqa: PLC0415
-
-    try:
-        failed = _scan(root, file_issues=True)
-        limit = LoopConfig.load(root).max_fix_runs if max_fixes is None else max_fixes
-        todo = pick_fixes(IssueTracker(root).open_findings(), limit)
-    except Exception as exc:
-        if change_failed(exc) or isinstance(exc, RuntimeError):
-            fail(exc)
-        raise
-    typer.echo(f"fix runs: {len(todo)} (limit {limit})")
+def _fix_all(root: Path, todo: Sequence[Any]) -> int:
+    failed = 0
     for issue in todo:
         typer.secho(f"fixing #{issue.number}: {issue.title}", bold=True)
         try:
@@ -266,19 +255,122 @@ def run_job(
         except Exception as exc:  # one failed fix must not stop the others
             failed += 1
             typer.secho(f"error: fix #{issue.number} failed: {exc}", fg=typer.colors.RED)
+    return failed
+
+
+def _drift(root: Path, max_fixes: int | None, only: Sequence[Any]) -> int:
+    """drift-nightly (every environment) or drift-check (``only``): scan, file issues, then
+    fix runs for auto-fix findings. Returns the number of failures."""
+    from opsagent_agent.feedback import LoopConfig, pick_fixes, pick_target_fixes  # noqa: PLC0415
+    from opsagent_tools.feedback import IssueTracker  # noqa: PLC0415
+
+    failed = _scan(root, file_issues=True, only=only)
+    limit = LoopConfig.load(root).max_fix_runs if max_fixes is None else max_fixes
+    issues = IssueTracker(root).open_findings()
+    if only:
+        todo: list[Any] = []
+        for t in only:
+            todo += pick_target_fixes(issues, t, limit - len(todo))
+    else:
+        todo = pick_fixes(issues, limit)
+    typer.echo(f"fix runs: {len(todo)} (limit {limit})")
+    return failed + _fix_all(root, todo)
+
+
+@jobs_app.command("run")
+def run_job(
+    name: Annotated[
+        str, typer.Argument(help="Job name: drift-nightly, drift-check or alert-triage.")
+    ],
+    max_fixes: MaxFixesOpt = None,
+    target: TargetOpt = None,
+) -> None:
+    """Run a job now. drift-nightly: scan every workload environment, then fix runs for
+    auto-fix findings. drift-check --target <wl>/<env>: the same for one environment (what a
+    resource change event starts). alert-triage: fired alerts become issues, each gets a
+    triage comment, and a fix run when the cause is in the workload's Bicep (dev and test)."""
+    if name not in JOBS:
+        fail(ValueError(f"unknown job {name!r} (known: {', '.join(JOBS)})"))
+    only = _targets(target)
+    if name == "drift-check" and not only:
+        fail(ValueError("drift-check needs --target <workload>/<env>"))
+    root = Path(os.getcwd())
+    typer.echo(f"job {name} started {datetime.now(UTC):%Y-%m-%d %H:%M:%S} UTC")
+    try:
+        if name == "alert-triage":
+            failed = _alert_triage(root, max_fixes)
+        else:
+            failed = _drift(root, max_fixes, only if name == "drift-check" else ())
+    except Exception as exc:
+        if change_failed(exc) or isinstance(exc, RuntimeError):
+            fail(exc)
+        raise
     if failed:
         raise typer.Exit(code=1)
 
 
-def _launch(job: Any, log_path: Path) -> subprocess.Popen[bytes]:
-    """Run ``opsagent jobs run <name>`` with this interpreter, output appended to the log."""
+def _launch(job: Any, log_path: Path, args: Sequence[str] = ()) -> subprocess.Popen[bytes]:
+    """Run ``opsagent jobs run <name> [args]`` with this interpreter, output appended to
+    the log."""
     with log_path.open("ab") as out:
         return subprocess.Popen(  # noqa: S603 - fixed command, job name from the catalog
-            [sys.executable, "-m", "opsagent_cli.main", *job.command[1:]],
+            [sys.executable, "-m", "opsagent_cli.main", *job.command(args)[1:]],
             stdout=out,
             stderr=subprocess.STDOUT,
             stdin=subprocess.DEVNULL,
         )
+
+
+def _open_queue(root: Path, jobs: Sequence[Any], log: Any) -> Any:
+    """The agent-triggers queue, when a job runs on events and Service Bus is configured."""
+    if not any(j.event for j in jobs):
+        return None
+    settings = load_settings(root)
+    if not settings.servicebus_namespace:
+        log("events: OPSAGENT_SERVICEBUS_NAMESPACE not set (scripts/local-env.sh); crons only")
+        return None
+    from opsagent_agent.events import QueueSource  # noqa: PLC0415
+    from opsagent_graph.sync.azure import credential  # noqa: PLC0415
+
+    log(f"events: listening on {settings.servicebus_namespace}/{settings.servicebus_queue}")
+    return QueueSource(settings.servicebus_namespace, settings.servicebus_queue, credential())
+
+
+class EventRouter:
+    """Queue messages -> scheduler requests: an alert asks for the job with ``event: alert``
+    now; changes are debounced per workload environment, then ask for the job with
+    ``event: resource-change`` with ``--target <workload>/<env>``."""
+
+    def __init__(self, jobs: Sequence[Any], sched: Any, log: Callable[[str], None]) -> None:
+        from opsagent_agent.events import Debouncer  # noqa: PLC0415
+
+        self.by_event = {str(j.event): j for j in jobs if j.event}
+        self.sched = sched
+        self.log = log
+        self.debounce = Debouncer()
+
+    def route(self, messages: Sequence[str], now: datetime) -> None:
+        from opsagent_agent.events import parse_message  # noqa: PLC0415
+
+        for body in messages:
+            ev = parse_message(body)
+            where = f" {ev.target.workload}/{ev.target.environment}" if ev.target else ""
+            change_job = self.by_event.get("resource-change")
+            alert_job = self.by_event.get("alert")
+            if ev.kind == "change" and change_job is not None and ev.target is not None:
+                self.log(f"event change{where}: {ev.detail}")
+                self.debounce.add(ev.target, now)
+            elif ev.kind == "alert" and alert_job is not None:
+                self.log(f"event alert{where}: {ev.detail}")
+                self.sched.request(alert_job.name)
+            else:
+                self.log(f"event ignored{where}: {ev.detail}")
+
+    def flush(self, now: datetime, *, now_all: bool = False) -> None:
+        job = self.by_event.get("resource-change")
+        for t in self.debounce.ready(now, flush=now_all):
+            if job is not None:
+                self.sched.request(job.name, ["--target", f"{t.workload}/{t.environment}"])
 
 
 @jobs_app.command("serve")
@@ -286,10 +378,19 @@ def serve(
     once: Annotated[
         bool, typer.Option("--once", help="Check the schedule once and exit (for testing).")
     ] = False,
+    drain: Annotated[
+        bool,
+        typer.Option(
+            "--drain",
+            help="Run what the queued events ask for, wait for those runs, and exit (no "
+            "schedules). The command of an event-driven Container Apps job.",
+        ),
+    ] = False,
 ) -> None:
-    """Run the jobs in agent-config/jobs.yaml on their crons (UTC) until stopped with Ctrl+C.
-    Each run is `opsagent jobs run <name>` in its own process, logged to
-    .opsagent/logs/<job>-<date>.log. A job still running at its next slot skips that slot."""
+    """Run the jobs in agent-config/jobs.yaml until stopped with Ctrl+C: on their crons
+    (UTC), and on events from the agent-triggers queue (resource changes, fired alerts) when
+    Service Bus is configured. Each run is `opsagent jobs run <name>` in its own process,
+    logged to .opsagent/logs/<job>-<date>.log. A job never runs twice at once."""
     from opsagent_agent.jobs import CATALOG, CronError, Scheduler, load_jobs  # noqa: PLC0415
 
     root = Path(os.getcwd())
@@ -311,16 +412,53 @@ def serve(
         launch=_launch,
         log=log,
     )
+    router = EventRouter(jobs, sched, log)
     for job in jobs:
-        log(f"{job.name}: cron '{job.cron.expr}' UTC, timeout {job.timeout_minutes} min")
+        when = [f"cron '{job.cron.expr}' UTC"] if job.cron else []
+        when += [f"on {job.event}"] if job.event else []
+        log(f"{job.name}: {', '.join(when)}, timeout {job.timeout_minutes} min")
+    queue = None if once else _open_queue(root, jobs, log)
+    if drain and queue is None:
+        fail(RuntimeError("--drain needs a job with event: and OPSAGENT_SERVICEBUS_NAMESPACE"))
     try:
-        while True:
-            sched.tick(datetime.now(UTC))
-            if once:
-                break
-            time.sleep(60 - datetime.now(UTC).second + 1)
+        if drain:
+            _drain(queue, router, sched, log)
+        else:
+            _serve(queue, router, sched, log, once=once)
     except KeyboardInterrupt:
         pass
     finally:
-        if not once:
+        if queue is not None:
+            queue.close()
+        if not once and not drain:
             sched.stop()
+
+
+def _serve(queue: Any, router: EventRouter, sched: Any, log: Any, *, once: bool) -> None:
+    while True:
+        now = datetime.now(UTC)
+        router.flush(now)
+        sched.tick(now)
+        if once:
+            return
+        wait = 60 - datetime.now(UTC).second + 1
+        if queue is None:
+            time.sleep(wait)
+            continue
+        try:
+            msgs = queue.receive(max_wait=wait)
+        except Exception as exc:  # a queue outage must not stop the schedules
+            log(f"events: receive failed ({exc}); retrying next minute")
+            time.sleep(wait)
+            continue
+        router.route(msgs, datetime.now(UTC))
+
+
+def _drain(queue: Any, router: EventRouter, sched: Any, log: Any) -> None:
+    while msgs := queue.receive(max_wait=10):
+        router.route(msgs, datetime.now(UTC))
+    router.flush(datetime.now(UTC), now_all=True)
+    while not sched.idle:
+        sched.tick(datetime.now(UTC))
+        time.sleep(5)
+    log("drain: done")

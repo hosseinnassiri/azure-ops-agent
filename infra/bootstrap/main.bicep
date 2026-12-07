@@ -17,6 +17,9 @@
 //   id-<wl>-<env>           the workload's app identity, in its own resource group, with its
 //                           data-plane roles granted here (later by vending), so workload
 //                           deploy identities never need to assign roles
+//   id-opsagent-events      sends to the agent-triggers queue only (Azure Service Bus Data
+//                           Sender on rg-opsagent): the Event Grid subscription and alert Logic
+//                           App of infra/governance use it
 //   agent principal         sp-opsagent-local (an app registration made by the script): Reader
 //                           and Ops Agent What-If Reader (what-if only, for the drift scan) on
 //                           the subscription, Contributor + constrained RBAC Administrator on
@@ -188,6 +191,32 @@ module deployIds 'br/public:avm/res/managed-identity/user-assigned-identity:0.6.
 // Index helpers: deployers[0] is id-vend, [1] is id-deploy-opsagent, [2 + i] is workloadEnvs[i].
 var vendIdx = 0
 var opsIdx = 1
+
+// The agent's event senders (infra/governance, module events) deliver to the queue with this
+// identity: Service Bus has local auth off, and id-vend (which deploys governance) may not
+// grant Service Bus roles, so the grant is made here once.
+module eventsId 'br/public:avm/res/managed-identity/user-assigned-identity:0.6.0' = {
+  name: 'bootstrap-id-opsagent-events'
+  scope: resourceGroup('rg-opsagent-identity')
+  dependsOn: [platformRgs]
+  params: {
+    name: 'id-opsagent-events'
+    location: location
+    tags: union(tags, { workload: 'opsagent', environment: 'poc' })
+  }
+}
+
+module eventsSender 'br/public:avm/res/authorization/role-assignment/rg-scope:0.1.1' = {
+  name: 'bootstrap-ra-opsagent-events'
+  scope: resourceGroup('rg-opsagent')
+  dependsOn: [platformRgs]
+  params: {
+    principalId: eventsId.outputs.principalId
+    principalType: 'ServicePrincipal'
+    roleDefinitionIdOrName: role.sbDataSender
+    description: 'id-opsagent-events: put resource change events and fired alerts on agent-triggers'
+  }
+}
 
 // ---------- Workload app identities ----------
 
