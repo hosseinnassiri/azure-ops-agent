@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # sandbox_deploy (FR-12 steps 6-7, FR-13): deploys the change as Deployment Stack
 # stk-sbx-<runId> in rg-sandbox, tagged expiresAt (sandbox-cleanup deletes it with deleteAll),
-# then smoke-tests the apiUrl output when the template has one. Prints a summary object.
+# then smoke-tests the healthUrl output (else apiUrl) when the template has one. Prints a summary object.
 # Usage: opsagent-deploy <template.bicep> <params.bicepparam> [ttl_hours]
 set -uo pipefail
 tpl=${1:?template}; params=${2:?params}; ttl=${3:-1}
@@ -24,7 +24,7 @@ if ! err=$(az stack group create --resource-group "$rg" --name "$stack" \
   exit 1
 fi
 secs=$(( $(date +%s) - start ))
-url=$(jq -r '.outputs.apiUrl.value // empty' "$out/stack.json")
+url=$(jq -r '.outputs.healthUrl.value // .outputs.apiUrl.value // empty' "$out/stack.json")
 smoke="skipped (no apiUrl output)"; smoke_ok=true
 if [[ -n "$url" ]]; then
   # Scale-to-zero apps need a cold start; retry for up to 2 minutes.

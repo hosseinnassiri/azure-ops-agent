@@ -16,7 +16,7 @@ it for drift and policy gaps, and ships changes to it through dev, test and prd.
 
 | Resource | Name | Notes |
 | --- | --- | --- |
-| Container Apps env + app | `cae-pilot-<env>`, `ca-pilot-api` | Consumption, scales to zero; placeholder image |
+| Container Apps env + app | `cae-pilot-<env>`, `ca-pilot-api` | Consumption, scales to zero; runs the pilot API from `app/` (port 8080) |
 | PostgreSQL Flexible Server | `psql-pilot-<env>-<suffix>`, database `app` | Burstable B1ms, 32 GB, PostgreSQL 16, no HA or geo backup (~15-19 USD a month). Entra ID only, the app identity is admin. Dev only (`databaseEnabled = false` in test and prd) to stay inside the credit. Replaced Azure SQL, which the POC subscription can't create in Canada Central (ProvisioningDisabled). |
 | Key Vault | `kv-pilot-<env>-<suffix>` | RBAC; the app identity has Secrets User (granted by vending) |
 | Managed identity | `id-pilot-<env>` | Outside the stack, made by vending; no secrets anywhere |
@@ -39,4 +39,21 @@ Sandbox mode: the agent's verifier deploys this template into `rg-sandbox` with
 then carry `sbx<4 chars of the run>`, the run creates its own app identity, and Key Vault
 purge protection is off. dev, test and prd names do not change.
 
-To replace it with a real app later, keep the folder shape and swap the contents.
+## The app (`app/`)
+
+A small FastAPI service, image `ghcr.io/hosseinnassiri/pilot-api:<app/VERSION>`:
+
+| Path | What it answers |
+| --- | --- |
+| `/healthz` | Liveness: `{"status": "ok"}` when the process serves. No dependency calls. Used by the Container Apps liveness and readiness probes and the post-deploy smoke test (output `healthUrl`). |
+| `/readyz` | Dependencies, reached as the app identity: Key Vault (lists secret metadata) and PostgreSQL (Entra token login, `select version()`). 200 when all configured ones answer, 503 with the failing check and its reason otherwise. A dependency that isn't configured (no database in test and prd) is `skipped`. |
+| `/version` | App version, environment and Container Apps revision. |
+
+Run it locally: `cd workloads/pilot/app && uv run pytest && uv run uvicorn pilot_api.main:app --app-dir src --port 8080`.
+
+Shipping a new version: change the code and bump `app/VERSION` in the same PR (deploy-pilot fails
+the PR otherwise). After merge deploy-pilot builds and pushes the new tag, then dev, test and prd
+pick it up through `main.bicep`'s `apiImage` default, which reads the same file. The package
+must be public on GHCR (Container Apps pulls it without credentials, no registry cost).
+
+To replace it with a team's real app later, keep the folder shape and swap the contents.

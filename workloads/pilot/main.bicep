@@ -1,5 +1,5 @@
-// Reference workload "pilot": an HTTP API on Container Apps with an Azure SQL database and a
-// Key Vault. It stands in for a typical app-team workload so the agent can learn the estate,
+// Reference workload "pilot": an HTTP API on Container Apps (app/, a small FastAPI service
+// with /healthz, /readyz and /version) with a PostgreSQL database and a Key Vault. It stands in for a typical app-team workload so the agent can learn the estate,
 // find drift, and ship changes through dev, test and prd.
 //
 // One resource-group Deployment Stack per environment: stk-pilot-<env> in rg-pilot-<env>,
@@ -30,11 +30,14 @@ param runId string = ''
 
 param location string = resourceGroup().location
 
-@description('Container image for the API. A public hello-world image until the app team ships theirs.')
-param apiImage string = 'mcr.microsoft.com/k8se/quickstart:latest'
+@description('Container image for the API. Default: the pilot API in app/, built and pushed to GHCR by deploy-pilot, tagged with app/VERSION.')
+param apiImage string = 'ghcr.io/hosseinnassiri/pilot-api:${trim(loadTextContent('app/VERSION'))}'
 
 @description('Port the API container listens on.')
-param apiPort int = 80
+param apiPort int = 8080
+
+@description('Liveness path, used by the Container Apps probes and the post-deploy smoke test.')
+param apiHealthPath string = '/healthz'
 
 @minValue(0)
 @maxValue(10)
@@ -206,12 +209,22 @@ module api 'br/public:avm/res/app/container-app:0.23.1' = {
           { name: 'PGDATABASE', value: names.db }
           { name: 'PGUSER', value: names.id }
           { name: 'KEY_VAULT_URI', value: kv.outputs.uri }
+          { name: 'APP_ENVIRONMENT', value: environmentName }
         ]
+        // Both probes use the liveness path: /readyz checks Key Vault and PostgreSQL, and a
+        // dependency outage should not take the app out of rotation or restart it.
         probes: [
           {
-            type: 'Readiness'
-            httpGet: { path: '/', port: apiPort }
+            type: 'Liveness'
+            httpGet: { path: apiHealthPath, port: apiPort }
             initialDelaySeconds: 5
+            periodSeconds: 30
+            failureThreshold: 3
+          }
+          {
+            type: 'Readiness'
+            httpGet: { path: apiHealthPath, port: apiPort }
+            initialDelaySeconds: 3
             periodSeconds: 10
           }
         ]
@@ -223,6 +236,7 @@ module api 'br/public:avm/res/app/container-app:0.23.1' = {
 // ---------- Outputs (read by the post-deploy check) ----------
 
 output apiUrl string = 'https://${api.outputs.fqdn}'
+output healthUrl string = 'https://${api.outputs.fqdn}${apiHealthPath}'
 output keyVaultUri string = kv.outputs.uri
 output databaseFqdn string = databaseEnabled ? (pg!.outputs.?fqdn ?? '') : ''
 output appIdentityClientId string = app.clientId
