@@ -82,6 +82,24 @@ def unevaluated(change: Mapping[str, Any]) -> bool:
     return "[" in rid or "(" in rid or not rid.lower().startswith("/subscriptions/")
 
 
+# Values Azure leaves out of a resource when they are its defaults: what-if then shows the
+# whole object as changing from null, though deploying main would change nothing. Matched on
+# (resource type, property path); only when the live side is null and the Bicep side equals
+# the default. Seen in pilot dev (2026-12-07): a Key Vault open to all networks has no
+# networkAcls in its GET response.
+ARM_DEFAULTS: dict[tuple[str, str], Any] = {
+    ("microsoft.keyvault/vaults", "properties.networkAcls"): {
+        "bypass": "AzureServices",
+        "defaultAction": "Allow",
+    },
+}
+
+
+def _arm_default(resource_type: str, path: str, before: Any, after: Any) -> bool:
+    key = (resource_type.lower(), path)
+    return before is None and key in ARM_DEFAULTS and _bare(after) == ARM_DEFAULTS[key]
+
+
 def flatten_whatif(whatif: Mapping[str, Any]) -> list[dict[str, Any]]:
     """Changes with their effective property paths and values, for opsagent.feedback.
     Changes on unevaluated resource IDs are left out (``unevaluated``)."""
@@ -90,10 +108,12 @@ def flatten_whatif(whatif: Mapping[str, Any]) -> list[dict[str, Any]]:
         if unevaluated(change):
             continue
         state = cast(Mapping[str, Any], change.get("after") or change.get("before") or {})
+        rtype = str(state.get("type", ""))
         leaves = [
             leaf
             for d in cast(list[Mapping[str, Any]], change.get("delta") or [])
             for leaf in _leaves(d, "")
+            if not _arm_default(rtype, *leaf)
         ]
         item: dict[str, Any] = {
             "changeType": str(change.get("changeType", "")),

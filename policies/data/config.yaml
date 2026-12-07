@@ -156,6 +156,7 @@ opsagent_config:
     security_properties:
       - {type: "microsoft.keyvault/vaults", path: "properties.enableRbacAuthorization"}
       - {type: "microsoft.keyvault/vaults", path: "properties.publicNetworkAccess"}
+      - {type: "microsoft.keyvault/vaults", path: "properties.networkAcls*"}
       - {type: "microsoft.keyvault/vaults", path: "properties.networkAcls.**"}
       - {type: "microsoft.keyvault/vaults", path: "properties.enablePurgeProtection"}
       - {type: "microsoft.keyvault/vaults", path: "properties.enableSoftDelete"}
