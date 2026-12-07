@@ -6,14 +6,21 @@ open the pull request.
   change rules on the result. The what-if against dev and test runs in the PR pipeline with
   each environment's deploy identity, since the agent is only Reader there.
 - ``sandbox_deploy``: Deployment Stack ``stk-sbx-<runId>`` in rg-sandbox, expiring after
-  ``ttl_hours``, then a smoke test.
+  ``ttl_hours``, then a smoke test. Refused until ``whatif`` passed for the same parameters,
+  so the sandbox cost rules (policies/rego/opsagent/change/sandbox_cost.rego) always apply.
 - ``open_pull_request``: commit, push ``agent/<runId>``, PR with the FR-15 body, auto-merge.
+  Needs a passing sandbox deploy, except for a parameter-only change (see
+  ``preview_only_change``), which a passing what-if of every changed file is enough for.
+
+``teardown_sandbox`` deletes the run's stack when the run ends (``--keep`` skips it); the
+sandbox-cleanup job sweeps anything a run leaves behind.
 
 Each sandbox tool runs a script baked into the sandbox image (``local/sandbox/bin``), so a run
 cannot change how it is checked.
 """
 
 import json
+import re
 import shlex
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -29,6 +36,18 @@ Exec = Callable[[str, int], ExecuteResponse]
 VALIDATE_TIMEOUT = 600
 WHATIF_TIMEOUT = 600
 DEPLOY_TIMEOUT = 2400
+TEARDOWN_TIMEOUT = 120
+
+# Environment parameter files of a workload. A change to only these keeps the template that
+# dev, test and prd already run, so a what-if is enough evidence before the PR: the PR's dev
+# what-if and the dev deploy with its post-deploy check verify it for real. Landing zone files
+# (landing-zone.bicepparam) are excluded: they deploy through vending.
+PARAMETER_ONLY = re.compile(r"^workloads/[^/]+/(dev|test|prd)\.bicepparam$")
+PREVIEW_ONLY_EVIDENCE = (
+    "Sandbox deploy skipped: parameter-only change to a template that already runs in dev, "
+    "test and prd. The what-if passed for every changed file; the dev what-if and the dev "
+    "deploy's post-deploy check on this PR verify it."
+)
 
 PR_TEMPLATE = """\
 ## Intent
@@ -94,8 +113,42 @@ class ChangeContext:
     """Check and render the pull request but do not commit, push or open it."""
     opened: list[str] = field(default_factory=list[str])
     sandbox_passed: list[str] = field(default_factory=list[str])
-    """Parameter files whose sandbox_deploy passed in this run. open_pull_request needs one:
-    the prompt says to verify first, and this makes it a rule the model cannot skip."""
+    """Parameter files whose sandbox_deploy passed in this run. open_pull_request needs one
+    (unless the change is parameter-only): the prompt says to verify first, and this makes it
+    a rule the model cannot skip."""
+    whatif_passed: list[str] = field(default_factory=list[str])
+    """Parameter files whose whatif (with the OPA rules) passed in this run."""
+    sandbox_stacks: list[str] = field(default_factory=list[str])
+    """Stacks sandbox_deploy created or tried to create; teardown_sandbox deletes them."""
+    teardown_notes: list[str] = field(default_factory=list[str])
+
+
+def preview_only_change(changed: list[str]) -> bool:
+    """True when every changed file is an environment parameter file of a workload."""
+    return bool(changed) and all(PARAMETER_ONLY.match(p) for p in changed)
+
+
+def teardown_sandbox(execute: Exec, ctx: ChangeContext) -> list[str]:
+    """Start deleting the run's sandbox stacks and everything they manage. The delete is
+    asynchronous (ARM answers 202), so the run does not wait minutes for it; if it fails, the
+    sandbox-cleanup job deletes the stack when it expires. Returns one line per stack."""
+    notes: list[str] = []
+    for stack in dict.fromkeys(ctx.sandbox_stacks):
+        url = (
+            "/subscriptions/{subscriptionId}/resourceGroups/${OPSAGENT_SANDBOX_RG:-rg-sandbox}"
+            f"/providers/Microsoft.Resources/deploymentStacks/{stack}"
+            "?unmanageAction.Resources=delete&unmanageAction.ResourceGroups=delete"
+            "&api-version=2024-03-01"
+        )
+        resp = execute(f'az rest --method delete --url "{url}" --output none', TEARDOWN_TIMEOUT)
+        if resp.exit_code == 0:
+            notes.append(f"sandbox stack {stack}: delete started")
+        else:
+            notes.append(
+                f"sandbox stack {stack}: delete failed ({resp.output.strip()[-300:]}); "
+                "the sandbox-cleanup job deletes it when it expires"
+            )
+    return notes
 
 
 def _q(path: str) -> str:
@@ -157,7 +210,10 @@ def make_change_tools(execute: Exec, ctx: ChangeContext) -> list[BaseTool]:
         change rules on the result. Returns change counts, the changed resources, any Delete
         (high risk) and policy denies; the full JSON stays in /scratch."""
         cmd = f"opsagent-whatif {_q(template)} {_q(parameters)}"
-        return _result(execute(cmd, WHATIF_TIMEOUT))
+        out = _result(execute(cmd, WHATIF_TIMEOUT))
+        if json.loads(out).get("passed") is True:
+            ctx.whatif_passed.append(parameters.removeprefix("/workspace/"))
+        return out
 
     def sandbox_deploy(
         template: str,
@@ -169,17 +225,30 @@ def make_change_tools(execute: Exec, ctx: ChangeContext) -> list[BaseTool]:
         """Deploy the change into rg-sandbox as Deployment Stack stk-sbx-<runId> and
         smoke-test it (FR-12 steps 6-7, FR-13). ``environment`` must be "sandbox".
 
-        Uses the target's parameter file with sandbox names. The stack expires after
-        ``ttl_hours`` (1 to 4) and the cleanup job deletes it. Leave ``include_database``
-        off unless the change touches the database: it adds about 10 minutes and cost.
+        Uses the target's parameter file with sandbox names and the cheapest sizes. Needs a
+        passing ``whatif`` of the same parameters in this run. The stack is deleted when the
+        run ends; ``ttl_hours`` (1 to 4) is the safety expiry for the cleanup job. Leave
+        ``include_database`` off unless the change touches the database: it adds about 10
+        minutes and cost.
         """
         del environment  # checked by OPA; the script only ever targets rg-sandbox
+        params = parameters.removeprefix("/workspace/")
+        if params not in ctx.whatif_passed:
+            return json.dumps(
+                {
+                    "passed": False,
+                    "failed_step": "precondition",
+                    "error": "run whatif with these parameters first and fix any policy deny: "
+                    "the sandbox cost rules are checked there",
+                }
+            )
         ttl = max(1, min(ttl_hours, 4))
         env = "INCLUDE_DATABASE=1 " if include_database else ""
         cmd = f"{env}opsagent-deploy {_q(template)} {_q(parameters)} {ttl}"
+        ctx.sandbox_stacks.append(f"stk-sbx-{ctx.run_id}")
         out = _result(execute(cmd, DEPLOY_TIMEOUT))
         if json.loads(out).get("passed") is True:
-            ctx.sandbox_passed.append(parameters.removeprefix("/workspace/"))
+            ctx.sandbox_passed.append(params)
         return out
 
     def open_pull_request(  # noqa: PLR0911, PLR0917 - tool schema; each refusal returns early
@@ -198,7 +267,9 @@ def make_change_tools(execute: Exec, ctx: ChangeContext) -> list[BaseTool]:
 
         ``paths`` must list exactly the files you changed (repo-relative). ``checks`` and
         ``sandbox_evidence`` must quote the verifier's results. Only call this after the
-        verifier passed: it is refused until a sandbox_deploy in this run has passed.
+        verifier passed: it is refused until a sandbox_deploy in this run has passed, or,
+        for a parameter-only change (only workloads/<name>/{dev,test,prd}.bicepparam), until
+        whatif has passed for every changed file.
         ``environment`` is the first stage the change reaches ("dev").
         """
         del environment
@@ -212,13 +283,29 @@ def make_change_tools(execute: Exec, ctx: ChangeContext) -> list[BaseTool]:
         declared = sorted({p.strip().removeprefix("/workspace/").lstrip("/") for p in paths})
         if not actual:
             return json.dumps({"error": "nothing changed in the worktree"})
-        if not ctx.sandbox_passed:
+        preview_only = (
+            not ctx.sandbox_passed
+            and preview_only_change(actual)
+            and all(p in ctx.whatif_passed for p in actual)
+        )
+        if not ctx.sandbox_passed and not preview_only:
+            if preview_only_change(actual):
+                missing = [p for p in actual if p not in ctx.whatif_passed]
+                return json.dumps(
+                    {
+                        "error": "parameter-only change: whatif must pass for every changed "
+                        "file before opening a PR",
+                        "missing_whatif": missing,
+                    }
+                )
             return json.dumps(
                 {
                     "error": "no sandbox_deploy passed in this run: delegate verification to "
                     "the verifier (bicep_validate, whatif, sandbox_deploy) before opening a PR"
                 }
             )
+        if preview_only:
+            sandbox_evidence = f"{PREVIEW_ONLY_EVIDENCE}\n\n{sandbox_evidence.strip()}"
         if declared != actual:
             return json.dumps(
                 {
