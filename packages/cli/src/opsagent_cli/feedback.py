@@ -145,7 +145,10 @@ def _fix(root: Path, number: int, *, no_input: bool, no_pr: bool) -> None:
     tracker = IssueTracker(root)
     issue = tracker.get(number)
     triage = "\n\n".join(c for c in tracker.comments(number) if c.startswith(TRIAGE_HEADING))
-    request = fix_request(issue, triage)
+    notes = (
+        tracker.maintainer_notes(number) if issue.finding and issue.finding.kind != "alert" else []
+    )
+    request = fix_request(issue, triage, notes)
     if not no_pr:
         tracker.add_labels(number, [FIX_STARTED_LABEL])
     out = run_change(root, request, no_input=no_input, no_pr=no_pr, issue=number, trigger="issue")

@@ -1,0 +1,380 @@
+"""Live scenario runner (opsagent_agent.e2e) with fake Azure, GitHub and opsagent backends:
+the scenario files load, the runner drives the steps, checks what the agent did, and always
+restores. The scenarios themselves run against Azure with ``opsagent e2e run``."""
+
+import json
+from collections.abc import Callable, Mapping, Sequence
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from opsagent_agent.e2e import (
+    LIVE_DIR,
+    Backends,
+    LiveRunner,
+    LiveScenarioError,
+    az_args,
+    load_live_scenario,
+    load_live_scenarios,
+    report_lines,
+)
+from opsagent_tools.feedback import Finding, issue_body, issue_labels
+
+REPO = Path(__file__).resolve().parents[3]
+SCENARIOS = {s.name: s for s in load_live_scenarios(REPO / LIVE_DIR)}
+
+CA = "/subscriptions/s/resourceGroups/rg-pilot-dev/providers/Microsoft.App/containerApps/ca-pilot-api"
+KV = "/subscriptions/s/resourceGroups/rg-pilot-dev/providers/Microsoft.KeyVault/vaults/kv-pilot-dev-abc123"
+
+
+def test_live_scenarios_load() -> None:
+    assert {
+        "portal-scale-out-is-kept",
+        "key-vault-rbac-off-is-reverted",
+        "bad-database-host-alert",
+    } <= set(SCENARIOS)
+    for s in SCENARIOS.values():
+        assert s.path is not None
+        assert s.path.stem == s.name
+        assert s.environment in ("dev", "test")
+        assert s.restore or s.redeploy, f"{s.name}: needs a way back"
+
+
+def test_az_args_fill_placeholders_per_token() -> None:
+    args = az_args('az keyvault update -n {kv} --query "[0].name"', {"kv": "kv a"})
+    assert args == ["keyvault", "update", "-n", "kv a", "--query", "[0].name"]
+    with pytest.raises(LiveScenarioError, match="unknown placeholder"):
+        az_args("keyvault show -n {nope}", {})
+
+
+@pytest.mark.parametrize(
+    ("body", "match"),
+    [
+        ("name: x\n", "'description' is required"),
+        (
+            "name: x\ndescription: d\ntarget: pilot/prd\ninject: [a]\nsteps: [scan]\nexpect: {outcome: none}\n",
+            "not prd",
+        ),
+        (
+            "name: x\ndescription: d\ntarget: pilot/dev\ninject: [a]\nsteps: [deploy]\nexpect: {outcome: none}\n",
+            "unknown step",
+        ),
+        (
+            "name: x\ndescription: d\ntarget: pilot/dev\ninject: [a]\nsteps: [scan]\nexpect: {outcom: none}\n",
+            "unknown expect keys",
+        ),
+    ],
+)
+def test_bad_live_scenarios_are_rejected(tmp_path: Path, body: str, match: str) -> None:
+    p = tmp_path / "x.yaml"
+    p.write_text(body, encoding="utf-8")
+    with pytest.raises(LiveScenarioError, match=match):
+        load_live_scenario(p)
+
+
+# ---------- a fake estate ----------
+
+
+class Fake:
+    """GitHub issues, PRs and workflow runs in memory; az and opsagent scripted per test."""
+
+    def __init__(self) -> None:
+        self.issues: dict[int, dict[str, Any]] = {}
+        self.comments: dict[int, list[dict[str, Any]]] = {}
+        self.pulls: dict[int, dict[str, Any]] = {}
+        self.files: dict[int, list[dict[str, Any]]] = {}
+        self.runs: list[dict[str, Any]] = []
+        self.az_calls: list[list[str]] = []
+        self.az_out: dict[str, str] = {}
+        self.opsagent_calls: list[list[str]] = []
+        self.on_opsagent: dict[str, Callable[[Fake, list[str]], None]] = {}
+        self.dispatched: list[Mapping[str, Any]] = []
+        self.http: list[int] = []
+        self.alerts: list[dict[str, Any]] = []
+
+    def file_issue(self, number: int, f: Finding) -> None:
+        self.issues[number] = {
+            "number": number,
+            "title": f"finding {number}",
+            "body": issue_body(f, "scan-1"),
+            "labels": [{"name": n} for n in issue_labels(f)],
+            "state": "open",
+            "html_url": f"https://github.com/o/r/issues/{number}",
+        }
+
+    def comment(self, number: int, body: str) -> None:
+        self.comments.setdefault(number, []).append({"body": body, "author_association": "OWNER"})
+
+    # backends
+
+    def az(self, args: Sequence[str]) -> str:
+        self.az_calls.append(list(args))
+        return self.az_out.get(" ".join(args[:2]), "")
+
+    def opsagent(self, args: Sequence[str], log: str) -> int:
+        del log
+        self.opsagent_calls.append(list(args))
+        hook = self.on_opsagent.get(args[0] if args[0] != "jobs" else args[2])
+        if hook:
+            hook(self, list(args))
+        return 0
+
+    def gh(  # noqa: PLR0911, PLR0912 - a small fake of the GitHub REST API
+        self, path: str, *args: str, body: Mapping[str, Any] | None = None
+    ) -> Any:
+        method = args[1] if args[:1] == ("-X",) else "GET"
+        p = path.replace("repos/{owner}/{repo}/", "").split("?")[0]
+        parts = p.split("/")
+        if p == "issues" and method == "GET":
+            return [i for i in self.issues.values() if i["state"] == "open"]
+        if parts[0] == "issues":
+            n = int(parts[1])
+            if len(parts) == 2 and method == "GET":
+                return self.issues[n]
+            if len(parts) == 2 and method == "PATCH":
+                self.issues[n].update(body or {})
+                return self.issues[n]
+            if parts[2] == "comments" and method == "GET":
+                return self.comments.get(n, [])
+            if parts[2] == "comments":
+                self.comment(n, str((body or {})["body"]))
+                return {}
+            if parts[2] == "labels":
+                self.issues[n]["labels"] += [{"name": x} for x in (body or {})["labels"]]
+                return {}
+        if parts[0] == "pulls":
+            n = int(parts[1])
+            if len(parts) == 3:
+                return self.files[n]
+            if method == "PATCH":
+                self.pulls[n].update(body or {})
+            return self.pulls[n]
+        if p.endswith("dispatches"):
+            self.dispatched.append(body or {})
+            return None
+        if p.endswith("redeploy.yml/runs"):
+            return {"workflow_runs": self.runs}
+        if parts[0] == "git":
+            return None
+        raise AssertionError(f"unexpected gh {method} {path}")
+
+    def backends(self) -> Backends:
+        def http_get(url: str) -> int:
+            del url
+            return self.http.pop(0) if self.http else 200
+
+        return Backends(
+            az=self.az,
+            opsagent=self.opsagent,
+            gh=self.gh,
+            http_get=http_get,
+            fired_alerts=lambda: self.alerts,
+            sleep=lambda _: None,
+            now=lambda: datetime(2026, 12, 7, 16, 0, tzinfo=UTC),
+            log=lambda _: None,
+        )
+
+
+def drift(resource: str, props: tuple[str, ...], *, security: bool = False) -> Finding:
+    return Finding(
+        kind="drift",
+        klass="modified",
+        workload="pilot",
+        environment="dev",
+        resource_id=resource,
+        resource_type="x",
+        properties=props,
+        auto_fix=True,
+        security=security,
+    )
+
+
+def test_scale_out_kept_passes_when_the_agent_opens_the_pr() -> None:
+    fake = Fake()
+    fake.az_out["containerapp show"] = "3\n"
+
+    def scan(f: Fake, _: list[str]) -> None:
+        f.file_issue(14, drift(CA, ("properties.template.scale.maxReplicas",)))
+
+    def fix(f: Fake, args: list[str]) -> None:
+        assert args == ["fix", "14", "--no-input"]
+        # the maintainer note is on the issue before the fix run
+        assert "load spike" in f.comments[14][0]["body"]
+        assert "from 3 to 5" in f.comments[14][0]["body"]
+        f.pulls[43] = {
+            "state": "open",
+            "body": "Keep the live value: raised for a load spike.\n\nCloses #14",
+            "head": {"ref": "agent/20261207-1600-ab12"},
+        }
+        f.files[43] = [
+            {
+                "filename": "workloads/pilot/dev.bicepparam",
+                "patch": "-param apiMaxReplicas = 3\n+param apiMaxReplicas = 5",
+            }
+        ]
+        f.comment(
+            14,
+            "### Ops Agent fix run `r1`\n\nKept 5.\n\nPull request: https://github.com/o/r/pull/43",
+        )
+
+    fake.on_opsagent = {"scan": scan, "fix": fix}
+    state = LiveRunner(SCENARIOS["portal-scale-out-is-kept"], fake.backends(), "run-1").run()
+    assert state.passed, "\n".join(report_lines(SCENARIOS["portal-scale-out-is-kept"], state))
+    # injected, then restored to the captured value
+    assert [
+        "containerapp",
+        "update",
+        "-g",
+        "rg-pilot-dev",
+        "-n",
+        "ca-pilot-api",
+        "--max-replicas",
+        "5",
+    ] in fake.az_calls
+    assert fake.az_calls[-1][-2:] == ["--max-replicas", "3"]
+    assert fake.pulls[43]["state"] == "closed"
+    assert fake.issues[14]["state"] == "closed"
+    assert fake.dispatched[0]["inputs"]["environment"] == "dev"
+
+
+def test_scale_out_kept_fails_when_the_agent_reverts() -> None:
+    fake = Fake()
+    fake.az_out["containerapp show"] = "3"
+    fake.on_opsagent = {
+        "scan": lambda f, _: f.file_issue(
+            14, drift(CA, ("properties.template.scale.maxReplicas",))
+        ),
+        "fix": lambda f, _: f.comment(
+            14, "### Ops Agent fix run `r1`\n\nRedeploy of dev started from main."
+        ),
+    }
+    s = SCENARIOS["portal-scale-out-is-kept"]
+    state = LiveRunner(s, fake.backends(), "run-2").run()
+    assert not state.passed
+    failed = [c.name for c in state.checks if not c.ok]
+    assert failed == ["fix run outcome is pull_request"]
+    assert "FAIL" in report_lines(s, state)[0]
+
+
+def test_security_drift_is_restored_and_the_rescan_closes_the_issue() -> None:
+    fake = Fake()
+    fake.az_out["keyvault list"] = "kv-pilot-dev-abc123"
+    scans: list[int] = []
+
+    def scan(f: Fake, _: list[str]) -> None:
+        scans.append(1)
+        if len(scans) == 1:
+            f.file_issue(15, drift(KV, ("properties.enableRbacAuthorization",), security=True))
+        else:
+            f.issues[15]["state"] = "closed"
+
+    def fix(f: Fake, _: list[str]) -> None:
+        f.comment(
+            15,
+            "### Ops Agent fix run `r2`\n\nSecurity regression: RBAC was off. Restored.\n\n"
+            "Redeploy of dev started from main.",
+        )
+        f.runs.append({"status": "completed", "conclusion": "success", "html_url": "u"})
+
+    fake.on_opsagent = {"scan": scan, "fix": fix}
+    s = SCENARIOS["key-vault-rbac-off-is-reverted"]
+    state = LiveRunner(s, fake.backends(), "run-3").run()
+    assert state.passed, "\n".join(report_lines(s, state))
+    assert len(scans) == 2
+    assert [
+        "keyvault",
+        "update",
+        "-g",
+        "rg-pilot-dev",
+        "-n",
+        "kv-pilot-dev-abc123",
+        "--enable-rbac-authorization",
+        "false",
+    ] in fake.az_calls
+
+
+def test_alert_scenario_waits_for_the_alert_and_reads_the_triage() -> None:
+    fake = Fake()
+    fake.az_out["containerapp show"] = "ca.example.io"
+    fake.http = [503] * 40 + [200]
+
+    def triage(f: Fake, _: list[str]) -> None:
+        f.issues[16] = {}
+        f.file_issue(
+            16,
+            Finding(
+                kind="alert",
+                klass="sev2",
+                workload="pilot",
+                environment="dev",
+                resource_id=CA,
+                resource_type="microsoft.app/containerapps",
+                properties=("alert-pilot-dev-api-5xx",),
+            ),
+        )
+        f.comment(
+            16,
+            "### Ops Agent triage (run `t`)\n\n1. PGHOST points at a missing host.\n\nCause in Bicep: yes",
+        )
+        f.comment(
+            16, "### Ops Agent fix run `r3`\n\nRestored.\n\nRedeploy of dev started from main."
+        )
+        f.runs.append({"status": "completed", "conclusion": "success", "html_url": "u"})
+
+    calls = {"n": 0}
+
+    def alerts() -> list[dict[str, Any]]:
+        calls["n"] += 1
+        return (
+            []
+            if calls["n"] < 3
+            else [{"rule": "/x/metricAlerts/alert-pilot-dev-api-5xx", "fired": "t"}]
+        )
+
+    fake.on_opsagent = {"alert-triage": triage}
+    b = fake.backends()
+    b.fired_alerts = alerts
+    s = SCENARIOS["bad-database-host-alert"]
+    state = LiveRunner(s, b, "run-4").run()
+    assert state.passed, "\n".join(report_lines(s, state))
+    assert calls["n"] == 3
+    assert fake.az_calls[-1][-1] == "PGHOST=ca.example.io"  # restore uses the captured value
+
+
+def test_a_failing_step_still_restores() -> None:
+    fake = Fake()
+    fake.az_out["containerapp show"] = "3"
+    fake.on_opsagent = {"scan": lambda f, _: None}  # the scan files nothing
+    s = SCENARIOS["portal-scale-out-is-kept"]
+    state = LiveRunner(s, fake.backends(), "run-5").run()
+    assert not state.passed
+    assert any("no finding issue" in e for e in state.errors)
+    assert fake.az_calls[-1][-2:] == ["--max-replicas", "3"]
+    assert fake.dispatched
+
+
+def test_an_open_finding_for_the_target_stops_the_run_before_any_fault() -> None:
+    fake = Fake()
+    fake.file_issue(9, drift(CA, ("tags.owner",)))
+    state = LiveRunner(SCENARIOS["portal-scale-out-is-kept"], fake.backends(), "run-6").run()
+    assert not state.passed
+    assert "#9 is an open finding" in state.errors[0]
+    assert not any(c[:2] == ["containerapp", "update"] and "5" in c for c in fake.az_calls)
+
+
+def test_keep_leaves_everything_in_place() -> None:
+    fake = Fake()
+    fake.az_out["containerapp show"] = "3"
+    fake.on_opsagent = {
+        "scan": lambda f, _: f.file_issue(
+            14, drift(CA, ("properties.template.scale.maxReplicas",))
+        ),
+    }
+    state = LiveRunner(SCENARIOS["portal-scale-out-is-kept"], fake.backends(), "run-7").run(
+        keep=True
+    )
+    assert fake.issues[14]["state"] == "open"
+    assert not fake.dispatched
+    assert json.dumps(state.to_json())

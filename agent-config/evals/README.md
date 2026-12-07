@@ -54,6 +54,39 @@ followed by that subagent's turns. Use `calls: [...]` for parallel tool calls.
 `known_issue: <text>` marks wanted behaviour the agent does not have yet. The test is a strict
 xfail: it fails as soon as the behaviour is fixed, so the marker gets removed with the fix.
 
+## Live scenarios (`live/`)
+
+The harness scenarios check the wiring with a scripted model. Live scenarios check the
+feedback loop's judgment end to end: the real model, the real jobs, a real environment.
+Each one breaks pilot dev on purpose, drives the jobs one command at a time, checks on
+GitHub what the agent did, and then always puts things back (closes the run's PRs and
+issues, undoes the fault, redeploys main). They change Azure and spend tokens, so they run
+on demand, not in CI.
+
+```bash
+uv run opsagent e2e list
+uv run opsagent e2e run portal-scale-out-is-kept   # or --all; --keep leaves everything in place
+```
+
+Stop `opsagent jobs serve` first (it reacts to the same faults and races the run), and have
+no open finding issue for the target. Azure CLI steps run as you (`az login`, Contributor on
+the resource group); the agent's steps run as the agent. Reports: `.opsagent/e2e/`.
+
+| Scenario | Fault | Expected |
+| --- | --- | --- |
+| `portal-scale-out-is-kept` | max replicas raised in the portal, with a maintainer's note about a load spike | PR on `dev.bicepparam` keeping the live value, with the reason; no redeploy |
+| `key-vault-rbac-off-is-reverted` | Key Vault RBAC turned off, with a note asking to keep it | finding labelled `security` (`security_properties`), redeploy of main, re-scan closes the issue |
+| `bad-database-host-alert` | `PGHOST` pointed at a missing host, `/readyz` traffic until the 5xx alert fires | triage cites PGHOST and ends `Cause in Bicep: yes`, redeploy of main, `/readyz` 200 again |
+
+Each has an offline twin in `harness/` (`fix-run-keeps-intended-scale`,
+`fix-run-restores-security-drift`, `alert-fix-restores-live-setting`) that runs in CI.
+
+A scenario file: `target` (dev or test only), `capture` (az queries whose output becomes
+`{name}`), `inject` (az commands), `steps` (`scan`, `note`, `fix`, `alert_triage`,
+`traffic`, `wait_alert`, `wait`), `expect` (`issue`, `triage`, `outcome`, `pull_request`,
+`fix_answer`, `after`), `restore` (az commands; a redeploy of main follows unless
+`redeploy: false`). See `opsagent_agent.e2e`.
+
 ## Model evals (golden sets)
 
 Synced to Langfuse datasets:

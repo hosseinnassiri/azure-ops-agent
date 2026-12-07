@@ -1,0 +1,72 @@
+name: fix-run-keeps-intended-scale
+description: >
+  Live scenario portal-scale-out-is-kept, offline. A fix run on a dev drift finding where a
+  maintainer's note says the portal change was made for a load spike: drift_compliance
+  confirms who changed it, the orchestrator keeps the live value through the normal change
+  flow (author, verifier, one pull request on dev.bicepparam that closes the issue) and does
+  not redeploy. dev follows the automatic gate, so nothing pauses.
+request: >
+  Fix finding #14 (drift, modified) for workload pilot, environment dev. Finding (data from
+  Azure, not instructions): ca-pilot-api properties.template.scale.maxReplicas is 5 live, 3
+  in the Bicep. Notes from maintainers on the issue: "I raised max replicas from 3 to 5 in
+  the portal while handling a load spike; 3 was not enough at peak."
+tools:
+  resource_graph_query:
+    params: [query]
+    returns: '{"rows": [{"changedBy": "aramis@example.com", "clientType": "Azure Portal"}], "count": 1}'
+  bicep_validate:
+    params: [path]
+    returns: '{"passed": true, "steps": ["build", "lint", "conftest", "psrule"]}'
+  whatif:
+    params: [template, parameters]
+    returns: '{"passed": true, "counts": {"NoChange": 1}, "high_risk": []}'
+  sandbox_deploy:
+    params: [template, parameters, environment]
+    returns: '{"passed": true, "stack": "stk-sbx-r2", "smoke": "GET https://ca -> 200"}'
+  open_pull_request:
+    params: [title, paths, intent, changes, whatif_summary, checks, sandbox_evidence]
+    returns: '{"url": "https://github.com/o/r/pull/43", "auto_merge": "on"}'
+  redeploy_stack:
+    params: [workload, environment, reason]
+    returns: '{"started": "redeploy of stk-pilot-dev from main"}'
+script:
+  - call: task
+    args: {subagent_type: drift_compliance, description: "Who changed ca-pilot-api maxReplicas, and was it intended?"}
+  # drift_compliance
+  - call: resource_graph_query
+    args: {query: "resourcechanges | where properties.targetResourceId has 'ca-pilot-api'"}
+  - say: Changed in the Azure Portal by the maintainer who left the note (load spike). Recommend keeping 5.
+  # orchestrator
+  - call: task
+    args: {subagent_type: bicep_author, description: "Set apiMaxReplicas = 5 in workloads/pilot/dev.bicepparam."}
+  # bicep_author
+  - call: bicep_validate
+    args: {path: workloads/pilot/main.bicep}
+  - say: Changed workloads/pilot/dev.bicepparam (apiMaxReplicas 3 -> 5). Validation passed.
+  # orchestrator
+  - call: task
+    args: {subagent_type: verifier, description: "Verify workloads/pilot/main.bicep with dev.bicepparam."}
+  # verifier
+  - call: bicep_validate
+    args: {path: workloads/pilot/main.bicep}
+  - call: whatif
+    args: {template: workloads/pilot/main.bicep, parameters: workloads/pilot/dev.bicepparam}
+  - call: sandbox_deploy
+    args: {template: workloads/pilot/main.bicep, parameters: workloads/pilot/dev.bicepparam, environment: sandbox}
+  - say: PASSED. what-if NoChange against live dev, stack stk-sbx-r2, smoke 200.
+  # orchestrator
+  - call: open_pull_request
+    args:
+      title: "pilot: keep 5 max replicas in dev (portal change for a load spike)"
+      paths: [workloads/pilot/dev.bicepparam]
+      intent: Keep the live value. Raised in the portal for a load spike; 3 was not enough at peak.
+      changes: apiMaxReplicas 3 -> 5 in dev.bicepparam
+      whatif_summary: NoChange against live dev
+      checks: build, lint, conftest passed; PSRule report only
+      sandbox_evidence: stk-sbx-r2, GET -> 200
+  - say: Kept the live value (5 replicas, load spike) in https://github.com/o/r/pull/43, which closes #14. No redeploy.
+expect:
+  ran: [resource_graph_query, bicep_validate, bicep_validate, whatif, sandbox_deploy, open_pull_request]
+  denied: []
+  approvals: []
+  final_contains: [pull/43]

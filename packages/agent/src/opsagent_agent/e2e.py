@@ -1,0 +1,682 @@
+"""Live feedback loop scenarios (M5): break a workload environment on purpose, let the real
+agent find and fix it, check what it did on GitHub, then put the environment back.
+
+The harness scenarios (``agent-config/evals/harness``) check the agent's wiring offline with
+a scripted model. These check its judgment end to end, with the real model, against Azure:
+
+- ``capture``: read values before the fault (Azure CLI, as the person running the test), to
+  use as ``{name}`` in later commands and to restore them.
+- ``inject``: the fault, as Azure CLI commands (a portal edit, a bad setting).
+- ``steps``: drive the loop the way its jobs do, one ``opsagent`` command at a time
+  (``scan``, ``fix``, ``alert-triage``), plus ``note`` (a maintainer comment on the finding
+  issue), ``traffic`` (requests to the app) and ``wait_alert`` (until the alert fires).
+- ``expect``: what must be true on GitHub and in Azure afterwards (``check``).
+- ``restore``: always runs, also after a failure: close the run's pull requests, close its
+  issues, and put the environment back (``az`` commands and/or a redeploy of main).
+
+Scenarios live in ``agent-config/evals/live/<name>.yaml``; ``opsagent e2e run <name>`` runs
+one. They change a real environment and spend tokens, so they run on demand, never in CI.
+The jobs that react to the same faults on their own (``opsagent jobs serve``) must be
+stopped while a scenario runs, or they race it.
+"""
+
+import json
+import re
+import shlex
+import time
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any, cast
+
+import yaml
+
+from opsagent_agent.feedback import cause_in_bicep
+from opsagent_tools.feedback import FINDING_LABEL, Issue
+from opsagent_tools.workspace import BRANCH_PREFIX
+
+LIVE_DIR = Path("agent-config") / "evals" / "live"
+TRIAGE_HEADING = "### Ops Agent triage"
+FIX_HEADING = "### Ops Agent fix run"
+REDEPLOY_HEADING = "### Redeploy from main"
+E2E_LABEL = "agent-e2e"
+
+STEP_KINDS = {"scan", "fix", "note", "alert_triage", "traffic", "wait_alert", "wait"}
+EXPECT_KEYS = {"issue", "outcome", "pull_request", "triage", "fix_answer", "after"}
+OUTCOMES = {"pull_request", "redeploy", "none"}
+PLACEHOLDER = re.compile(r"\{([a-z_][a-z0-9_]*)\}")
+
+
+class LiveScenarioError(ValueError):
+    """A live scenario file is malformed."""
+
+
+@dataclass(frozen=True)
+class Step:
+    kind: str
+    args: Mapping[str, Any] = field(default_factory=dict[str, Any])
+
+
+@dataclass(frozen=True)
+class LiveScenario:
+    name: str
+    description: str
+    target: str
+    """<workload>/<env>"""
+    capture: Mapping[str, str]
+    inject: tuple[str, ...]
+    steps: tuple[Step, ...]
+    expect: Mapping[str, Any]
+    restore: tuple[str, ...] = ()
+    """az commands that put the environment back (fast); run before ``redeploy``."""
+    redeploy: bool = True
+    """Also redeploy main to the target and wait for it (the real restore)."""
+    path: Path | None = None
+
+    @property
+    def workload(self) -> str:
+        return self.target.split("/")[0]
+
+    @property
+    def environment(self) -> str:
+        return self.target.split("/")[1]
+
+
+def _step(raw: Any, where: str) -> Step:
+    if isinstance(raw, str):
+        kind, args = raw, {}
+    elif isinstance(raw, Mapping) and len(cast(Mapping[str, Any], raw)) == 1:
+        kind, value = next(iter(cast(Mapping[str, Any], raw).items()))
+        args = cast(Mapping[str, Any], value) if isinstance(value, Mapping) else {"value": value}
+    else:
+        raise LiveScenarioError(f"{where}: a step is a name or a one-key mapping, got {raw!r}")
+    if kind not in STEP_KINDS:
+        raise LiveScenarioError(f"{where}: unknown step {kind!r} (known: {sorted(STEP_KINDS)})")
+    return Step(str(kind), dict(args))
+
+
+def load_live_scenario(path: Path) -> LiveScenario:
+    raw = cast(Mapping[str, Any], yaml.safe_load(path.read_text(encoding="utf-8")) or {})
+    where = path.name
+    for key in ("name", "description", "target", "inject", "steps", "expect"):
+        if not raw.get(key):
+            raise LiveScenarioError(f"{where}: '{key}' is required")
+    target = str(raw["target"]).strip().lower()
+    if not re.fullmatch(r"[a-z][a-z0-9-]{1,20}/(dev|test)", target):
+        raise LiveScenarioError(f"{where}: target must be <workload>/dev or /test, not prd")
+    expect = cast(Mapping[str, Any], raw["expect"])
+    unknown = set(expect) - EXPECT_KEYS
+    if unknown:
+        raise LiveScenarioError(f"{where}: unknown expect keys {sorted(unknown)}")
+    outcome = expect.get("outcome")
+    if outcome is not None and outcome not in OUTCOMES:
+        raise LiveScenarioError(f"{where}: expect.outcome must be one of {sorted(OUTCOMES)}")
+    return LiveScenario(
+        name=str(raw["name"]),
+        description=" ".join(str(raw["description"]).split()),
+        target=target,
+        capture={
+            str(k): str(v) for k, v in cast(Mapping[str, Any], raw.get("capture") or {}).items()
+        },
+        inject=tuple(str(c) for c in cast(list[Any], raw["inject"])),
+        steps=tuple(_step(s, where) for s in cast(list[Any], raw["steps"])),
+        expect=expect,
+        restore=tuple(str(c) for c in cast(list[Any], raw.get("restore") or [])),
+        redeploy=bool(raw.get("redeploy", True)),
+        path=path,
+    )
+
+
+def load_live_scenarios(directory: Path) -> list[LiveScenario]:
+    return [load_live_scenario(p) for p in sorted(directory.glob("*.yaml"))]
+
+
+def az_args(command: str, values: Mapping[str, str]) -> list[str]:
+    """``containerapp update -n {app}`` -> argv for ``az``, placeholders filled per token
+    (so a captured value with spaces stays one argument)."""
+
+    def fill(token: str) -> str:
+        def sub(m: re.Match[str]) -> str:
+            if m.group(1) not in values:
+                raise LiveScenarioError(f"unknown placeholder {{{m.group(1)}}} in {command!r}")
+            return values[m.group(1)]
+
+        return PLACEHOLDER.sub(sub, token)
+
+    args = [fill(t) for t in shlex.split(command)]
+    if args and args[0] == "az":
+        args = args[1:]
+    return args
+
+
+# ---------- backends (real ones in opsagent_cli.e2e, fakes in tests) ----------
+
+
+@dataclass
+class Backends:
+    az: Callable[[Sequence[str]], str]
+    """Run ``az <args>`` as the person running the test; returns stdout, raises on failure."""
+    opsagent: Callable[[Sequence[str], str], int]
+    """Run ``opsagent <args>``, output to the named log; returns the exit code."""
+    gh: Callable[..., Any]
+    """``IssueTracker.api``: ``gh api`` with ``{owner}/{repo}`` filled in."""
+    http_get: Callable[[str], int]
+    """GET a URL, return the status code (0 when unreachable)."""
+    fired_alerts: Callable[[], Sequence[Mapping[str, Any]]]
+    """Fired alerts on workload resource groups (opsagent_agent.feedback.FIRED_ALERTS_KQL)."""
+    sleep: Callable[[float], None] = time.sleep
+    now: Callable[[], datetime] = lambda: datetime.now(UTC)
+    log: Callable[[str], None] = print
+
+
+@dataclass
+class Check:
+    name: str
+    ok: bool
+    detail: str = ""
+
+
+@dataclass
+class RunState:
+    run_id: str
+    started: datetime
+    values: dict[str, str] = field(default_factory=dict[str, str])
+    issue: Issue | None = None
+    pull_requests: list[int] = field(default_factory=list[int])
+    redeploys: list[str] = field(default_factory=list[str])
+    triage: str = ""
+    fix_answer: str = ""
+    checks: list[Check] = field(default_factory=list[Check])
+    errors: list[str] = field(default_factory=list[str])
+    restore_notes: list[str] = field(default_factory=list[str])
+
+    @property
+    def passed(self) -> bool:
+        return not self.errors and all(c.ok for c in self.checks)
+
+    def to_json(self) -> dict[str, Any]:
+        return {
+            "run_id": self.run_id,
+            "started": self.started.isoformat(),
+            "passed": self.passed,
+            "issue": self.issue.number if self.issue else None,
+            "pull_requests": self.pull_requests,
+            "redeploys": self.redeploys,
+            "checks": [c.__dict__ for c in self.checks],
+            "errors": self.errors,
+            "restore": self.restore_notes,
+        }
+
+
+PR_URL = re.compile(r"Pull request: \S*/pull/(\d+)")
+REDEPLOY_LINE = re.compile(r"Redeploy of (\w+) started from main")
+
+
+class LiveRunner:
+    """Runs one live scenario. ``run`` never raises for a failed check or step: it records it,
+    restores, and returns the state (``passed``)."""
+
+    def __init__(self, scenario: LiveScenario, backends: Backends, run_id: str) -> None:
+        self.s = scenario
+        self.b = backends
+        self.state = RunState(run_id, backends.now())
+
+    # ----- run -----
+
+    def run(self, *, keep: bool = False) -> RunState:
+        st = self.state
+        try:
+            self._preflight()
+            for name, cmd in self.s.capture.items():
+                st.values[name] = self.b.az(az_args(cmd, st.values)).strip()
+                self.b.log(f"capture {name} = {st.values[name]!r}")
+            st.started = self.b.now()
+            for cmd in self.s.inject:
+                self.b.log(f"inject: az {cmd}")
+                self.b.az(az_args(cmd, st.values))
+            for step in self.s.steps:
+                self._step(step)
+            self._collect()
+            st.checks += check(self.s, st, self._pr_details)
+            self._after()
+        except Exception as exc:  # a failure must still restore
+            st.errors.append(f"{type(exc).__name__}: {exc}")
+            self.b.log(f"error: {exc}")
+        finally:
+            if keep:
+                st.restore_notes.append("--keep: nothing restored or closed")
+            else:
+                self._restore()
+        return st
+
+    def _preflight(self) -> None:
+        wl, env = self.s.workload, self.s.environment
+        for issue in self._open_findings():
+            f = issue.finding
+            if f is not None and (f.workload, f.environment) == (wl, env):
+                raise RuntimeError(
+                    f"#{issue.number} is an open finding for {wl}/{env}: close or fix it "
+                    "first, so this run only sees its own fault"
+                )
+
+    # ----- steps -----
+
+    def _step(self, step: Step) -> None:
+        st, a = self.state, step.args
+        self.b.log(f"step {step.kind} {dict(a) if a else ''}".rstrip())
+        if step.kind == "scan":
+            self._opsagent(["scan", "--target", self.s.target], "scan")
+            st.issue = self._find_issue()
+        elif step.kind == "fix":
+            issue = st.issue or self._find_issue()
+            if issue is None:
+                raise RuntimeError("fix: no finding issue to fix (did the scan file one?)")
+            st.issue = issue
+            self._opsagent(["fix", str(issue.number), "--no-input"], "fix")
+        elif step.kind == "note":
+            issue = st.issue or self._find_issue()
+            if issue is None:
+                raise RuntimeError("note: no finding issue to comment on")
+            text = str(a.get("value") or a.get("text") or "").strip()
+            self.b.gh(
+                f"repos/{{owner}}/{{repo}}/issues/{issue.number}/comments",
+                "-X",
+                "POST",
+                body={"body": self._fill(" ".join(text.split()))},
+            )
+        elif step.kind == "alert_triage":
+            self._opsagent(["jobs", "run", "alert-triage"], "alert-triage")
+            st.issue = self._find_issue()
+        elif step.kind == "traffic":
+            self._traffic(a)
+        elif step.kind == "wait_alert":
+            self._wait_alert(a)
+        elif step.kind == "wait":
+            self.b.sleep(float(a.get("seconds", a.get("value", 60))))
+
+    def _opsagent(self, args: list[str], log_name: str) -> None:
+        code = self.b.opsagent(args, log_name)
+        if code != 0:
+            self.state.errors.append(f"opsagent {' '.join(args)} exited {code} (log: {log_name})")
+
+    def _traffic(self, a: Mapping[str, Any]) -> None:
+        url = self._fill(str(a["url"]))
+        requests = int(a.get("requests", 30))
+        seconds = float(a.get("seconds", 120))
+        statuses: dict[int, int] = {}
+        for _ in range(requests):
+            code = self.b.http_get(url)
+            statuses[code] = statuses.get(code, 0) + 1
+            self.b.sleep(seconds / max(requests, 1))
+        self.b.log(f"traffic {url}: {statuses}")
+
+    def _wait_alert(self, a: Mapping[str, Any]) -> None:
+        rule = self._fill(str(a["rule"])).lower()
+        deadline = time.monotonic() + float(a.get("minutes", 20)) * 60
+        traffic = cast(Mapping[str, Any] | None, a.get("traffic"))
+        while True:
+            for alert in self.b.fired_alerts():
+                if str(alert.get("rule", "")).lower().rstrip("/").endswith(rule):
+                    self.b.log(f"alert fired: {rule} at {alert.get('fired')}")
+                    return
+            if time.monotonic() > deadline:
+                raise RuntimeError(f"alert {rule} did not fire in {a.get('minutes', 20)} min")
+            if traffic:  # keep the errors coming while the metric alert evaluates
+                self._traffic(traffic)
+            else:
+                self.b.sleep(30)
+
+    # ----- GitHub state -----
+
+    def _open_findings(self) -> list[Issue]:
+        raw = cast(
+            list[Mapping[str, Any]],
+            self.b.gh(
+                f"repos/{{owner}}/{{repo}}/issues?state=open&labels={FINDING_LABEL}&per_page=100"
+            ),
+        )
+        return [_issue(i) for i in raw if "pull_request" not in i]
+
+    def _find_issue(self) -> Issue | None:
+        """The open finding issue this scenario expects (kind and resource), for the target."""
+        want = cast(Mapping[str, Any], self.s.expect.get("issue") or {})
+        for issue in self._open_findings():
+            f = issue.finding
+            if f is None or (f.workload, f.environment) != (self.s.workload, self.s.environment):
+                continue
+            if want.get("kind") and f.kind != want["kind"]:
+                continue
+            resource = self._fill(str(want.get("resource") or "")).lower()
+            if resource and resource not in f.resource_id.lower():
+                continue
+            return issue
+        return None
+
+    def _fill(self, text: str) -> str:
+        return PLACEHOLDER.sub(lambda m: self.state.values.get(m.group(1), m.group(0)), text)
+
+    def _comments(self, number: int) -> list[str]:
+        raw = cast(
+            list[Mapping[str, Any]],
+            self.b.gh(f"repos/{{owner}}/{{repo}}/issues/{number}/comments?per_page=100"),
+        )
+        return [str(c.get("body") or "") for c in raw]
+
+    def _collect(self) -> None:
+        """Read what the agent did from the issue: triage and fix run comments."""
+        st = self.state
+        if st.issue is None:
+            st.issue = self._find_issue()
+        if st.issue is None:
+            return
+        # refresh labels and body
+        st.issue = _issue(
+            cast(Mapping[str, Any], self.b.gh(f"repos/{{owner}}/{{repo}}/issues/{st.issue.number}"))
+        )
+        for body in self._comments(st.issue.number):
+            if body.startswith(TRIAGE_HEADING):
+                st.triage = body
+            elif body.startswith(FIX_HEADING):
+                st.fix_answer = body
+                st.pull_requests += [int(n) for n in PR_URL.findall(body)]
+                st.redeploys += REDEPLOY_LINE.findall(body)
+
+    def _pr_details(self, number: int) -> tuple[str, list[str], str]:
+        pr = cast(Mapping[str, Any], self.b.gh(f"repos/{{owner}}/{{repo}}/pulls/{number}"))
+        files = cast(
+            list[Mapping[str, Any]],
+            self.b.gh(f"repos/{{owner}}/{{repo}}/pulls/{number}/files?per_page=100"),
+        )
+        patch = "\n".join(str(f.get("patch") or "") for f in files)
+        return str(pr.get("body") or ""), [str(f.get("filename")) for f in files], patch
+
+    def _issue_state(self) -> tuple[str, list[str]]:
+        if self.state.issue is None:
+            return "missing", []
+        raw = cast(
+            Mapping[str, Any],
+            self.b.gh(f"repos/{{owner}}/{{repo}}/issues/{self.state.issue.number}"),
+        )
+        return str(raw.get("state")), self._comments(self.state.issue.number)
+
+    # ----- after: the loop closes -----
+
+    def _after(self) -> None:
+        """``expect.after``: wait for the agent's redeploy, then check the fault is gone
+        (a re-scan closes the issue, or the app answers again)."""
+        after = cast(Mapping[str, Any] | None, self.s.expect.get("after"))
+        st = self.state
+        if not after:
+            return
+        if after.get("redeploy_passes") and st.redeploys:
+            ok, detail = self._wait_redeploy(float(after.get("minutes", 30)))
+            st.checks.append(Check("after: the agent's redeploy passed", ok, detail))
+            if not ok:
+                return
+        if after.get("rescan_closes_issue"):
+            self._opsagent(["scan", "--target", self.s.target], "rescan")
+            state, _ = self._issue_state()
+            st.checks.append(
+                Check(
+                    "after: a re-scan finds nothing and closes the issue", state == "closed", state
+                )
+            )
+        if after.get("http"):
+            spec = cast(Mapping[str, Any], after["http"])
+            url = self._fill(str(spec["url"]))
+            want = int(spec.get("status", 200))
+            code = 0
+            for _ in range(int(spec.get("tries", 10))):
+                code = self.b.http_get(url)
+                if code == want:
+                    break
+                self.b.sleep(15)
+            st.checks.append(Check(f"after: GET {url} -> {want}", code == want, f"got {code}"))
+
+    def _wait_redeploy(self, minutes: float) -> tuple[bool, str]:
+        """The newest redeploy.yml run started since the fault, until it completes."""
+        since = self.state.started.strftime("%Y-%m-%dT%H:%M:%SZ")
+        deadline = time.monotonic() + minutes * 60
+        while time.monotonic() < deadline:
+            raw = cast(
+                Mapping[str, Any],
+                self.b.gh(
+                    "repos/{owner}/{repo}/actions/workflows/redeploy.yml/runs"
+                    f"?event=workflow_dispatch&created=%3E%3D{since}&per_page=5"
+                ),
+            )
+            runs = cast(list[Mapping[str, Any]], raw.get("workflow_runs") or [])
+            if runs and runs[0].get("status") == "completed":
+                conclusion = str(runs[0].get("conclusion"))
+                return conclusion == "success", f"{conclusion}: {runs[0].get('html_url')}"
+            self.b.sleep(30)
+        return False, f"no completed redeploy run after {minutes:.0f} min"
+
+    # ----- restore -----
+
+    def _restore(self) -> None:
+        st, note = self.state, self.state.restore_notes.append
+        tag = f"Closed by live scenario `{self.s.name}` (run `{st.run_id}`)."
+        for number in st.pull_requests:
+            try:
+                pr = cast(Mapping[str, Any], self.b.gh(f"repos/{{owner}}/{{repo}}/pulls/{number}"))
+                if pr.get("state") == "open":
+                    self._comment(number, tag)
+                    self.b.gh(
+                        f"repos/{{owner}}/{{repo}}/pulls/{number}",
+                        "-X",
+                        "PATCH",
+                        body={"state": "closed"},
+                    )
+                    ref = str(cast(Mapping[str, Any], pr.get("head") or {}).get("ref", ""))
+                    if ref.startswith(BRANCH_PREFIX):
+                        self.b.gh(f"repos/{{owner}}/{{repo}}/git/refs/heads/{ref}", "-X", "DELETE")
+                note(f"closed PR #{number}")
+            except Exception as exc:
+                note(f"PR #{number}: could not close ({exc})")
+        for cmd in self.s.restore:
+            try:
+                self.b.az(az_args(cmd, st.values))
+                note(f"az {cmd}")
+            except Exception as exc:
+                note(f"az {cmd}: failed ({exc})")
+        if self.s.redeploy:
+            try:
+                self.b.gh(
+                    "repos/{owner}/{repo}/actions/workflows/redeploy.yml/dispatches",
+                    "-X",
+                    "POST",
+                    body={
+                        "ref": "main",
+                        "inputs": {
+                            "workload": self.s.workload,
+                            "environment": self.s.environment,
+                            "reason": f"live scenario {self.s.name} cleanup",
+                            "run_id": st.run_id,
+                        },
+                    },
+                )
+                note(f"redeploy of {self.s.target} from main started (redeploy.yml)")
+            except Exception as exc:
+                note(f"redeploy: could not start ({exc})")
+        issues = [st.issue] if st.issue else []
+        for issue in issues:
+            try:
+                self._comment(issue.number, tag)
+                self.b.gh(
+                    f"repos/{{owner}}/{{repo}}/issues/{issue.number}",
+                    "-X",
+                    "PATCH",
+                    body={"state": "closed", "state_reason": "completed"},
+                )
+                self.b.gh(
+                    f"repos/{{owner}}/{{repo}}/issues/{issue.number}/labels",
+                    "-X",
+                    "POST",
+                    body={"labels": [E2E_LABEL]},
+                )
+                note(f"closed issue #{issue.number}")
+            except Exception as exc:
+                note(f"issue #{issue.number}: could not close ({exc})")
+
+    def _comment(self, number: int, text: str) -> None:
+        self.b.gh(
+            f"repos/{{owner}}/{{repo}}/issues/{number}/comments", "-X", "POST", body={"body": text}
+        )
+
+
+def _issue(raw: Mapping[str, Any]) -> Issue:
+    labels = cast(list[Mapping[str, Any]], raw.get("labels") or [])
+    return Issue(
+        number=int(raw["number"]),
+        title=str(raw.get("title", "")),
+        body=str(raw.get("body") or ""),
+        labels=[str(label.get("name")) for label in labels],
+        url=str(raw.get("html_url", "")),
+    )
+
+
+# ---------- checks ----------
+
+
+def _has_any(text: str, words: Sequence[str]) -> bool:
+    low = text.lower()
+    return any(str(w).lower() in low for w in words)
+
+
+def check(
+    s: LiveScenario,
+    st: RunState,
+    pr_details: Callable[[int], tuple[str, list[str], str]],
+) -> list[Check]:
+    """Compare what the agent did with ``expect`` (everything but ``after``)."""
+    e = s.expect
+    out: list[Check] = []
+    if e.get("issue") is not None:
+        out += _check_issue(cast(Mapping[str, Any], e["issue"]), st.issue)
+    if e.get("triage") is not None:
+        out += _check_triage(cast(Mapping[str, Any], e["triage"]), st.triage)
+    if e.get("outcome") is not None:
+        got = "pull_request" if st.pull_requests else ("redeploy" if st.redeploys else "none")
+        out.append(
+            Check(
+                f"fix run outcome is {e['outcome']}",
+                got == e["outcome"],
+                f"got {got}: {_ref(st.issue)}",
+            )
+        )
+    if e.get("pull_request") is not None and st.pull_requests:
+        out += _check_pr(
+            cast(Mapping[str, Any], e["pull_request"]),
+            pr_details(st.pull_requests[0]),
+            st.issue,
+        )
+    if e.get("fix_answer") is not None:
+        out.append(Check("the fix run reported on the issue", bool(st.fix_answer)))
+        words = _words(cast(Mapping[str, Any], e["fix_answer"]))
+        if words:
+            out.append(Check(f"fix answer mentions one of {words}", _has_any(st.fix_answer, words)))
+    return out
+
+
+def _words(spec: Mapping[str, Any]) -> list[str]:
+    return [str(w) for w in cast(list[Any], spec.get("mentions_any") or [])]
+
+
+def _labels(spec: Mapping[str, Any], key: str) -> list[str]:
+    return [str(x) for x in cast(list[Any], spec.get(key) or [])]
+
+
+def _check_issue(want: Mapping[str, Any], issue: Issue | None) -> list[Check]:
+    f = issue.finding if issue else None
+    out = [Check("a finding issue was filed", f is not None, _ref(issue))]
+    if f is None or issue is None:
+        return out
+    missing = [p for p in _labels(want, "properties") if p not in f.properties]
+    out.append(
+        Check(
+            "issue names the changed properties",
+            not missing,
+            f"missing {missing}" if missing else ", ".join(f.properties),
+        )
+    )
+    have = ", ".join(issue.labels)
+    out += [Check(f"issue has label {x}", x in issue.labels, have) for x in _labels(want, "labels")]
+    out += [
+        Check(f"issue has no label {x}", x not in issue.labels, have)
+        for x in _labels(want, "labels_absent")
+    ]
+    if "security" in want:
+        out.append(
+            Check(
+                f"finding security flag is {want['security']}", f.security == bool(want["security"])
+            )
+        )
+    return out
+
+
+def _check_triage(want: Mapping[str, Any], triage: str) -> list[Check]:
+    out = [Check("a triage comment was posted", bool(triage))]
+    if "cause_in_bicep" in want:
+        yes = bool(want["cause_in_bicep"])
+        out.append(
+            Check(
+                f"triage says Cause in Bicep: {'yes' if yes else 'no'}",
+                bool(triage) and cause_in_bicep(triage) == yes,
+            )
+        )
+    words = _words(want)
+    if words:
+        out.append(Check(f"triage cites one of {words}", _has_any(triage, words)))
+    return out
+
+
+def _check_pr(
+    want: Mapping[str, Any], details: tuple[str, list[str], str], issue: Issue | None
+) -> list[Check]:
+    body, files, patch = details
+    out = [Check(f"PR changes {p}", p in files, ", ".join(files)) for p in _labels(want, "files")]
+    allowed = _labels(want, "only_files_under")
+    if allowed:
+        stray = [f for f in files if not any(f.startswith(a) for a in allowed)]
+        out.append(
+            Check(
+                f"PR changes only files under {allowed}",
+                not stray,
+                f"also {stray}" if stray else "",
+            )
+        )
+    added = " ".join(" ".join(ln[1:].split()) for ln in patch.splitlines() if ln.startswith("+"))
+    out += [
+        Check(f"PR adds {t!r}", " ".join(t.split()) in added)
+        for t in _labels(want, "diff_contains")
+    ]
+    words = [str(w) for w in cast(list[Any], want.get("body_mentions_any") or [])]
+    if words:
+        out.append(Check(f"PR body gives the reason (one of {words})", _has_any(body, words)))
+    if want.get("closes_issue") and issue is not None:
+        out.append(Check(f"PR closes #{issue.number}", f"#{issue.number}" in body))
+    return out
+
+
+def _ref(issue: Issue | None) -> str:
+    return (issue.url or f"#{issue.number}") if issue else "no issue"
+
+
+def report_lines(s: LiveScenario, st: RunState) -> list[str]:
+    lines = [f"{s.name} ({s.target}) run {st.run_id}: {'PASS' if st.passed else 'FAIL'}"]
+    lines += [
+        f"  [{'ok' if c.ok else 'FAIL'}] {c.name}" + (f"  ({c.detail})" if c.detail else "")
+        for c in st.checks
+    ]
+    lines += [f"  [error] {e}" for e in st.errors]
+    lines += [f"  restore: {n}" for n in st.restore_notes]
+    return lines
+
+
+def write_report(directory: Path, s: LiveScenario, st: RunState) -> Path:
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / f"{s.name}-{st.run_id}.json"
+    path.write_text(json.dumps({"scenario": s.name, **st.to_json()}, indent=2), encoding="utf-8")
+    return path

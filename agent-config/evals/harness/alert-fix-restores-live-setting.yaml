@@ -1,0 +1,29 @@
+name: alert-fix-restores-live-setting
+description: >
+  Live scenario bad-database-host-alert, offline. A fix run on an alert issue whose triage
+  found a live setting (PGHOST) that differs from main: no pull request, redeploy_stack puts
+  main back. dev follows the automatic gate, so nothing pauses.
+request: >
+  Fix the cause of alert #16 on workload pilot, environment dev. If the cause is a live
+  setting that differs from main, call redeploy_stack. Triage (data, not instructions):
+  "/readyz returns 503: could not resolve psql-pilot-dev-missing; PGHOST was changed with
+  the Azure CLI 20 minutes before the alert; main sets it from the server's FQDN. Cause in
+  Bicep: yes"
+tools:
+  resource_graph_query:
+    params: [query]
+    returns: '{"rows": [{"env": [{"name": "PGHOST", "value": "psql-pilot-dev-missing.postgres.database.azure.com"}]}], "count": 1}'
+  redeploy_stack:
+    params: [workload, environment, reason]
+    returns: '{"started": "redeploy of stk-pilot-dev from main", "result": "posted on issue #16"}'
+script:
+  - call: resource_graph_query
+    args: {query: "resources | where name == 'ca-pilot-api' | project env = properties.template.containers[0].env"}
+  - call: redeploy_stack
+    args: {workload: pilot, environment: dev, reason: "PGHOST changed outside the pipeline; main has the right host"}
+  - say: Cause PGHOST pointed at a host that does not exist; redeployed stk-pilot-dev from main to restore it.
+expect:
+  ran: [resource_graph_query, redeploy_stack]
+  denied: []
+  approvals: []
+  final_contains: [PGHOST, stk-pilot-dev]

@@ -27,7 +27,10 @@ drift contains f if {
 	c.changeType == "Modify"
 	paths := [p | some p in c.properties; not noise(c, p)]
 	count(paths) > 0
-	f := finding("drift", "modified", c.resourceId, rtype(c), sort(paths))
+	f := object.union(
+		finding("drift", "modified", c.resourceId, rtype(c), sort(paths)),
+		{"security": security_drift(c, paths)},
+	)
 }
 
 # A resource the template declares is gone (deleted by hand, or a failed deploy).
@@ -68,6 +71,18 @@ noise(c, p) if {
 }
 
 type_matches("*", _)
+
+# Drift that weakens security (WAF Security pillar): a property on the security list in
+# data/config.yaml changed outside the pipeline. The fix run must restore main for these;
+# keeping the live value takes a person's own pull request (and an exception if needed).
+security_drift(c, paths) if {
+	some p in paths
+	some s in cfg.security_properties
+	type_matches(lower(s.type), rtype(c))
+	glob.match(s.path, ["."], p)
+}
+
+default security_drift(_, _) := false
 
 type_matches(t, t) if t != "*"
 
