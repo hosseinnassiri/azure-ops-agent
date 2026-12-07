@@ -1,6 +1,7 @@
 """Wires the local-first agent: Foundry models, OPA middleware, Postgres checkpointer and
 store, the estate graph (Neo4j), read-only Azure tools and tracing. A change run (M3) adds a
-Git worktree, its Docker code sandbox as the filesystem backend, skills and the change tools.
+Git worktree, its Docker code sandbox as the filesystem backend, skills, the change tools and
+the Bicep MCP server running in that sandbox.
 
 Pieces that are not configured yet are left out with a note, so the agent still starts
 (for example before stk-opsagent exists there is no Log Analytics workspace).
@@ -37,10 +38,13 @@ from opsagent_tools import (
     ChangeContext,
     ChangeWorkspace,
     DockerSandbox,
+    McpError,
     SandboxSpec,
     make_azure_tools,
+    make_bicep_mcp_tools,
     make_change_tools,
     make_graph_tools,
+    sandbox_bicep_mcp,
     teardown_sandbox,
 )
 
@@ -183,6 +187,25 @@ def _azure_tools(settings: Settings, notes: list[str]) -> list[BaseTool]:
     return make_azure_tools(rg.query, logs)
 
 
+def _bicep_mcp_tools(
+    settings: Settings, change: ChangeSession, stack: ExitStack, notes: list[str]
+) -> list[BaseTool]:
+    """The Bicep MCP server in the run's sandbox. A run goes on without it (bicep_validate
+    still checks every change), e.g. with a sandbox image built before it was added."""
+    if not settings.bicep_mcp:
+        notes.append("Bicep MCP server off: OPSAGENT_BICEP_MCP is false")
+        return []
+    client = sandbox_bicep_mcp(change.sandbox.spec.container, change.sandbox.spec.docker)
+    try:
+        client.start()
+    except McpError as exc:
+        log.warning("%s", exc)
+        notes.append("Bicep MCP server off: it did not start (rebuild the sandbox image)")
+        return []
+    stack.callback(client.stop)
+    return make_bicep_mcp_tools(client)
+
+
 @contextmanager
 def open_runtime(
     settings: Settings, repo_root: Path | None = None, change: ChangeSession | None = None
@@ -199,6 +222,7 @@ def open_runtime(
         if change is not None:
             sandbox = change.sandbox
             tools += make_change_tools(lambda cmd, t: sandbox.execute(cmd, timeout=t), change.ctx)
+            tools += _bicep_mcp_tools(settings, change, stack, notes)
         else:
             notes.append("read-only run: no sandbox or change tools (use opsagent change)")
         config = load_agent_config(root / settings.agent_config_dir)

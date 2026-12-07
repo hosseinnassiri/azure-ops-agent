@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Bicep MCP server (NuGet Azure.Bicep.McpServer) on stdio. The agent starts it per change run
+# with `docker exec -i <container> /opt/opsagent/bin/bicep-mcp` (opsagent_tools.bicep_mcp).
+# Nothing may be written to stdout here: it carries the MCP protocol.
+set -euo pipefail
+exec dotnet /opt/bicep-mcp/Azure.Bicep.McpServer.dll "$@"

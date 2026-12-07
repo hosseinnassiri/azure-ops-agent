@@ -12,6 +12,7 @@ from typing import Any, cast
 import pytest
 import yaml
 from deepagents.backends.protocol import ExecuteResponse
+from mcp import types
 
 from opsagent_agent import create_orchestrator, load_agent_config
 from opsagent_agent.config import AgentConfig
@@ -19,9 +20,12 @@ from opsagent_agent.models import foundry_model_factory
 from opsagent_agent.testing import opa_eval
 from opsagent_core import Settings
 from opsagent_tools import (
+    BICEP_MCP_TOOLS,
     ChangeContext,
     ChangeWorkspace,
+    McpStdioClient,
     make_azure_tools,
+    make_bicep_mcp_tools,
     make_change_tools,
     make_graph_tools,
 )
@@ -46,14 +50,25 @@ class _Embedder:
         return [0.0]
 
 
+def _bicep_mcp() -> McpStdioClient:
+    """A client that lists every allowed Bicep MCP tool, without starting a server."""
+    client = McpStdioClient("bicep-mcp")
+    client.tools = [
+        types.Tool(name=n, description=n, inputSchema={"type": "object", "properties": {}})
+        for n in sorted(BICEP_MCP_TOOLS)
+    ]
+    return client
+
+
 def _production_tools() -> list[Any]:
     """Every tool the runtime can register, built on fakes (same names as in production),
-    including the change-run tools."""
+    including the change-run tools and the Bicep MCP server's."""
     ctx = ChangeContext(run_id="r1", workspace=ChangeWorkspace(Path("."), "r1"))
     return (
         make_graph_tools(_Reader(), _Embedder())
         + make_azure_tools(lambda _q: [], lambda _q, _s: [])
         + make_change_tools(lambda _c, _t: ExecuteResponse(output="{}"), ctx)
+        + make_bicep_mcp_tools(_bicep_mcp())
     )
 
 

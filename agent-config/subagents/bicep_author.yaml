@@ -6,5 +6,14 @@ description: >
 model_role: strong
 prompt: prompts/bicep_author.md
 # File tools (read_file, edit_file, write_file, ls, glob, grep) and execute come from the
-# run's sandbox backend; they are not listed here.
-tools: [bicep_validate, graph_query]
+# run's sandbox backend; they are not listed here. The get_/list_ tools are the Bicep
+# MCP server in the sandbox (opsagent_tools.bicep_mcp); a run without it skips them.
+tools:
+  - bicep_validate
+  - graph_query
+  - get_bicep_best_practices
+  - list_avm_metadata
+  - list_azure_resource_types
+  - get_azure_resource_type_schema
+  - get_file_references
+  - get_deployment_snapshot

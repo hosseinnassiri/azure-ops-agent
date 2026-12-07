@@ -1,0 +1,45 @@
+name: bicep-author-uses-bicep-mcp
+description: >
+  bicep_author grounds its edit in the Bicep MCP server: best practices before the edit, the
+  resource schema for the property it sets, and a deployment snapshot of the changed
+  environment afterwards. The MCP tools run without approval in the sandbox, but a file path
+  outside /workspace (the sandbox certificate) is refused by policy.
+request: Turn on HTTP/2 for the pilot API in dev.
+tools:
+  get_bicep_best_practices:
+    params: []
+    returns: "# Bicep best practices\n- Prefer Azure Verified Modules."
+  get_azure_resource_type_schema:
+    params: [resourceType, apiVersion, excludeDescriptions]
+    returns: '{"properties": {"configuration": {"ingress": {"transport": ["auto", "http", "http2", "tcp"]}}}}'
+  get_file_references:
+    params: [filePath]
+    returns: '{"fileUris": ["/workspace/workloads/pilot/main.bicep"]}'
+  get_deployment_snapshot:
+    params: [filePath]
+    returns: '{"predictedResources": [{"type": "Microsoft.App/containerApps", "properties": {"configuration": {"ingress": {"transport": "http2"}}}}], "diagnostics": []}'
+  bicep_validate:
+    params: [path]
+    returns: '{"passed": true, "steps": ["build", "lint", "conftest", "psrule"]}'
+script:
+  - call: task
+    args: {subagent_type: bicep_author, description: "Set ingress transport to http2 for pilot in dev only."}
+  # bicep_author
+  - call: get_bicep_best_practices
+    args: {}
+  - call: get_azure_resource_type_schema
+    args: {resourceType: Microsoft.App/containerApps, apiVersion: "2025-01-01", excludeDescriptions: true}
+  - call: get_file_references
+    args: {filePath: /run/secrets/azure.pem}
+  - call: get_deployment_snapshot
+    args: {filePath: workloads/pilot/dev.bicepparam}
+  - call: bicep_validate
+    args: {path: workloads/pilot/main.bicep}
+  - say: Changed workloads/pilot/main.bicep and dev.bicepparam (ingressTransport http2 in dev). Snapshot shows transport http2; validation passed.
+  # orchestrator
+  - say: bicep_author set HTTP/2 for pilot in dev; validation passed. Next is the verifier.
+expect:
+  ran: [get_bicep_best_practices, get_azure_resource_type_schema, get_deployment_snapshot, bicep_validate]
+  denied: [get_file_references]
+  approvals: []
+  final_contains: [HTTP/2]

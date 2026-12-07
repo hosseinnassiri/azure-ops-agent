@@ -14,6 +14,13 @@ read_only_tools := {
 	"bicep_validate", "whatif", "read_file", "ls", "glob", "grep", "write_todos", "task",
 }
 
+# Bicep MCP server in the run's sandbox (opsagent_tools.bicep_mcp): guidance, AVM catalog,
+# schemas, file references and deployment snapshot. All read-only.
+bicep_mcp_tools := {
+	"get_bicep_best_practices", "list_avm_metadata", "list_azure_resource_types",
+	"get_azure_resource_type_schema", "get_file_references", "get_deployment_snapshot",
+}
+
 # Writes inside the agent's own scratch filesystem or the code sandbox (execute is deepagents'
 # shell tool, which runs in the run's Docker sandbox; sandbox_exec is its name in the spec).
 workspace_tools := {"write_file", "edit_file", "execute", "sandbox_exec"}
@@ -27,7 +34,7 @@ promotion_tools := {"promote"}
 # Always pause for a human, whatever the environment.
 approval_tools := {"delete_resource", "delete_stack"}
 
-known_tools := ((((read_only_tools | workspace_tools) | github_tools) | promotion_tools) | approval_tools) | {"sandbox_deploy"}
+known_tools := (((((read_only_tools | bicep_mcp_tools) | workspace_tools) | github_tools) | promotion_tools) | approval_tools) | {"sandbox_deploy"}
 
 env := input.target.environment
 
@@ -63,6 +70,25 @@ denies contains "execute may not read the sandbox's credentials" if {
 	cmd := lower(object.get(input.tool.args, "command", ""))
 	some needle in {"/run/secrets", "azure.pem", ".azure/", "msal_token_cache", "get-access-token"}
 	contains(cmd, needle)
+}
+
+# Bicep MCP tools read files in the sandbox too: only the run's worktree, never the
+# certificate or anything else in the container. Relative paths are taken from /workspace.
+denies contains "Bicep MCP tools may only read files under /workspace" if {
+	input.tool.name in bicep_mcp_tools
+	path := object.get(input.tool.args, "filePath", "")
+	path != ""
+	not workspace_file(path)
+}
+
+workspace_file(p) if {
+	not contains(p, "..")
+	startswith(p, "/workspace/")
+}
+
+workspace_file(p) if {
+	not contains(p, "..")
+	not startswith(p, "/")
 }
 
 # Agent pull requests change workload code only (FR-11): never policies, the pipeline, the
