@@ -249,7 +249,12 @@ def arg_policy_states(query: Callable[[str], list[dict[str, Any]]]) -> PolicySta
         safe = [g.lower() for g in groups if re.fullmatch(r"[a-z0-9-]+", g.lower())]
         if not safe:
             return []
-        filt = " or ".join(f"tolower(rid) contains '/resourcegroups/{g}/'" for g in safe)
+        # The group's resources, and the group itself (required tags are checked on it).
+        filt = " or ".join(
+            f"tolower(rid) contains '/resourcegroups/{g}/' "
+            f"or tolower(rid) endswith '/resourcegroups/{g}'"
+            for g in safe
+        )
         return query(POLICY_STATES_KQL.format(filter=filt))
 
     return states
