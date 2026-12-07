@@ -23,7 +23,7 @@ The POC proves three things inside one Azure subscription, where resource groups
 | CLI and local web chat, schedules while your machine is on, Azure Monitor alerts queued in Service Bus | Teams bot, private-only access |
 | Local first: the agent, Postgres, Neo4j CE and Langfuse run on your machine in Docker Compose. Azure holds the targets, the sandbox, Foundry, Key Vault and a Service Bus queue for alerts | Hosting the harness in Azure (next step after the POC), AKS, self-hosted LangSmith |
 
-Region: Canada Central. Pilot workload: **pilot** (named pilot until 2026-12-06), a reference API on Container Apps with PostgreSQL Flexible Server (Burstable B1ms, Entra ID auth only, dev only to save credit) and Key Vault, on public endpoints with Entra ID auth. Azure SQL was the first choice, but the POC subscription cannot create it in Canada Central. In the POC it gets a prd environment as well, so promotion is exercised end to end. The agent then vends a second, smaller workload from a plain-language request, to show vending works for something it has not seen before.
+Region: Canada Central. Pilot workload: **pilot** (named refapi until 2026-12-06), a reference API on Container Apps with PostgreSQL Flexible Server (Burstable B1ms, Entra ID auth only, dev only to save credit) and Key Vault, on public endpoints with Entra ID auth. Azure SQL was the first choice, but the POC subscription cannot create it in Canada Central. In the POC it gets a prd environment as well, so promotion is exercised end to end. The agent then vends a second, smaller workload from a plain-language request, to show vending works for something it has not seen before.
 
 ### Single-subscription layout and access
 
