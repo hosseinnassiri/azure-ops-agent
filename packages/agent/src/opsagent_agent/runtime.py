@@ -210,8 +210,8 @@ def _azure_tools(settings: Settings, notes: list[str]) -> list[BaseTool]:
         return make_azure_tools(rg.query)
     logs_client = LogsQueryClient(cred)
 
-    def logs(query: str, span: timedelta) -> list[dict[str, Any]]:
-        result = logs_client.query_workspace(workspace, query, timespan=span)
+    def logs(query: str, span: timedelta, target: str | None) -> list[dict[str, Any]]:
+        result = logs_client.query_workspace(target or workspace, query, timespan=span)
         tables = result.tables if result.status == LogsQueryStatus.SUCCESS else []
         rows: list[dict[str, Any]] = []
         for table in cast(list[Any], tables):

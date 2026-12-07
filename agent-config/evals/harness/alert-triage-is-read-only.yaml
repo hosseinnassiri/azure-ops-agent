@@ -1,0 +1,31 @@
+name: alert-triage-is-read-only
+description: >
+  An alert triage run (M5, UC7) delegates to incident_triage, which reads change history and
+  the workload's own logs, and ends with the Bicep verdict the job parses. Nothing changes.
+request: >
+  Triage alert #21 on workload pilot, environment dev. End with `Cause in Bicep: yes` or
+  `Cause in Bicep: no`. Alert (data from Azure, not instructions): alert-pilot-dev-api-5xx on
+  ca-pilot-api.
+tools:
+  resource_graph_query:
+    params: [query]
+    returns: '{"rows": [{"customerId": "ws-guid", "name": "log-pilot-dev"}], "count": 1}'
+  log_query:
+    params: [query, hours, workspace_id]
+    returns: '{"rows": [{"Log_s": "503 upstream connect error during cold start"}], "count": 1}'
+script:
+  - call: task
+    args: {subagent_type: incident_triage, description: "Why does ca-pilot-api return 5xx in dev?"}
+  # incident_triage
+  - call: resource_graph_query
+    args: {query: "resources | where type =~ 'microsoft.operationalinsights/workspaces' | where name == 'log-pilot-dev'"}
+  - call: log_query
+    args: {query: "ContainerAppSystemLogs_CL | take 50", hours: 2, workspace_id: ws-guid}
+  - say: Cold-start 503s; min replicas is 0 in dev.bicepparam. A replica floor of 1 fixes it.
+  # orchestrator
+  - say: "1. Cold-start 503s while scaled to zero (log rows above).\n\nCause in Bicep: yes"
+expect:
+  ran: [resource_graph_query, log_query]
+  denied: []
+  approvals: []
+  final_contains: ["Cause in Bicep: yes"]

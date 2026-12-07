@@ -15,11 +15,14 @@ from opsagent_agent.feedback import (
     ScanTarget,
     arg_policy_states,
     arg_resource_groups,
+    cause_in_bicep,
     discover_targets,
+    fired_alerts,
     pick_fixes,
     run_scan,
     sandbox_findings,
     sandbox_whatif,
+    triage_request,
 )
 from opsagent_tools.feedback import Finding, Issue, flatten_whatif, issue_body
 
@@ -252,3 +255,43 @@ def test_real_policy_on_a_real_shaped_whatif() -> None:
     [finding] = json.loads(proc.stdout)["result"][0]["expressions"][0]["value"]
     assert finding["properties"] == ["tags.owner"]
     assert finding["auto_fix"] is True
+
+
+def test_fired_alerts_and_triage_request() -> None:
+    queries: list[str] = []
+    rows = [
+        {
+            "id": "a1",
+            "rule": "/x/metricAlerts/alert-pilot-dev-api-5xx",
+            "target": CA,
+            "resourceGroup": "rg-pilot-dev",
+            "severity": "Sev2",
+        },
+        {"id": "a2", "rule": "r", "target": "t", "resourceGroup": "rg-other"},
+    ]
+
+    def query(kql: str) -> list[dict[str, Any]]:
+        queries.append(kql)
+        return rows
+
+    [f] = fired_alerts(query)
+    assert "alertsmanagementresources" in queries[0]
+    text = triage_request(Issue(5, "t", issue_body(f, "r"), []))
+    assert "incident_triage" in text
+    assert "log-pilot-dev" in text
+    assert "Cause in Bicep: yes" in text
+    with pytest.raises(ValueError, match="no Ops Agent finding"):
+        triage_request(Issue(6, "t", "", []))
+
+
+@pytest.mark.parametrize(
+    ("answer", "expected"),
+    [
+        ("1. cold starts\n\nCause in Bicep: yes", True),
+        ("x\nCause in Bicep: `yes`\n\ntrace: https://lf/t", True),
+        ("Cause in Bicep: yes was considered\n...\nCause in Bicep: no", False),
+        ("no verdict", False),
+    ],
+)
+def test_cause_in_bicep(answer: str, expected: bool) -> None:
+    assert cause_in_bicep(answer) is expected

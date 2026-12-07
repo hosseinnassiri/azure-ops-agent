@@ -100,7 +100,7 @@ These targets are my proposal. Adjust them before work starts.
 
 - FR-17: The nightly drift job runs what-if for every workload stack (read-only). It classifies changes as drift, expected noise or unknown, and files one GitHub issue per finding, deduplicated by a fingerprint. For finding classes the agent may fix (set in policies/data/config.yaml), it starts a fix run through the change flow.
 - FR-18: The compliance job lists non-compliant resources from Azure Policy and OPA, then files issues and starts fix runs the same way.
-- FR-19: An Azure Monitor action group posts to the agent's webhook. The agent opens or updates a GitHub issue, posts a triage comment, and opens a fix PR when the cause is in Bicep it owns.
+- FR-19: Fired Azure Monitor alerts on workload resource groups reach the agent. The agent opens or updates a GitHub issue, posts a triage comment, and opens a fix PR when the cause is in Bicep it owns. While the agent runs locally it polls fired alerts from Resource Graph every 10 minutes (alerts stay there 30 days, so none are lost while it is off); the action group to webhook and Service Bus path returns when the harness is hosted in Azure.
 - FR-20: GitHub issue commands /fix, /explain and /close start the matching run.
 
 **Landing zone vending**
@@ -295,7 +295,7 @@ The web chat (Agent Chat UI) talks to the same API, using the LangGraph streamin
 | M3 Changes in dev | 6 to 8 | Built; first agent change PR auto-merged and deployed to dev and test |
 | M4 Landing zone vending | 8 to 10 | Built; pilot re-vended through the module; first live vend of a new workload open |
 | Gate 2: dev changes shipped and a landing zone vended | 10 | Partly met |
-| M5 Promotion, feedback loop and review | 10 to 12 | Started: nightly drift and compliance scan with issues and fix runs built |
+| M5 Promotion, feedback loop and review | 10 to 12 | Started: nightly drift and compliance scan, alert triage, finding issues and fix runs built |
 
 The plan is 12 weeks for 2 to 3 engineers. The first gate (week 6) proves the agent understands the subscription before it gets any write path. The second gate (week 10) proves it can ship a change to dev and vend a landing zone. The review (week 12) checks promotion to prd and the feedback loop against the success criteria. Week numbers are estimates.
 

@@ -116,6 +116,10 @@ opsagent_config:
       compliance: [noncompliant]
     # Fix runs per nightly job, oldest finding first (each is a change run: tokens, sandbox).
     max_fix_runs: 2
+    # Alert triage runs per alert-triage job (read-only runs: tokens only). An alert whose
+    # triage says the cause is in the workload's Bicep gets a fix run in the environments
+    # above (auto_fix_environments); elsewhere it waits for a person.
+    max_triage_runs: 3
     # what-if property paths that are not drift: path is a glob ("." separates segments,
     # ** spans them), type is "*" or one lower-case resource type.
     noise_properties:

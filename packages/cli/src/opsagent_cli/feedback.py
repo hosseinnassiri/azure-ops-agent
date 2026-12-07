@@ -1,5 +1,5 @@
 """Feedback loop commands (M5): ``opsagent scan``, ``opsagent fix <issue>`` and
-``opsagent jobs run drift-nightly``.
+``opsagent jobs run drift-nightly|alert-triage``.
 
 - ``scan`` what-ifs main against every workload environment and reads Azure Policy states,
   as the agent's own identity (read-only), and files one GitHub issue per finding.
@@ -7,7 +7,12 @@
   pull request that closes the issue) or redeploys main to restore the resource.
 - ``jobs run drift-nightly`` is the nightly job: a scan, then fix runs for the oldest
   findings the policy lets the agent fix on its own (``feedback_loop`` in
-  policies/data/config.yaml). Schedule it with scripts/schedule-jobs.ps1 (Windows).
+  policies/data/config.yaml).
+- ``jobs run alert-triage`` (every 10 minutes): fired Azure Monitor alerts on workload
+  resource groups become issues; each gets a read-only triage comment, and a fix run when
+  the triage puts the cause in the workload's Bicep (dev and test only).
+
+Schedule both with scripts/schedule-jobs.ps1 (Windows Task Scheduler).
 """
 
 import os
@@ -28,6 +33,8 @@ from opsagent_cli.agent import (
 jobs_app = typer.Typer(help="Scheduled jobs, run by hand or by the scheduler.")
 
 REPO_VARIABLES = ("OPSAGENT_OWNER", "OPSAGENT_COST_CENTER", "OPSAGENT_LOCATION")
+TRIAGE_HEADING = "### Ops Agent triage"
+JOBS = ("drift-nightly", "alert-triage")
 
 
 def _repo_variables(tracker: Any) -> None:
@@ -108,7 +115,8 @@ def _fix(root: Path, number: int, *, no_input: bool, no_pr: bool) -> None:
 
     tracker = IssueTracker(root)
     issue = tracker.get(number)
-    request = fix_request(issue)
+    triage = "\n\n".join(c for c in tracker.comments(number) if c.startswith(TRIAGE_HEADING))
+    request = fix_request(issue, triage)
     if not no_pr:
         tracker.add_labels(number, [FIX_STARTED_LABEL])
     out = run_change(root, request, no_input=no_input, no_pr=no_pr, issue=number, trigger="issue")
@@ -153,15 +161,86 @@ MaxFixesOpt = Annotated[
 ]
 
 
+def _triage(root: Path, issue: Any) -> str:
+    """Read-only triage run on one alert issue; posts its answer as a comment."""
+    import uuid  # noqa: PLC0415
+
+    from opsagent_agent.feedback import triage_request  # noqa: PLC0415
+    from opsagent_agent.runtime import open_runtime  # noqa: PLC0415
+    from opsagent_cli.agent import run_turn  # noqa: PLC0415
+    from opsagent_tools.feedback import TRIAGED_LABEL, IssueTracker  # noqa: PLC0415
+
+    settings = load_settings(root)
+    request = triage_request(issue)
+    run_id = new_run_id()
+    with open_runtime(settings, root) as rt:
+        answer = run_turn(
+            rt, request, str(uuid.uuid4()), settings, True, run_id=run_id, trigger="alert"
+        )
+    tracker = IssueTracker(root)
+    tracker.comment(issue.number, f"{TRIAGE_HEADING} (run `{run_id}`)\n\n{answer.strip()}")
+    tracker.add_labels(issue.number, [TRIAGED_LABEL])
+    return answer
+
+
+def _alert_triage(root: Path, max_fixes: int | None) -> int:
+    """Poll fired alerts, file or refresh their issues, triage, and start fix runs where the
+    triage puts the cause in the workload's Bicep. Returns the number of failures."""
+    from opsagent_agent.feedback import LoopConfig, cause_in_bicep, fired_alerts  # noqa: PLC0415
+    from opsagent_graph.sync.azure import ResourceGraph, credential  # noqa: PLC0415
+    from opsagent_tools.feedback import IssueTracker, sync_alerts  # noqa: PLC0415
+
+    settings = load_settings(root)
+    if not settings.subscription_id:
+        raise RuntimeError("AZURE_SUBSCRIPTION_ID is not set (run scripts/local-env.sh)")
+    cfg = LoopConfig.load(root)
+    run_id = new_run_id()
+    alerts = fired_alerts(ResourceGraph(credential(), settings.subscription_id).query)
+    todo = sync_alerts(IssueTracker(root), alerts, run_id)
+    typer.echo(f"fired alerts: {len(alerts)}, to triage: {len(todo)}")
+    fixes_left = cfg.max_fix_runs if max_fixes is None else max_fixes
+    failed = 0
+    for issue in todo[: cfg.max_triage_runs]:
+        typer.secho(f"triage #{issue.number}: {issue.title}", bold=True)
+        try:
+            answer = _triage(root, issue)
+            f = issue.finding
+            if (
+                cause_in_bicep(answer)
+                and f is not None
+                and f.environment in cfg.auto_fix_environments
+                and fixes_left > 0
+            ):
+                fixes_left -= 1
+                typer.secho(f"fixing #{issue.number}: cause is in Bicep", bold=True)
+                _fix(root, issue.number, no_input=True, no_pr=False)
+        except Exception as exc:  # one failure must not stop the others
+            failed += 1
+            typer.secho(f"error: #{issue.number} failed: {exc}", fg=typer.colors.RED)
+    return failed
+
+
 @jobs_app.command("run")
 def run_job(
-    name: Annotated[str, typer.Argument(help="Job name: drift-nightly.")],
+    name: Annotated[str, typer.Argument(help="Job name: drift-nightly or alert-triage.")],
     max_fixes: MaxFixesOpt = None,
 ) -> None:
-    """Run a scheduled job now. drift-nightly: scan, then fix runs for auto-fix findings."""
-    if name != "drift-nightly":
-        fail(ValueError(f"unknown job {name!r} (known: drift-nightly)"))
+    """Run a scheduled job now. drift-nightly: scan, then fix runs for auto-fix findings.
+    alert-triage: fired alerts become issues, each gets a triage comment, and a fix run
+    when the cause is in the workload's Bicep (dev and test)."""
+    if name not in JOBS:
+        fail(ValueError(f"unknown job {name!r} (known: {', '.join(JOBS)})"))
     root = Path(os.getcwd())
+    if name == "alert-triage":
+        try:
+            failed = _alert_triage(root, max_fixes)
+        except Exception as exc:
+            if change_failed(exc) or isinstance(exc, RuntimeError):
+                fail(exc)
+            raise
+        if failed:
+            raise typer.Exit(code=1)
+        return
     from opsagent_agent.feedback import LoopConfig, pick_fixes  # noqa: PLC0415
     from opsagent_tools.feedback import IssueTracker  # noqa: PLC0415
 
@@ -178,7 +257,7 @@ def run_job(
         typer.secho(f"fixing #{issue.number}: {issue.title}", bold=True)
         try:
             _fix(root, issue.number, no_input=True, no_pr=False)
-        except Exception as exc:
+        except Exception as exc:  # one failed fix must not stop the others
             failed += 1
             typer.secho(f"error: fix #{issue.number} failed: {exc}", fg=typer.colors.RED)
     if failed:

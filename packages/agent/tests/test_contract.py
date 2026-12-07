@@ -67,7 +67,7 @@ def _production_tools() -> list[Any]:
     ctx = ChangeContext(run_id="r1", workspace=ChangeWorkspace(Path("."), "r1"), issue=1)
     return (
         make_graph_tools(_Reader(), _Embedder())
-        + make_azure_tools(lambda _q: [], lambda _q, _s: [])
+        + make_azure_tools(lambda _q: [], lambda _q, _s, _w: [])
         + make_change_tools(lambda _c, _t: ExecuteResponse(output="{}"), ctx)
         + make_bicep_mcp_tools(_bicep_mcp())
     )

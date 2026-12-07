@@ -14,7 +14,8 @@ from langchain_core.tools import BaseTool, StructuredTool
 MAX_ROWS = 200
 
 KqlRunner = Callable[[str], list[dict[str, Any]]]
-LogRunner = Callable[[str, timedelta], list[dict[str, Any]]]
+LogRunner = Callable[[str, timedelta, str | None], list[dict[str, Any]]]
+"""(query, timespan, workspace customer ID or None for the agent's own workspace)"""
 
 
 def _rows(rows: list[dict[str, Any]]) -> str:
@@ -43,11 +44,15 @@ def make_azure_tools(
     if logs is not None:
         run_logs = logs
 
-        def log_query(query: str, hours: int = 24) -> str:
-            """Run a KQL query on the Log Analytics workspace (container app logs,
-            AzureDiagnostics, AzureActivity) over the last ``hours`` (1 to 168)."""
+        def log_query(query: str, hours: int = 24, workspace_id: str = "") -> str:
+            """Run a KQL query on a Log Analytics workspace over the last ``hours`` (1 to
+            168). Default: the agent's own workspace. A workload's app logs
+            (ContainerAppConsoleLogs_CL, ContainerAppSystemLogs_CL) are in its own workspace
+            log-<workload>-<env>: pass its customer ID (Resource Graph:
+            resources | where type =~ 'microsoft.operationalinsights/workspaces' | project
+            name, properties.customerId)."""
             span = timedelta(hours=max(1, min(hours, 168)))
-            return _rows(run_logs(query, span))
+            return _rows(run_logs(query, span, workspace_id.strip() or None))
 
         tools.append(StructuredTool.from_function(log_query))
     return tools
