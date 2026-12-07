@@ -33,8 +33,8 @@ var logicAppName = 'logic-opsagent-alerts'
 
 // ---------- Resource changes: Event Grid on the subscription -> queue ----------
 
-// Only workload resource groups (rg-<workload>-<dev|test|prd>); deployments and stacks are
-// the pipeline's bookkeeping. Writes by the deploy identities are dropped by the agent (the
+// Workload resource groups and their resources; deployments and stacks are the pipeline's
+// bookkeeping. Writes by the deploy identities are dropped by the agent (the
 // caller is in the event data, which Event Grid filters cannot match by name prefix).
 module changes 'br/public:avm/res/event-grid/system-topic:0.7.0' = {
   params: {
@@ -59,10 +59,18 @@ module changes 'br/public:avm/res/event-grid/system-topic:0.7.0' = {
           ]
           enableAdvancedFilteringOnArrays: true
           advancedFilters: [
+            // Every resource group but the agent's own (sandbox runs would flood the
+            // queue); the group itself counts too (its required tags). The agent keeps
+            // only rg-<workload>-<dev|test|prd>.
             {
               operatorType: 'StringContains'
               key: 'subject'
-              values: ['-dev/providers/', '-test/providers/', '-prd/providers/']
+              values: ['/resourceGroups/rg-']
+            }
+            {
+              operatorType: 'StringNotContains'
+              key: 'subject'
+              values: ['/resourceGroups/rg-sandbox', '/resourceGroups/rg-opsagent']
             }
             {
               operatorType: 'StringNotContains'

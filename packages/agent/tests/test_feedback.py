@@ -145,6 +145,7 @@ def test_resource_graph_queries() -> None:
     assert arg_resource_groups(query)() == {"rg-pilot-dev"}
     arg_policy_states(query)(["rg-pilot-dev", "rg'; drop"])
     assert "contains '/resourcegroups/rg-pilot-dev/'" in queries[-1]
+    assert "endswith '/resourcegroups/rg-pilot-dev'" in queries[-1]
     assert "drop" not in queries[-1]
     count = len(queries)
     assert arg_policy_states(query)([]) == []
