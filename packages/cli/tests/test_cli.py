@@ -7,7 +7,7 @@ import pytest
 from typer.testing import CliRunner
 
 import opsagent_cli
-from opsagent_cli import agent, main
+from opsagent_cli import agent, feedback, main
 
 runner = CliRunner()
 
@@ -84,3 +84,41 @@ def test_stdout_is_utf8_even_on_a_legacy_code_page(monkeypatch: pytest.MonkeyPat
     sys.stdout.write("Here\u2019s")
     sys.stdout.flush()
     assert raw.getvalue() == "Here\u2019s".encode()
+
+
+def test_jobs_serve_once_starts_due_jobs(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    (tmp_path / "agent-config").mkdir()
+    (tmp_path / "agent-config" / "jobs.yaml").write_text(
+        "jobs:\n  - name: alert-triage\n    cron: '* * * * *'\n"
+    )
+    launched: list[tuple[str, Path]] = []
+
+    class Proc:
+        def poll(self) -> int | None:
+            return None
+
+        def kill(self) -> None:
+            pass
+
+    def launch(job: object, log_path: Path) -> Proc:
+        launched.append((getattr(job, "name", ""), log_path))
+        return Proc()
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(feedback, "_launch", launch)
+    result = runner.invoke(main.app, ["jobs", "serve", "--once"])
+    assert result.exit_code == 0, result.output
+    assert [name for name, _ in launched] == ["alert-triage"]
+    assert launched[0][1].parent == tmp_path / ".opsagent" / "logs"
+    assert (tmp_path / ".opsagent" / "jobs-state.json").exists()
+
+
+def test_jobs_serve_rejects_unknown_jobs(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    (tmp_path / "agent-config").mkdir()
+    (tmp_path / "agent-config" / "jobs.yaml").write_text(
+        "jobs:\n  - name: nope\n    cron: '* * * * *'\n"
+    )
+    monkeypatch.chdir(tmp_path)
+    result = runner.invoke(main.app, ["jobs", "serve", "--once"])
+    assert result.exit_code != 0
+    assert "unknown jobs" in result.output

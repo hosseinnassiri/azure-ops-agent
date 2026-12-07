@@ -12,6 +12,7 @@ lower eval scores. See `evals/README.md`.
 | `subagents/*.yaml` | One file per subagent: name, description, model role, prompt, tools |
 | `skills/` | `SKILL.md` folders, loaded on demand (from M4) |
 | `evals/` | Harness scenarios and prompt guardrails (CI gate), golden datasets for Langfuse |
+| `jobs.yaml` | Scheduled jobs (name, cron in UTC, timeout): `opsagent jobs serve` locally, Container Apps jobs once hosted |
 
 `model_role` is one of `orchestrator`, `strong`, `subagent_default`, `cheap`. The concrete
 model per role is set by `OPSAGENT_MODEL_<ROLE>` at deploy time.

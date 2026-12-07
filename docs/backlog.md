@@ -94,9 +94,10 @@ and one PR per milestone (or per two or three tasks), each PR green on CI before
   closed when a later scan no longer finds it
 - [x] Fix runs (`opsagent fix <issue>`): change flow with the finding as input; keep live
   (PR that closes the issue) or restore (`redeploy_stack` starts `redeploy.yml`, prd needs
-  an approval); `opsagent jobs run drift-nightly` = scan plus up to `max_fix_runs` fixes;
-  `scripts/schedule-jobs.ps1` schedules it at 02:00 and alert-triage every 10 minutes on
-  Windows
+  an approval); `opsagent jobs run drift-nightly` = scan plus up to `max_fix_runs` fixes
+- [x] Job schedules in one catalog, `agent-config/jobs.yaml` (name, cron in UTC, timeout,
+  catch-up): `opsagent jobs serve` runs it locally while open (drift-nightly 07:00 UTC,
+  alert-triage every 10 minutes); the same file becomes Container Apps jobs once hosted
 - [ ] Re-run `scripts/bootstrap-azure.sh` (Owner) to create the what-if role, then the first
   live scan; tune `feedback_loop.noise_properties` from it
 - [x] Alert loop (FR-19, UC7): pilot's API 5xx metric alert; `opsagent jobs run
@@ -110,3 +111,19 @@ and one PR per milestone (or per two or three tasks), each PR green on CI before
 - [ ] prd approval in chat and the CLI with the resume API (FR-14)
 - [ ] Reflection: Episodes and Lessons, weekly skill proposals (FR-10, FR-28)
 - [ ] Seeded-fault runs and eval sets against the success criteria; audit; demo
+
+## Later: agent in Azure (after the POC)
+Moves the jobs off the PC without changing what they do.
+- [ ] One Azure Container Apps job per entry of `agent-config/jobs.yaml` (schedule trigger,
+  `cronExpression` = `cron`, `replicaTimeout` = `timeout_minutes`), in agent-lz Bicep and
+  deployed by deploy-agent-lz; command `opsagent jobs run <name>` from the agent image;
+  scales to zero between runs. A check keeps the Bicep and the catalog in step
+- [ ] Agent image (the CLI plus the sandbox tools: az, bicep, opa, gh) built and pushed by CI
+- [ ] Sandbox without Docker: the job's own container is the sandbox (simplest), or Container
+  Apps dynamic sessions
+- [ ] Managed identity with the roles of sp-opsagent-local (Reader, Ops Agent What-If Reader,
+  sandbox deploys) instead of the certificate
+- [ ] Postgres, OPA and Langfuse reachable from Azure (hosted, not the local compose stack)
+- [ ] Optional: alert-triage started by alerts (action group to the Service Bus queue in
+  rg-opsagent, event-driven Container Apps job) instead of polling Resource Graph; polling
+  stays as the fallback
