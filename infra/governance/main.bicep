@@ -168,7 +168,10 @@ module agentEventRouting 'modules/events.bicep' = if (agentEvents) {
   scope: resourceGroup(agentResourceGroup)
   params: {
     location: location
+    // At subscription scope a 3-argument resourceId reads the first one as a subscription
+    // ID, so the subscription is given explicitly.
     senderIdentityId: resourceId(
+      subscription().subscriptionId,
       'rg-opsagent-identity',
       'Microsoft.ManagedIdentity/userAssignedIdentities',
       'id-opsagent-events'
