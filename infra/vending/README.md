@@ -25,6 +25,21 @@ One workload landing zone per file: `workloads/<name>/landing-zone.bicepparam`, 
  deploy-workloads deploys workloads/shop/main.bicep + <env>.bicepparam (dev, test, prd)
 ```
 
+## The `vend` GitHub environment
+
+`vend` is a GitHub environment, not an Azure environment: it holds no resources. It is the
+approval gate for vending. Its variable `AZURE_CLIENT_ID` points at `id-vend`, whose federated
+credential trusts only jobs running in `vend`, and the environment has you as required
+reviewer (`scripts/bootstrap-github.sh`). So every `deploy-vending` job (and
+`deploy-governance`) pauses until you approve it under Review deployments. The gate is
+deliberate: these runs create identities, grant roles, assign policy and set budgets in the
+subscription, which dev and test workload deploys never do.
+
+The name comes from *subscription vending*, the Cloud Adoption Framework term for handing out
+a new, ready-to-use landing zone on request, like a vending machine. The POC vends resource
+groups instead of subscriptions, but keeps the name: `vend`, `id-vend`, `deploy-vending`,
+`infra/vending`.
+
 ## Limits
 
 Set in `policies/data/config.yaml` (`vending`), checked by `policies/rego/opsagent/vending` in

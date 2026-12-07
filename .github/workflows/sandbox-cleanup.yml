@@ -1,6 +1,7 @@
 name: sandbox-cleanup
 
-# Deletes expired verification stacks in rg-sandbox (FR-13) every 30 minutes, as
+# Sweeps rg-sandbox (FR-13) every 30 minutes: expired verification stacks, stacks with no
+# expiry tag and resources no stack manages (both once 4 hours old). Runs as
 # id-deploy-opsagent through the "sandbox" environment (no reviewers, so the schedule runs
 # unattended). Runs whether or not the agent's machine is on.
 

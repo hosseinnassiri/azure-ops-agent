@@ -199,7 +199,12 @@ def chat(thread: ThreadOpt = None) -> None:
 
 
 KeepOpt = Annotated[
-    bool, typer.Option("--keep", help="Keep the worktree under .opsagent/ after the run.")
+    bool,
+    typer.Option(
+        "--keep",
+        help="Keep the worktree under .opsagent/ and the sandbox stack after the run "
+        "(the stack is still deleted when it expires).",
+    ),
 ]
 NoPrOpt = Annotated[
     bool,
@@ -223,6 +228,7 @@ def change(
     auto-merges and deploys to dev, then test (prd waits for one approval)."""
     root = Path(os.getcwd())
     run_id = new_run_id()
+    teardown: list[str] = []
     try:
         settings = _settings(root)
         if base:
@@ -234,6 +240,7 @@ def change(
             open_change_session(settings, root, run_id, keep=keep, dry_run=no_pr) as session,
             open_runtime(settings, root, change=session) as rt,
         ):
+            teardown = session.ctx.teardown_notes  # filled when the session closes
             for note in rt.notes:
                 typer.secho(f"note: {note}", fg=typer.colors.BRIGHT_BLACK, err=True)
             typer.echo(run_turn(rt, request, run_id, settings, no_input, run_id=run_id))
@@ -245,4 +252,6 @@ def change(
         if _setup_error(exc) or isinstance(exc, SandboxError | WorkspaceError):
             _fail(exc)
         raise
+    for note in teardown:
+        typer.secho(f"note: {note}", fg=typer.colors.BRIGHT_BLACK, err=True)
     typer.secho(f"run: {run_id}", fg=typer.colors.BRIGHT_BLACK, err=True)

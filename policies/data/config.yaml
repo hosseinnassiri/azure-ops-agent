@@ -43,6 +43,36 @@ opsagent_config:
     dev: auto
     test: auto
     prd: approval
+  # Cost limits for verification runs in the sandbox (decided 2026-12-07: keep the credit
+  # for real environments). Checked by opsagent.change on the sandbox what-if; sandbox_deploy
+  # is refused until that passes. Azure Policy on rg-sandbox (infra/governance) denies the
+  # same denied_types as a backstop.
+  sandbox:
+    resource_group: rg-sandbox
+    denied_types:
+      - microsoft.compute/virtualmachines
+      - microsoft.compute/virtualmachinescalesets
+      - microsoft.containerservice/managedclusters
+      - microsoft.network/azurefirewalls
+      - microsoft.network/applicationgateways
+      - microsoft.network/virtualnetworkgateways
+      - microsoft.network/natgateways
+      - microsoft.network/bastionhosts
+      - microsoft.network/frontdoors
+      - microsoft.cdn/profiles
+      - microsoft.apimanagement/service
+      - microsoft.sql/managedinstances
+      - microsoft.cache/redisenterprise
+      - microsoft.web/serverfarms
+      - microsoft.machinelearningservices/workspaces
+      - microsoft.databricks/workspaces
+      - microsoft.synapse/workspaces
+    # Smallest sizes only (lower case).
+    postgres_skus: [standard_b1ms]
+    redis_skus: [basic]
+    redis_max_capacity: 0
+    container_app_max_min_replicas: 0
+    container_env_profiles: [consumption]
   # Workload landing zone vending (M4, infra/vending). Checked by opsagent.vending on every
   # workloads/<name>/landing-zone.bicepparam, in CI, in the agent's sandbox and in
   # deploy-vending. Defaults proposed 2026-12-06; change them here.
@@ -51,7 +81,8 @@ opsagent_config:
     # Names that would collide with the platform's own resource groups and identities.
     reserved_names: [opsagent, sandbox, vend, platform, deploy]
     # Monthly budgets in the billing currency. The envelope is the subscription credit (50)
-    # minus the sandbox budget (10): the sum over every landing zone must fit in it.
+    # minus headroom for the sandbox (budget 3) and the agent: the sum over every landing
+    # zone must fit in it.
     max_environment_budget: 25
     budget_envelope: 40
     # One /24 per environment that asks for a VNet, from this pool, never overlapping.

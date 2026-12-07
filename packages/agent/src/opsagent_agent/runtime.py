@@ -45,6 +45,7 @@ from opsagent_tools import (
     make_change_tools,
     make_graph_tools,
     sandbox_bicep_mcp,
+    teardown_sandbox,
 )
 
 log = logging.getLogger(__name__)
@@ -81,7 +82,8 @@ def open_change_session(
 ) -> Generator[ChangeSession]:
     """Worktree of origin/<change_base> on agent/<run_id>, and a sandbox container on it.
     The container signs in as sp-opsagent-local when local/.env has its certificate.
-    ``dry_run`` renders the pull request instead of opening it."""
+    ``dry_run`` renders the pull request instead of opening it. When the run ends, its
+    sandbox stack is deleted unless ``keep`` is set (then it lives until it expires)."""
     ws = ChangeWorkspace(repo_root, run_id, base=settings.change_base)
     ws.create()
     try:
@@ -107,7 +109,19 @@ def open_change_session(
                 auto_merge=settings.change_auto_merge,
                 dry_run=dry_run,
             )
-            yield ChangeSession(sandbox=sandbox, ctx=ctx)
+            try:
+                yield ChangeSession(sandbox=sandbox, ctx=ctx)
+            finally:
+                # Delete the run's sandbox stack while the container (and its Azure sign-in)
+                # is still up. --keep leaves it for inspection until it expires.
+                if ctx.sandbox_stacks and not keep:
+                    ctx.teardown_notes += teardown_sandbox(
+                        lambda cmd, t: sandbox.execute(cmd, timeout=t), ctx
+                    )
+                elif ctx.sandbox_stacks:
+                    ctx.teardown_notes.append(
+                        "sandbox stack kept (--keep); the cleanup job deletes it when it expires"
+                    )
     finally:
         if not keep:
             ws.remove()

@@ -5,7 +5,7 @@
 targetScope = 'subscription'
 
 metadata name = 'Ops Agent governance (subscription)'
-metadata description = 'Allowed locations, required and inherited tags, and budgets.'
+metadata description = 'Allowed locations, required and inherited tags, sandbox cost guard, and budgets.'
 
 param location string
 
@@ -22,9 +22,15 @@ param enforceRequiredTags bool = false
 @minValue(1)
 param subscriptionBudget int
 
-@description('Monthly budget for rg-sandbox.')
+@description('Monthly budget for rg-sandbox. Verification runs delete their stacks when they end, so this is an alert for leaks, not an allowance.')
 @minValue(1)
 param sandboxBudget int
+
+@description('Resource group of the agent\'s verification runs.')
+param sandboxResourceGroup string = 'rg-sandbox'
+
+@description('Resource types rg-sandbox may not contain. Defaults to the list the OPA sandbox cost rules use, so both stay in step.')
+param sandboxDeniedTypes array = loadYamlContent('../../policies/data/config.yaml', '$.opsagent_config.sandbox.denied_types')
 
 @description('Who gets budget alerts.')
 param budgetContactEmails array
@@ -98,6 +104,25 @@ module inheritTag 'br/public:avm/res/authorization/policy-assignment/sub-scope:0
     }
   }
 ]
+
+// ---------- Sandbox cost guard ----------
+// Backstop for the OPA sandbox cost rules (policies/rego/opsagent/change/sandbox_cost.rego),
+// which also limit sizes; this denies the expensive types for anyone deploying to rg-sandbox.
+
+module sandboxCostGuard 'br/public:avm/res/authorization/policy-assignment/rg-scope:0.1.0' = {
+  name: 'gov-sandbox-cost-guard'
+  scope: resourceGroup(sandboxResourceGroup)
+  params: {
+    name: 'opsagent-sandbox-cost-guard'
+    displayName: 'Ops Agent: sandbox cost guard'
+    description: 'Expensive resource types are not allowed in the verification sandbox.'
+    policyDefinitionId: '/providers/Microsoft.Authorization/policyDefinitions/6c112d4e-5bc7-47ae-a041-ea2d9dccd749'
+    location: location
+    parameters: { listOfResourceTypesNotAllowed: { value: sandboxDeniedTypes } }
+    nonComplianceMessages: [{ message: 'Not allowed in the sandbox (cost). See policies/data/config.yaml, opsagent_config.sandbox.' }]
+    managedIdentities: { systemAssigned: false }
+  }
+}
 
 // ---------- Budgets ----------
 
