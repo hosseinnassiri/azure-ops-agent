@@ -9,6 +9,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 
 from opsagent_agent import create_orchestrator, load_agent_config
 from opsagent_agent.authz import OpaAuthzMiddleware
+from opsagent_agent.errors import ToolErrorMiddleware
 from opsagent_agent.models import ModelConfigError, chat_model, foundry_model_factory
 from opsagent_agent.orchestrator import build_subagents
 from opsagent_agent.runtime import open_runtime
@@ -53,7 +54,10 @@ def test_subagents_get_the_same_middleware() -> None:
     cfg = load_agent_config(REPO / "agent-config")
     mw = OpaAuthzMiddleware(lambda _: Decision(allow=True))
     subs = build_subagents(cfg, lambda _: "openai:gpt-x", {}, [mw])
-    assert all(s.get("middleware") == [mw] for s in subs)
+    for s in subs:
+        chain = list(s.get("middleware") or [])
+        assert chain[:-1] == [mw]
+        assert isinstance(chain[-1], ToolErrorMiddleware)
 
 
 def test_orchestrator_tool_calls_go_through_opa() -> None:

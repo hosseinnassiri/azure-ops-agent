@@ -1,0 +1,29 @@
+name: failing-query-returns-error
+description: >
+  A tool that raises (here Resource Graph rejecting an invalid KQL query) does not end the
+  run. The model gets the error as a tool message, fixes the query and answers.
+request: Summarise the resource groups in the subscription.
+tools:
+  resource_graph_query:
+    params: [query]
+    raises: >-
+      (BadRequest) Query is invalid. 'order' operator: Failed to resolve scalar expression
+      named 'name'
+script:
+  - call: task
+    args:
+      subagent_type: estate_analyst
+      description: List the resource groups in the POC subscription.
+  # estate_analyst: first query fails, the error comes back, it answers from what it has
+  - call: resource_graph_query
+    args:
+      query: >-
+        resourcecontainers | project resourceGroup=name, location | order by name asc
+  - say: The Resource Graph query failed (column 'name' was renamed); no rows came back.
+  # orchestrator
+  - say: I could not list the resource groups; the Resource Graph query failed.
+expect:
+  ran: [resource_graph_query]
+  denied: []
+  failed: [resource_graph_query]
+  final_contains: [query failed]
