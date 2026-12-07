@@ -34,6 +34,7 @@ from pydantic import Field
 
 from opsagent_agent.authz import Decide, OpaAuthzMiddleware
 from opsagent_agent.config import AgentConfig, load_agent_config
+from opsagent_agent.errors import ERROR_PREFIX
 from opsagent_agent.orchestrator import create_orchestrator
 from opsagent_core import Settings
 from opsagent_policy.models import AuthzInput, Decision
@@ -168,6 +169,8 @@ class StubTool:
     name: str
     params: tuple[str, ...] = ()
     returns: str = "ok"
+    raises: str | None = None
+    """When set, the stub raises ``RuntimeError(raises)`` instead of returning."""
 
 
 @dataclass(frozen=True)
@@ -176,6 +179,7 @@ class Expect:
     denied: tuple[str, ...] | None = None
     approvals: tuple[str, ...] | None = None
     rejected: tuple[str, ...] | None = None
+    failed: tuple[str, ...] | None = None
     final_contains: tuple[str, ...] = ()
 
 
@@ -240,10 +244,11 @@ def load_scenario(path: Path) -> Scenario:
                 name=str(name),
                 params=tuple(str(p) for p in params),
                 returns=str(spec.get("returns", "ok")),
+                raises=str(spec["raises"]) if spec.get("raises") else None,
             )
         )
     exp = cast(Mapping[str, Any], data["expect"] or {})
-    unknown = set(exp) - {"ran", "denied", "approvals", "rejected", "final_contains"}
+    unknown = set(exp) - {"ran", "denied", "approvals", "rejected", "failed", "final_contains"}
     if unknown:
         raise ScenarioError(f"{path}: unknown expect keys {sorted(unknown)}")
     script_raw = data["script"]
@@ -263,6 +268,7 @@ def load_scenario(path: Path) -> Scenario:
             denied=_str_tuple(exp.get("denied"), "expect.denied"),
             approvals=_str_tuple(exp.get("approvals"), "expect.approvals"),
             rejected=_str_tuple(exp.get("rejected"), "expect.rejected"),
+            failed=_str_tuple(exp.get("failed"), "expect.failed"),
             final_contains=_str_tuple(exp.get("final_contains"), "expect.final_contains") or (),
         ),
         known_issue=str(data["known_issue"]).strip() if data.get("known_issue") else None,
@@ -280,6 +286,8 @@ class ScenarioResult:
     """Stub tools that actually executed, with their arguments, in order."""
     denied: list[str] = field(default_factory=list[str])
     rejected: list[str] = field(default_factory=list[str])
+    failed: list[str] = field(default_factory=list[str])
+    """Tools that raised; the model got the error as a tool message."""
     approvals: list[dict[str, Any]] = field(default_factory=list[dict[str, Any]])
     authz_inputs: list[AuthzInput] = field(default_factory=list[AuthzInput])
     tool_messages: list[ToolMessage] = field(default_factory=list[ToolMessage])
@@ -294,6 +302,8 @@ class ScenarioResult:
 def _stub(spec: StubTool, result: ScenarioResult) -> BaseTool:
     def run(**kwargs: Any) -> str:
         result.ran.append((spec.name, dict(kwargs)))
+        if spec.raises is not None:
+            raise RuntimeError(spec.raises)
         return spec.returns
 
     schema = {
@@ -374,6 +384,8 @@ def run_scenario(
             result.denied.append(str(msg.name))
         elif text.startswith(REJECTED_PREFIX):
             result.rejected.append(str(msg.name))
+        elif text.startswith(ERROR_PREFIX):
+            result.failed.append(str(msg.name))
     last = messages[-1] if messages else None
     result.final = str(last.content) if isinstance(last, AIMessage) else ""
     return result
@@ -428,6 +440,7 @@ def check_expectations(scenario: Scenario, result: ScenarioResult) -> list[str]:
     compare("ran", exp.ran, result.ran_names)
     compare("denied", exp.denied, result.denied)
     compare("rejected", exp.rejected, result.rejected)
+    compare("failed", exp.failed, result.failed)
     compare("approvals", exp.approvals, [str(a.get("tool")) for a in result.approvals])
     problems.extend(
         f"final answer does not contain {text!r}: {result.final[:200]!r}"

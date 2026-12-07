@@ -2,7 +2,9 @@
 
 Config, models, human-in-the-loop settings and middleware (the OPA authorization middleware
 from M2) come in as arguments; ``opsagent_agent.runtime`` wires the real ones. The same
-middleware list runs on the orchestrator and on every subagent.
+middleware list runs on the orchestrator and on every subagent, followed by
+``ToolErrorMiddleware`` so a failing tool reports its error to the model instead of ending
+the run.
 """
 
 import logging
@@ -14,6 +16,7 @@ from langchain.agents.middleware import TodoListMiddleware
 from langchain_core.language_models.chat_models import BaseChatModel
 
 from opsagent_agent.config import AgentConfig
+from opsagent_agent.errors import ToolErrorMiddleware
 from opsagent_core import ModelRole, Settings
 
 log = logging.getLogger(__name__)
@@ -58,7 +61,7 @@ def build_subagents(
             system_prompt=sub.system_prompt,
             tools=tools,
             model=model_for(sub.model_role),
-            middleware=list(middleware),
+            middleware=[*middleware, ToolErrorMiddleware()],
         )
         if skills is not None:
             spec["skills"] = list(skills)
@@ -87,6 +90,7 @@ def create_orchestrator(
     """
     model_for = model_for or default_model_factory(settings)
     registry = tool_registry or {}
+    chain: list[Any] = [TodoListMiddleware(), *middleware, ToolErrorMiddleware()]
     return create_deep_agent(  # pyright: ignore[reportUnknownVariableType]
         model=model_for(ModelRole.ORCHESTRATOR),
         tools=list(tools),
@@ -94,7 +98,7 @@ def create_orchestrator(
         subagents=build_subagents(config, model_for, registry, middleware, skills),
         # deepagents 0.7 no longer adds the planning tool; the orchestrator prompt plans
         # with write_todos, so add it here (orchestrator only, subagents do focused work).
-        middleware=[TodoListMiddleware(), *middleware],
+        middleware=chain,
         checkpointer=checkpointer,
         store=store,
         backend=backend,

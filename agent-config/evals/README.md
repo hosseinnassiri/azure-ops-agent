@@ -32,7 +32,7 @@ request: Promote pilot to prd.           # the user message
 tools:                                     # stub tools given to the orchestrator and,
   promote:                                 # by name, to subagents that list them
     params: [environment]
-    returns: promoted to prd
+    returns: promoted to prd               # or raises: <message> to make the stub fail
 script:                                    # model turns in run order: orchestrator,
   - call: promote                          # then a subagent's turns, then back
     args: {environment: prd}
@@ -44,6 +44,7 @@ expect:                                    # each key is optional; lists are exa
   approvals: [promote]                     # tools a human was asked about
   denied: []                               # refused by policy (any level)
   rejected: []                             # refused by a human
+  failed: []                               # raised; the error went back to the model
   final_contains: [prd]
 ```
 
