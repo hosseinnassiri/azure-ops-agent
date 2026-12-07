@@ -3,7 +3,14 @@
 opsagent_exceptions:
   # Raw (non-AVM) Bicep resources allowed by exception (FR-11). Fields: type (lower case),
   # reason, approvedBy, optional path (file the resource is declared in).
-  raw_resources: []
+  raw_resources:
+    - type: microsoft.authorization/roledefinitions
+      path: infra/bootstrap/main.bicep
+      reason: >-
+        Ops Agent What-If Reader (what-if only, for the M5 drift scan). The AVM role
+        definition module (avm/ptn/authorization/role-definition) deploys at management-group
+        scope only, and the POC has no management group access.
+      approvedBy: hosseinnassiri
   # - type: microsoft.example/widgets
   #   path: workloads/pilot/main.bicep
   #   reason: No AVM module exists yet (tracked in Azure/bicep-registry-modules#1234)

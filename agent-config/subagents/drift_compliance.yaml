@@ -1,7 +1,8 @@
 name: drift_compliance
 description: >
-  Compares live state with Bicep and policy for the workload stacks (stk-<workload>-<env>), classifies each difference
-  as drift, expected noise or unknown, and drafts one issue per finding. Read-only.
+  Explains one drift or policy finding from the nightly scan: who changed the resource and
+  when (Resource Graph change history), and whether to keep the live value, restore it from
+  main, or leave it to a person. Read-only.
 model_role: subagent_default
 prompt: prompts/drift_compliance.md
-tools: [whatif, graph_query, resource_graph_query, upsert_issue]
+tools: [graph_query, resource_graph_query, log_query]

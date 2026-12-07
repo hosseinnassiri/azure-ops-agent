@@ -56,6 +56,13 @@ param databaseSku string = 'Standard_B1ms'
 @description('Log Analytics daily ingestion cap in GB.')
 param logDailyQuotaGb string = '0.05'
 
+@description('Azure Monitor alert rules for the feedback loop (M5): Ops Agent polls fired alerts and triages them. Off in the sandbox. About 0.10 USD a month per rule.')
+param alertsEnabled bool = true
+
+@description('5xx responses in 5 minutes that fire the API error alert.')
+@minValue(1)
+param apiErrorThreshold int = 5
+
 @description('Required tags. workload and environment are added from the parameters.')
 param tags object
 
@@ -234,6 +241,39 @@ module api 'br/public:avm/res/app/container-app:0.23.1' = {
 }
 
 // ---------- Outputs (read by the post-deploy check) ----------
+
+// ---------- Alerts (M5 feedback loop) ----------
+
+// No action group: Ops Agent finds fired alerts in Resource Graph (alertsmanagementresources)
+// with `opsagent jobs run alert-triage`, so they wait there while the agent is off.
+module apiErrors 'br/public:avm/res/insights/metric-alert:0.4.1' = if (alertsEnabled && !isSandbox) {
+  params: {
+    name: 'alert-${workloadName}-${envKey}-api-5xx'
+    alertDescription: 'The ${workloadName} API returned more than ${apiErrorThreshold} 5xx responses in 5 minutes.'
+    severity: 2
+    evaluationFrequency: 'PT1M'
+    windowSize: 'PT5M'
+    scopes: [api.outputs.resourceId]
+    targetResourceType: 'Microsoft.App/containerApps'
+    targetResourceRegion: location
+    tags: allTags
+    criteria: {
+      'odata.type': 'Microsoft.Azure.Monitor.SingleResourceMultipleMetricCriteria'
+      allof: [
+        {
+          criterionType: 'StaticThresholdCriterion'
+          name: 'api-5xx'
+          metricNamespace: 'Microsoft.App/containerApps'
+          metricName: 'Requests'
+          dimensions: [{ name: 'statusCodeCategory', operator: 'Include', values: ['5xx'] }]
+          operator: 'GreaterThan'
+          threshold: apiErrorThreshold
+          timeAggregation: 'Total'
+        }
+      ]
+    }
+  }
+}
 
 output apiUrl string = 'https://${api.outputs.fqdn}'
 output healthUrl string = 'https://${api.outputs.fqdn}${apiHealthPath}'

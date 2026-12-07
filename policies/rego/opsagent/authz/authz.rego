@@ -28,8 +28,9 @@ workspace_tools := {"write_file", "edit_file", "execute", "sandbox_exec"}
 # GitHub writes; real environments change only after merge, through the pipeline.
 github_tools := {"open_pull_request", "upsert_issue"}
 
-# Moves a merged change to the next environment (FR-14, FR-16).
-promotion_tools := {"promote"}
+# Moves a merged change to the next environment (FR-14, FR-16), or redeploys main to one
+# environment to restore drift (redeploy_stack, M5 fix runs). Both follow the environment gate.
+promotion_tools := {"promote", "redeploy_stack"}
 
 # Always pause for a human, whatever the environment.
 approval_tools := {"delete_resource", "delete_stack"}

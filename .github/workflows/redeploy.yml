@@ -1,0 +1,109 @@
+name: redeploy
+
+# Redeploys main to one workload environment (M5): Ops Agent starts it from a fix run
+# (redeploy_stack) when a drift finding's Bicep is right and the live change was not
+# intended, so the stack puts the resource back. Same steps as a normal deploy: what-if, the
+# policy check, the stack deploy with the environment's deploy identity, and the post-deploy
+# check. prd still waits for its GitHub environment's approval. The result is posted on the
+# finding issue.
+
+on:
+  workflow_dispatch:
+    inputs:
+      workload:
+        description: Workload (workloads/<name>)
+        type: string
+        required: true
+      environment:
+        type: choice
+        options: [dev, test, prd]
+        required: true
+      issue:
+        description: Finding issue number to report to (optional)
+        type: string
+        default: ""
+      reason:
+        description: Why (shown on the issue)
+        type: string
+        default: ""
+      run_id:
+        description: Ops Agent run ID (optional)
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+  id-token: write
+  issues: write
+  pull-requests: write  # required by the reusable workflow; it does not comment here
+
+concurrency:
+  # Same group as deploy-pilot, so a redeploy never overlaps a pipeline deploy of pilot.
+  group: deploy-${{ inputs.workload }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    if: vars.AZURE_SUBSCRIPTION_ID != ''
+    runs-on: ubuntu-latest
+    outputs:
+      smoke: ${{ steps.smoke.outputs.output }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Inputs name an existing workload environment
+        env:
+          WORKLOAD: ${{ inputs.workload }}
+          ENVIRONMENT: ${{ inputs.environment }}
+          ISSUE: ${{ inputs.issue }}
+        run: |
+          [[ "$WORKLOAD" =~ ^[a-z][a-z0-9-]{1,20}$ ]] || { echo "bad workload name"; exit 1; }
+          [[ -z "$ISSUE" || "$ISSUE" =~ ^[0-9]+$ ]] || { echo "bad issue number"; exit 1; }
+          test -f "workloads/$WORKLOAD/main.bicep" -a -f "workloads/$WORKLOAD/$ENVIRONMENT.bicepparam" \
+            || { echo "no workloads/$WORKLOAD/$ENVIRONMENT.bicepparam on main"; exit 1; }
+      - name: Smoke test output (healthUrl when the template has one, else apiUrl)
+        id: smoke
+        env:
+          WORKLOAD: ${{ inputs.workload }}
+        run: |
+          if grep -q '^output healthUrl ' "workloads/$WORKLOAD/main.bicep"; then out=healthUrl; else out=apiUrl; fi
+          echo "output=$out" | tee -a "$GITHUB_OUTPUT"
+
+  deploy:
+    needs: check
+    uses: ./.github/workflows/deploy-rg-stack.yml
+    with:
+      environment: ${{ inputs.workload }}-${{ inputs.environment }}
+      resource-group: rg-${{ inputs.workload }}-${{ inputs.environment }}
+      stack: stk-${{ inputs.workload }}-${{ inputs.environment }}
+      template: workloads/${{ inputs.workload }}/main.bicep
+      parameters: workloads/${{ inputs.workload }}/${{ inputs.environment }}.bicepparam
+      smoke-url-output: ${{ needs.check.outputs.smoke }}
+
+  report:
+    needs: [check, deploy]
+    if: ${{ always() && inputs.issue != '' && needs.check.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Result on the finding issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          ISSUE: ${{ inputs.issue }}
+          RESULT: ${{ needs.deploy.result }}
+          TARGET: stk-${{ inputs.workload }}-${{ inputs.environment }}
+          REASON: ${{ inputs.reason }}
+          AGENT_RUN: ${{ inputs.run_id }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          case "$RESULT" in
+            success) line="passed: main redeployed to $TARGET, post-deploy check passed. The next scan closes this issue if the drift is gone." ;;
+            *) line="did not pass ($RESULT): $TARGET was not restored. A person needs to look." ;;
+          esac
+          {
+            echo "### Redeploy from main"
+            echo
+            echo "$line ([workflow run]($RUN_URL))"
+            [[ -n "$REASON" ]] && printf '\nReason given by Ops Agent: %s\n' "$REASON"
+            [[ -n "$AGENT_RUN" ]] && printf '\nOps Agent run: `%s`\n' "$AGENT_RUN"
+          } > body.md
+          gh api -X POST "repos/$REPO/issues/$ISSUE/comments" -F body=@body.md --silent

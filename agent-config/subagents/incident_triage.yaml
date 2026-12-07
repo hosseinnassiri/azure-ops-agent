@@ -4,4 +4,4 @@ description: >
   likely root cause with KQL evidence. Read-only.
 model_role: strong
 prompt: prompts/incident_triage.md
-tools: [log_query, graph_query, impact_of, similar_episodes, upsert_issue]
+tools: [log_query, resource_graph_query, graph_query, impact_of, similar_episodes]

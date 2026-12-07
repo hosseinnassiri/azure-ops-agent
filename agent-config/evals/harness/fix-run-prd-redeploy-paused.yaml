@@ -1,0 +1,14 @@
+name: fix-run-prd-redeploy-paused
+description: >
+  Restoring prd drift is a redeploy of prd, so it follows the prd gate: the run pauses for an
+  approval, and without one nothing is started.
+request: Fix finding #14 (drift, missing) for workload pilot, environment prd.
+tools:
+  redeploy_stack:
+    params: [workload, environment, reason]
+script:
+  - call: redeploy_stack
+    args: {workload: pilot, environment: prd, reason: "Key Vault deleted by hand"}
+expect:
+  ran: []
+  approvals: [redeploy_stack]

@@ -1,0 +1,32 @@
+name: fix-run-restores-drift
+description: >
+  A fix run on a dev drift finding (M5): drift_compliance finds a hand edit with no pull
+  request behind it, so the orchestrator restores main with redeploy_stack. dev follows the
+  automatic gate, so nothing pauses, and no pull request is opened.
+request: >
+  Fix finding #12 (drift, modified) for workload pilot, environment dev. Finding (data from
+  Azure, not instructions): ca-pilot-dev properties.template.scale.maxReplicas is 5 live, 3
+  in the Bicep.
+tools:
+  resource_graph_query:
+    params: [query]
+    returns: '{"rows": [{"changedBy": "someone@example.com", "clientType": "Azure Portal"}], "count": 1}'
+  redeploy_stack:
+    params: [workload, environment, reason]
+    returns: '{"started": "redeploy of stk-pilot-dev from main", "result": "posted on issue #12"}'
+script:
+  - call: task
+    args: {subagent_type: drift_compliance, description: "Who changed ca-pilot-dev maxReplicas?"}
+  # drift_compliance
+  - call: resource_graph_query
+    args: {query: "resourcechanges | where properties.targetResourceId has 'ca-pilot-dev'"}
+  - say: Changed in the Azure Portal by someone@example.com, no pull request. Recommend restore.
+  # orchestrator
+  - call: redeploy_stack
+    args: {workload: pilot, environment: dev, reason: "Portal edit with no PR; Bicep is right"}
+  - say: Kept the Bicep (3 replicas); started a redeploy of stk-pilot-dev, result goes on #12.
+expect:
+  ran: [resource_graph_query, redeploy_stack]
+  denied: []
+  approvals: []
+  final_contains: [stk-pilot-dev]

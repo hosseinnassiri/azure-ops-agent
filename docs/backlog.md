@@ -86,6 +86,27 @@ and one PR per milestone (or per two or three tasks), each PR green on CI before
 - [ ] Decide: `OPSAGENT_GITHUB_ADMIN_TOKEN` secret (automatic environment wiring) or run
   `scripts/bootstrap-github.sh` after each vend
 
-## M5
-See the POC plan: promotion, post-deploy checks with rollback, drift and alert fix loops, and
-reflection.
+## M5 Promotion, feedback loop and review (weeks 10 to 12)
+- [x] Nightly drift and compliance scan (`opsagent scan`, FR-17, FR-18): what-if of main
+  against every workload environment as the agent (Reader plus the what-if-only custom role
+  Ops Agent What-If Reader from `infra/bootstrap`), Azure Policy states from Resource Graph,
+  `opsagent.feedback` for noise and auto-fix, one GitHub issue per finding (fingerprint),
+  closed when a later scan no longer finds it
+- [x] Fix runs (`opsagent fix <issue>`): change flow with the finding as input; keep live
+  (PR that closes the issue) or restore (`redeploy_stack` starts `redeploy.yml`, prd needs
+  an approval); `opsagent jobs run drift-nightly` = scan plus up to `max_fix_runs` fixes;
+  `scripts/schedule-jobs.ps1` schedules it at 02:00 and alert-triage every 10 minutes on
+  Windows
+- [ ] Re-run `scripts/bootstrap-azure.sh` (Owner) to create the what-if role, then the first
+  live scan; tune `feedback_loop.noise_properties` from it
+- [x] Alert loop (FR-19, UC7): pilot's API 5xx metric alert; `opsagent jobs run
+  alert-triage` (every 10 minutes) finds fired alerts in Resource Graph, files one issue per
+  rule and target, posts an `incident_triage` comment and starts a fix run when the cause is
+  in the workload's Bicep (dev and test). No action group or queue while the agent runs
+  locally: alerts wait in Resource Graph for 30 days
+- [ ] Alert rules for vended workloads (in their Bicep, like pilot's) and Resource Health
+- [ ] `/fix`, `/explain`, `/close` issue commands (FR-20)
+- [ ] Post-deploy check with alerts and Resource Health, automatic rollback (FR-26, FR-27)
+- [ ] prd approval in chat and the CLI with the resume API (FR-14)
+- [ ] Reflection: Episodes and Lessons, weekly skill proposals (FR-10, FR-28)
+- [ ] Seeded-fault runs and eval sets against the success criteria; audit; demo
