@@ -115,3 +115,9 @@ test_security_flag_needs_matching_type if {
 	some f in fs
 	not f.security
 }
+
+test_whole_network_acls_change_is_security if {
+	fs := feedback.findings with input as scan("dev", [modify(kv, ["properties.networkAcls"])])
+	some f in fs
+	f.security
+}

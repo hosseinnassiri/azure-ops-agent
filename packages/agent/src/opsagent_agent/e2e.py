@@ -26,7 +26,7 @@ import shlex
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
 
@@ -187,6 +187,7 @@ class RunState:
     redeploys: list[str] = field(default_factory=list[str])
     triage: str = ""
     fix_answer: str = ""
+    injected: bool = False
     checks: list[Check] = field(default_factory=list[Check])
     errors: list[str] = field(default_factory=list[str])
     restore_notes: list[str] = field(default_factory=list[str])
@@ -227,13 +228,14 @@ class LiveRunner:
     def run(self, *, keep: bool = False) -> RunState:
         st = self.state
         try:
-            self._preflight()
             for name, cmd in self.s.capture.items():
                 st.values[name] = self.b.az(az_args(cmd, st.values)).strip()
                 self.b.log(f"capture {name} = {st.values[name]!r}")
+            self._preflight()
             st.started = self.b.now()
             for cmd in self.s.inject:
                 self.b.log(f"inject: az {cmd}")
+                st.injected = True
                 self.b.az(az_args(cmd, st.values))
             for step in self.s.steps:
                 self._step(step)
@@ -251,14 +253,16 @@ class LiveRunner:
         return st
 
     def _preflight(self) -> None:
-        wl, env = self.s.workload, self.s.environment
-        for issue in self._open_findings():
-            f = issue.finding
-            if f is not None and (f.workload, f.environment) == (wl, env):
-                raise RuntimeError(
-                    f"#{issue.number} is an open finding for {wl}/{env}: close or fix it "
-                    "first, so this run only sees its own fault"
-                )
+        """Stop when an open finding is the one this run expects (same kind and resource):
+        the run could not tell its own issue from it. Other open findings for the
+        environment (a policy finding, drift on another resource) do not get in the way."""
+        mine = self._find_issue()
+        if mine is not None:
+            raise RuntimeError(
+                f"#{mine.number} is already an open {mine.finding.kind if mine.finding else ''} "
+                "finding for the resource this scenario breaks: close or fix it first, so "
+                "this run only sees its own fault"
+            )
 
     # ----- steps -----
 
@@ -434,16 +438,16 @@ class LiveRunner:
                 self.b.sleep(15)
             st.checks.append(Check(f"after: GET {url} -> {want}", code == want, f"got {code}"))
 
-    def _wait_redeploy(self, minutes: float) -> tuple[bool, str]:
-        """The newest redeploy.yml run started since the fault, until it completes."""
-        since = self.state.started.strftime("%Y-%m-%dT%H:%M:%SZ")
-        deadline = time.monotonic() + minutes * 60
-        while time.monotonic() < deadline:
+    def _wait_redeploy(self, minutes: float, since: datetime | None = None) -> tuple[bool, str]:
+        """The newest redeploy.yml run started since ``since`` (default: the fault), until
+        it completes. Polls every 30 seconds."""
+        when = (since or self.state.started).strftime("%Y-%m-%dT%H:%M:%SZ")
+        for _ in range(max(1, int(minutes * 2))):
             raw = cast(
                 Mapping[str, Any],
                 self.b.gh(
                     "repos/{owner}/{repo}/actions/workflows/redeploy.yml/runs"
-                    f"?event=workflow_dispatch&created=%3E%3D{since}&per_page=5"
+                    f"?event=workflow_dispatch&created=%3E%3D{when}&per_page=5"
                 ),
             )
             runs = cast(list[Mapping[str, Any]], raw.get("workflow_runs") or [])
@@ -475,13 +479,22 @@ class LiveRunner:
                 note(f"closed PR #{number}")
             except Exception as exc:
                 note(f"PR #{number}: could not close ({exc})")
+        if not st.injected:
+            note("fault never applied: nothing to undo in Azure")
+            self._close_issue(tag)
+            return
         for cmd in self.s.restore:
+            missing = [m for m in PLACEHOLDER.findall(cmd) if m not in st.values]
+            if missing:
+                note(f"az {cmd}: skipped, {missing} not captured")
+                continue
             try:
                 self.b.az(az_args(cmd, st.values))
                 note(f"az {cmd}")
             except Exception as exc:
                 note(f"az {cmd}: failed ({exc})")
         if self.s.redeploy:
+            dispatched = self.b.now()
             try:
                 self.b.gh(
                     "repos/{owner}/{repo}/actions/workflows/redeploy.yml/dispatches",
@@ -497,9 +510,16 @@ class LiveRunner:
                         },
                     },
                 )
-                note(f"redeploy of {self.s.target} from main started (redeploy.yml)")
+                # wait, so the next scenario (--all) starts from main, not mid-deploy
+                ok, detail = self._wait_redeploy(30, dispatched - timedelta(seconds=5))
+                result = "passed" if ok else "FAILED"
+                note(f"redeploy of {self.s.target} from main {result}: {detail}")
             except Exception as exc:
                 note(f"redeploy: could not start ({exc})")
+        self._close_issue(tag)
+
+    def _close_issue(self, tag: str) -> None:
+        st, note = self.state, self.state.restore_notes.append
         issues = [st.issue] if st.issue else []
         for issue in issues:
             try:

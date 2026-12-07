@@ -140,6 +140,17 @@ def test_flatten_drops_empty_and_unset_noise() -> None:
     assert flatten_whatif(real)[0]["properties"] == ["properties.networkAcls"]
 
 
+def test_flatten_drops_defaults_azure_leaves_out() -> None:
+    """Issue #43: an open Key Vault has no networkAcls live; the Bicep sets the defaults."""
+    acls = {"path": "properties.networkAcls", "propertyChangeType": "Modify", "before": None}
+    default = _modify({**acls, "after": {"bypass": "AzureServices", "defaultAction": "Allow"}})
+    default["changes"][0]["after"] = {"type": "Microsoft.KeyVault/vaults"}
+    assert flatten_whatif(default)[0]["properties"] == []
+    deny = _modify({**acls, "after": {"bypass": "AzureServices", "defaultAction": "Deny"}})
+    deny["changes"][0]["after"] = {"type": "Microsoft.KeyVault/vaults"}
+    assert flatten_whatif(deny)[0]["properties"] == ["properties.networkAcls"]
+
+
 def test_flatten_skips_unevaluated_resource_ids() -> None:
     garbled = "[filter(...), lambda('x', not(empty(lambdaVariables('x')))))[1])]"
     assert flatten_whatif(_modify(rid=garbled, change="Unsupported")) == []

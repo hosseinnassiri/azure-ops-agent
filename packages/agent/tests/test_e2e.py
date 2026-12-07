@@ -153,6 +153,7 @@ class Fake:
             return self.pulls[n]
         if p.endswith("dispatches"):
             self.dispatched.append(body or {})
+            self.runs.insert(0, {"status": "completed", "conclusion": "success", "html_url": "r"})
             return None
         if p.endswith("redeploy.yml/runs"):
             return {"workflow_runs": self.runs}
@@ -360,8 +361,50 @@ def test_an_open_finding_for_the_target_stops_the_run_before_any_fault() -> None
     fake.file_issue(9, drift(CA, ("tags.owner",)))
     state = LiveRunner(SCENARIOS["portal-scale-out-is-kept"], fake.backends(), "run-6").run()
     assert not state.passed
-    assert "#9 is an open finding" in state.errors[0]
-    assert not any(c[:2] == ["containerapp", "update"] and "5" in c for c in fake.az_calls)
+    assert "#9 is already an open drift finding" in state.errors[0]
+    assert not any(c[:2] == ["containerapp", "update"] for c in fake.az_calls)
+    # nothing was broken, so nothing is undone or redeployed, and #9 stays open
+    assert not fake.dispatched
+    assert fake.issues[9]["state"] == "open"
+    assert state.restore_notes == ["fault never applied: nothing to undo in Azure"]
+
+
+def test_unrelated_open_findings_do_not_block_the_run() -> None:
+    """--all on 2026-12-07: a policy finding on the resource group and drift on the Key
+    Vault stopped every scenario before it started."""
+    fake = Fake()
+    fake.az_out["containerapp show"] = "3"
+    fake.file_issue(
+        41, Finding("compliance", "noncompliant", "pilot", "dev", "/x/rg-pilot-dev", "rg")
+    )
+    fake.file_issue(43, drift(KV, ("properties.networkAcls",)))
+    fake.on_opsagent = {
+        "scan": lambda f, _: f.file_issue(
+            44, drift(CA, ("properties.template.scale.maxReplicas",))
+        ),
+    }
+    state = LiveRunner(SCENARIOS["portal-scale-out-is-kept"], fake.backends(), "run-8").run()
+    assert state.issue is not None
+    assert state.issue.number == 44
+    assert fake.issues[41]["state"] == "open"
+    assert fake.issues[43]["state"] == "open"
+    assert fake.issues[44]["state"] == "closed"
+    assert any("from main passed" in n for n in state.restore_notes)
+
+
+def test_restore_skips_commands_whose_values_were_not_captured() -> None:
+    fake = Fake()
+
+    def broken(args: Sequence[str]) -> str:
+        if args[:2] == ["containerapp", "show"]:
+            raise RuntimeError("az failed")
+        return fake.az(args)
+
+    b = fake.backends()
+    b.az = broken
+    state = LiveRunner(SCENARIOS["portal-scale-out-is-kept"], b, "run-9").run()
+    assert not state.passed
+    assert state.restore_notes == ["fault never applied: nothing to undo in Azure"]
 
 
 def test_keep_leaves_everything_in_place() -> None:
