@@ -8,21 +8,34 @@
 #                     subscription, Contributor on rg-sandbox
 #   /scratch          per-run output (what-if JSON, compiled templates)
 #
+# Also runs the Bicep MCP server (opsagent_tools.bicep_mcp): `bicep-mcp` on stdio, started
+# by the agent with `docker exec -i`. Keep BICEP_MCP_VERSION equal to BICEP_VERSION.
+#
 # Build: docker build -t opsagent-sandbox:local local/sandbox  (scripts/setup.sh does this)
+
+# .NET 10 runtime for the Bicep MCP server (a framework-dependent .NET tool).
+FROM mcr.microsoft.com/dotnet/runtime:10.0-noble AS dotnet
+
 FROM ubuntu:24.04
 
 ARG BICEP_VERSION=v0.49.2
 ARG OPA_VERSION=1.23.0
+# NuGet Azure.Bicep.McpServer; the hash is NuGet's packageHash (SHA512) for this version.
+ARG BICEP_MCP_VERSION=0.49.2
+ARG BICEP_MCP_SHA512=c151314ea8fb51027e594a571aad5ad01c6b81de0689279065f1318afc4a29606e48779768a2f11e812430fc3c7f5ad1a7e62ffd5566a4817f0b2f3663856908
 
 ENV DEBIAN_FRONTEND=noninteractive \
     AZURE_CORE_COLLECT_TELEMETRY=no \
     AZURE_CORE_ONLY_SHOW_ERRORS=yes \
+    DOTNET_ROOT=/usr/share/dotnet \
+    DOTNET_NOLOGO=1 \
+    DOTNET_CLI_TELEMETRY_OPTOUT=1 \
     PATH=/opt/opsagent/bin:$PATH
 
 # python3 is needed by the agent's file tools (deepagents reads files with a small script).
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates curl gnupg jq git python3 \
-      lsb-release apt-transport-https \
+      lsb-release apt-transport-https unzip libstdc++6 libssl3t64 zlib1g \
  && curl -fsSL https://packages.microsoft.com/config/ubuntu/24.04/packages-microsoft-prod.deb -o /tmp/ms.deb \
  && dpkg -i /tmp/ms.deb && rm /tmp/ms.deb \
  && apt-get update && apt-get install -y --no-install-recommends powershell \
@@ -38,6 +51,15 @@ RUN curl -fsSLo /usr/local/bin/bicep \
  && az config set bicep.use_binary_from_path=true --only-show-errors \
  && pwsh -NoProfile -Command "Set-PSRepository PSGallery -InstallationPolicy Trusted; \
       Install-Module PSRule.Rules.Azure -Scope AllUsers -Force"
+
+COPY --from=dotnet /usr/share/dotnet /usr/share/dotnet
+RUN ln -s /usr/share/dotnet/dotnet /usr/local/bin/dotnet \
+ && curl -fsSLo /tmp/bicep-mcp.nupkg \
+      "https://api.nuget.org/v3-flatcontainer/azure.bicep.mcpserver/${BICEP_MCP_VERSION}/azure.bicep.mcpserver.${BICEP_MCP_VERSION}.nupkg" \
+ && echo "${BICEP_MCP_SHA512}  /tmp/bicep-mcp.nupkg" | sha512sum -c - \
+ && unzip -q /tmp/bicep-mcp.nupkg 'tools/net10.0/any/*' -d /tmp/bicep-mcp \
+ && mv /tmp/bicep-mcp/tools/net10.0/any /opt/bicep-mcp \
+ && rm -rf /tmp/bicep-mcp /tmp/bicep-mcp.nupkg
 
 COPY bin/ /opt/opsagent/bin/
 RUN chmod +x /opt/opsagent/bin/* && mkdir -p /workspace /scratch

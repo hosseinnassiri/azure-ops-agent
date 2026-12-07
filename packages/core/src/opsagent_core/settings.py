@@ -80,6 +80,9 @@ class Settings(BaseSettings):
     change_auto_merge: bool = True
     # Branch a change run starts from (origin/<branch>); PRs always target main.
     change_base: str = "main"
+    # Bicep MCP server in the sandbox (best practices, AVM catalog, schemas, snapshot).
+    # Off only to run with an image built before it was added.
+    bicep_mcp: bool = True
     foundry_endpoint: HttpUrl | None = None
     foundry_api_version: str = "2025-04-01-preview"
     servicebus_namespace: str | None = None
