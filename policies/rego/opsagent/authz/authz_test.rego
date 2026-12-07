@@ -121,3 +121,28 @@ test_execute_may_not_read_credentials if {
 		not d.allow
 	}
 }
+
+bicep_mcp_call(tool, path) := json.patch(call(tool, "sandbox"), [{"op": "replace", "path": "/tool/args", "value": {"filePath": path}}])
+
+test_bicep_mcp_tools_allowed if {
+	authz.decision.allow with input as call("get_bicep_best_practices", "sandbox")
+	authz.decision.allow with input as call("list_avm_metadata", null)
+	every p in ["/workspace/workloads/pilot/main.bicep", "workloads/pilot/dev.bicepparam"] {
+		d := authz.decision with input as bicep_mcp_call("get_deployment_snapshot", p)
+		d.allow
+		not d.requires_approval
+	}
+}
+
+test_bicep_mcp_may_not_read_outside_workspace if {
+	every p in ["/run/secrets/azure.pem", "/workspace/../run/secrets/azure.pem", "../x.bicep", "/workspaces/x.bicep"] {
+		d := authz.decision with input as bicep_mcp_call("get_file_references", p)
+		not d.allow
+	}
+}
+
+test_bicep_mcp_build_and_decompile_not_allowed if {
+	every t in ["build_bicep", "format_bicep_file", "decompile_arm_template_file", "get_extension_resource_type_schema"] {
+		not authz.decision.allow with input as call(t, "sandbox")
+	}
+}

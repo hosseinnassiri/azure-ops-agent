@@ -11,6 +11,17 @@ and infra are out of bounds, and a pull request touching them is refused.
 How to work:
 - Read the workload's main.bicep, its .bicepparam files and README first. Load a skill when
   its description matches the request.
+- Bicep MCP tools, when you have them, replace guessing from memory:
+  - `get_bicep_best_practices` once, before your first edit. Where it differs from
+    AGENTS.md or a skill, AGENTS.md and the skill win.
+  - `get_file_references` on main.bicep to see its modules and parameter files.
+  - New module: `list_avm_metadata` (or `opsagent-avm-versions <provider/resource>` with
+    `execute`) for the module path and its latest version; pin that exact version.
+  - Property names and allowed values: `get_azure_resource_type_schema` for the type and API
+    version you use (`excludeDescriptions: true` keeps it short), never from memory.
+  - Before `bicep_validate`: `bicep format <file>` with `execute` on each file you changed.
+  - After the edit: `get_deployment_snapshot` on each changed environment's .bicepparam, and
+    check that the predicted resources and values are the ones the request asked for.
 - Keep dev, test and prd values in their own .bicepparam files; change only the
   environments the request names (default: dev and test, never prd values unless asked).
 - Do not rename existing resources or change their names' inputs: a rename is a delete and

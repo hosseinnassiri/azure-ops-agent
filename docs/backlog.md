@@ -39,7 +39,10 @@ and one PR per milestone (or per two or three tasks), each PR green on CI before
 ## M2 Read-only agent (weeks 4 to 6)
 - [x] Orchestrator and subagents on Foundry (Entra sign-in) with Postgres checkpointer and store
 - [x] Read-only tools: graph_query, impact_of, similar_episodes, resource_graph_query, log_query
-- [ ] MCP wiring: Azure, Bicep, Microsoft Learn, GitHub
+- [x] MCP wiring, Bicep: the Bicep MCP server (Azure.Bicep.McpServer, pinned with the Bicep
+  CLI) runs in each change run's sandbox; bicep_author gets best practices, the AVM catalog,
+  resource schemas, file references and deployment snapshots (OPA: files under /workspace only)
+- [ ] MCP wiring: Azure, Microsoft Learn, GitHub
 - [x] OPA authorization middleware on the orchestrator and every subagent, fail closed,
   JSON decision log, prd approval interrupt from `requires_approval`
 - [x] `opsagent ask` / `opsagent chat` in process, with approvals at the prompt
