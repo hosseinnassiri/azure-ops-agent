@@ -12,10 +12,15 @@
   resource groups become issues; each gets a read-only triage comment, and a fix run when
   the triage puts the cause in the workload's Bicep (dev and test only).
 
-Schedule both with scripts/schedule-jobs.ps1 (Windows Task Scheduler).
+- ``jobs serve`` runs the job catalog (agent-config/jobs.yaml) on its crons until stopped.
+  Once the agent is hosted, the same catalog becomes Azure Container Apps scheduled jobs.
 """
 
 import os
+import subprocess
+import sys
+import time
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Any, cast
 
@@ -231,6 +236,7 @@ def run_job(
     if name not in JOBS:
         fail(ValueError(f"unknown job {name!r} (known: {', '.join(JOBS)})"))
     root = Path(os.getcwd())
+    typer.echo(f"job {name} started {datetime.now(UTC):%Y-%m-%d %H:%M:%S} UTC")
     if name == "alert-triage":
         try:
             failed = _alert_triage(root, max_fixes)
@@ -262,3 +268,59 @@ def run_job(
             typer.secho(f"error: fix #{issue.number} failed: {exc}", fg=typer.colors.RED)
     if failed:
         raise typer.Exit(code=1)
+
+
+def _launch(job: Any, log_path: Path) -> subprocess.Popen[bytes]:
+    """Run ``opsagent jobs run <name>`` with this interpreter, output appended to the log."""
+    with log_path.open("ab") as out:
+        return subprocess.Popen(  # noqa: S603 - fixed command, job name from the catalog
+            [sys.executable, "-m", "opsagent_cli.main", *job.command[1:]],
+            stdout=out,
+            stderr=subprocess.STDOUT,
+            stdin=subprocess.DEVNULL,
+        )
+
+
+@jobs_app.command("serve")
+def serve(
+    once: Annotated[
+        bool, typer.Option("--once", help="Check the schedule once and exit (for testing).")
+    ] = False,
+) -> None:
+    """Run the jobs in agent-config/jobs.yaml on their crons (UTC) until stopped with Ctrl+C.
+    Each run is `opsagent jobs run <name>` in its own process, logged to
+    .opsagent/logs/<job>-<date>.log. A job still running at its next slot skips that slot."""
+    from opsagent_agent.jobs import CATALOG, CronError, Scheduler, load_jobs  # noqa: PLC0415
+
+    root = Path(os.getcwd())
+    try:
+        jobs = load_jobs(root / CATALOG)
+    except (OSError, CronError) as exc:
+        fail(exc)
+    unknown = [j.name for j in jobs if j.name not in JOBS]
+    if unknown:
+        fail(ValueError(f"{CATALOG}: unknown jobs {unknown} (known: {', '.join(JOBS)})"))
+
+    def log(msg: str) -> None:
+        typer.echo(f"{datetime.now(UTC):%Y-%m-%d %H:%M:%S}Z {msg}")
+
+    sched = Scheduler(
+        jobs,
+        state_path=root / ".opsagent" / "jobs-state.json",
+        log_dir=root / ".opsagent" / "logs",
+        launch=_launch,
+        log=log,
+    )
+    for job in jobs:
+        log(f"{job.name}: cron '{job.cron.expr}' UTC, timeout {job.timeout_minutes} min")
+    try:
+        while True:
+            sched.tick(datetime.now(UTC))
+            if once:
+                break
+            time.sleep(60 - datetime.now(UTC).second + 1)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        if not once:
+            sched.stop()

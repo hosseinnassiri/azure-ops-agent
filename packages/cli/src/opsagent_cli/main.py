@@ -43,3 +43,7 @@ def version(api_url: ApiUrl = "http://localhost:8000") -> None:
     resp.raise_for_status()
     for key, value in resp.json().items():
         typer.echo(f"{key}: {value if value is not None else '(not set)'}")
+
+
+if __name__ == "__main__":
+    app()

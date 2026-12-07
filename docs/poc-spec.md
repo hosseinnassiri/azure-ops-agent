@@ -263,13 +263,14 @@ The web chat (Agent Chat UI) talks to the same API, using the LangGraph streamin
     opsagent ask "what depends on kv-pilot-dev?"
     opsagent change "add Azure Cache for Redis to pilot dev" --env dev
     opsagent runs list | show <id> | approve <id> | reject <id> --reason "..."
-    opsagent jobs trigger drift-nightly
+    opsagent jobs run drift-nightly
+    opsagent jobs serve
     opsagent graph sync --full
 
 ### Events
 
 - **Service Bus queue `agent-triggers`**: alerts, schedules and GitHub commands, as `{trigger, payload, dedupe_key}`. A worker app consumes them and starts runs.
-- **Schedules**: while the agent runs locally, a scheduler in the worker (not built yet, see backlog); ACA jobs on cron once hosted. `drift-nightly` runs at 02:00 and `compliance-hourly` every hour, both in the region's local time.
+- **Schedules**: one catalog, `agent-config/jobs.yaml` (name, cron, timeout). While the agent runs locally, `opsagent jobs serve` runs it; once hosted, each entry is a Container Apps job with a schedule trigger running `opsagent jobs run <name>`. Crons are in UTC, as in Container Apps: `drift-nightly` (scan and compliance together) at 07:00 UTC (02:00 EST) and `alert-triage` every 10 minutes.
 
 ## Testing and evals
 

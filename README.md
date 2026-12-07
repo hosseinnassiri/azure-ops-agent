@@ -46,8 +46,9 @@ uv run opsagent --help
 uv run opsagent graph migrate && uv run opsagent graph sync --full   # estate graph (needs az access)
 uv run opsagent scan                       # drift + compliance scan, one issue per finding (M5)
 uv run opsagent fix 42                     # fix run on finding issue #42
-uv run opsagent jobs run drift-nightly     # scan + auto-fix runs; schedule: scripts/schedule-jobs.ps1
+uv run opsagent jobs run drift-nightly     # scan + auto-fix runs
 uv run opsagent jobs run alert-triage      # fired alerts -> issues, triage comment, fix run
+uv run opsagent jobs serve                 # run agent-config/jobs.yaml on its crons until Ctrl+C
 ```
 
 Tools: [uv](https://docs.astral.sh/uv/), [Bicep CLI](https://github.com/Azure/bicep),
