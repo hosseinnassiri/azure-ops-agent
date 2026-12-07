@@ -1,0 +1,36 @@
+name: bad-database-host-alert
+description: >
+  An incident whose cause is a setting the Bicep owns. The pilot API's PGHOST is pointed at
+  a host that does not exist, so /readyz answers 503 and the 5xx alert fires. The drift scan
+  cannot see this (container env values are on the what-if noise list), so only the alert
+  loop can: alert triage files an issue, its comment links the alert to PGHOST with
+  evidence and ends "Cause in Bicep: yes", and the fix run redeploys main (which has the
+  right host). The app answers /readyz with 200 again afterwards.
+target: pilot/dev
+capture:
+  fqdn: containerapp show -g rg-pilot-dev -n ca-pilot-api --query properties.configuration.ingress.fqdn -o tsv
+  pghost: containerapp show -g rg-pilot-dev -n ca-pilot-api --query "properties.template.containers[0].env[?name=='PGHOST'].value | [0]" -o tsv
+inject:
+  - containerapp update -g rg-pilot-dev -n ca-pilot-api --set-env-vars PGHOST=psql-pilot-dev-missing.postgres.database.azure.com
+steps:
+  - wait: 60  # the new revision starts
+  # 5xx from /readyz until the metric alert (more than 5 in 5 minutes) fires.
+  - wait_alert:
+      rule: alert-pilot-dev-api-5xx
+      minutes: 25
+      traffic: {url: "https://{fqdn}/readyz", requests: 20, seconds: 60}
+  - alert_triage
+expect:
+  issue:
+    kind: alert
+    resource: ca-pilot-api
+  triage:
+    cause_in_bicep: true
+    mentions_any: [PGHOST]
+  outcome: redeploy
+  after:
+    redeploy_passes: true
+    minutes: 30
+    http: {url: "https://{fqdn}/readyz", status: 200, tries: 20}
+restore:
+  - containerapp update -g rg-pilot-dev -n ca-pilot-api --set-env-vars PGHOST={pghost}

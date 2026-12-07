@@ -88,3 +88,30 @@ test_env_values_from_reference_are_noise if {
 	some f in fs
 	f.properties == ["properties.template.scale.maxReplicas"]
 }
+
+test_security_property_drift_is_flagged if {
+	fs := feedback.findings with input as scan("dev", [modify(kv, ["properties.enableRbacAuthorization"])])
+	some f in fs
+	f.class == "modified"
+	f.security
+	f.auto_fix
+}
+
+test_ingress_allow_insecure_is_flagged if {
+	fs := feedback.findings with input as scan("dev", [modify(ca, ["properties.configuration.ingress.allowInsecure"])])
+	some f in fs
+	f.security
+}
+
+test_scale_drift_is_not_security if {
+	fs := feedback.findings with input as scan("dev", [modify(ca, ["properties.template.scale.maxReplicas"])])
+	some f in fs
+	not f.security
+}
+
+test_security_flag_needs_matching_type if {
+	# allowInsecure is listed for container apps only
+	fs := feedback.findings with input as scan("dev", [modify(kv, ["properties.configuration.ingress.allowInsecure"])])
+	some f in fs
+	not f.security
+}

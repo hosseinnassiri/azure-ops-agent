@@ -150,5 +150,23 @@ opsagent_config:
       - {type: "microsoft.insights/diagnosticsettings", path: "properties.logAnalyticsDestinationType"}
       - {type: "microsoft.insights/diagnosticsettings", path: "properties.logs.**"}
       - {type: "microsoft.insights/diagnosticsettings", path: "properties.metrics.**"}
+    # Drift on these properties weakens security (WAF Security pillar): the finding is
+    # flagged "security", labelled security, and its fix run restores main (redeploy); it
+    # never keeps the live value. Same glob rules as noise_properties.
+    security_properties:
+      - {type: "microsoft.keyvault/vaults", path: "properties.enableRbacAuthorization"}
+      - {type: "microsoft.keyvault/vaults", path: "properties.publicNetworkAccess"}
+      - {type: "microsoft.keyvault/vaults", path: "properties.networkAcls.**"}
+      - {type: "microsoft.keyvault/vaults", path: "properties.enablePurgeProtection"}
+      - {type: "microsoft.keyvault/vaults", path: "properties.enableSoftDelete"}
+      - {type: "microsoft.app/containerapps", path: "properties.configuration.ingress.allowInsecure"}
+      - {type: "microsoft.app/containerapps", path: "properties.configuration.ingress.ipSecurityRestrictions*"}
+      - {type: "microsoft.app/containerapps", path: "identity.**"}
+      - {type: "microsoft.dbforpostgresql/flexibleservers", path: "properties.authConfig.**"}
+      - {type: "microsoft.dbforpostgresql/flexibleservers", path: "properties.network.publicNetworkAccess"}
+      - {type: "microsoft.dbforpostgresql/flexibleservers/firewallrules", path: "properties.*IpAddress"}
+      - {type: "microsoft.dbforpostgresql/flexibleservers/administrators", path: "**"}
+      - {type: "*", path: "properties.minimumTlsVersion"}
+      - {type: "*", path: "properties.minTlsVersion"}
     # Policy definitions whose non-compliance is expected in the POC (by exception).
     ignored_policy_definitions: []

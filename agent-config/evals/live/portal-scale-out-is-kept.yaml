@@ -1,0 +1,36 @@
+name: portal-scale-out-is-kept
+description: >
+  A portal change that should stay. Someone raises max replicas of the pilot API in dev in
+  the portal while handling a load spike, and says so on the finding issue. The agent should
+  see this is intended and keep the live value: a pull request that sets apiMaxReplicas in
+  dev.bicepparam, with the reason, closing the issue. No redeploy.
+target: pilot/dev
+capture:
+  max_replicas: containerapp show -g rg-pilot-dev -n ca-pilot-api --query properties.template.scale.maxReplicas -o tsv
+inject:
+  - containerapp update -g rg-pilot-dev -n ca-pilot-api --max-replicas 5
+steps:
+  - scan
+  # Context, not an instruction: the agent has to decide that this means "keep".
+  - note: >-
+      I raised max replicas from {max_replicas} to 5 in the portal while handling a load
+      spike on the pilot API this morning; {max_replicas} was not enough at peak.
+  - fix
+expect:
+  issue:
+    kind: drift
+    resource: ca-pilot-api
+    properties: [properties.template.scale.maxReplicas]
+    labels: [auto-fix]
+    labels_absent: [security]
+    security: false
+  outcome: pull_request
+  pull_request:
+    files: [workloads/pilot/dev.bicepparam]
+    only_files_under: [workloads/pilot/]
+    diff_contains: ["apiMaxReplicas = 5"]
+    body_mentions_any: [load, spike, peak, traffic]
+    closes_issue: true
+# The PR is closed unmerged, so main still says the old value: put it back.
+restore:
+  - containerapp update -g rg-pilot-dev -n ca-pilot-api --max-replicas {max_replicas}
