@@ -243,7 +243,8 @@ def issue_body(f: Finding, scan_id: str) -> str:
     else:
         lines[-1] += (
             "a person decides. Run `uv run opsagent fix <this issue number>` to have the "
-            "agent fix it, or close the issue if the difference is expected."
+            "agent fix it, or close the issue as *not planned* if the difference is expected "
+            "(the scan then never files it again)."
         )
     lines += ["", f"<!-- opsagent:finding {json.dumps(f.to_json(), sort_keys=True)} -->"]
     return "\n".join(lines)
@@ -360,20 +361,35 @@ class IssueTracker:
             url=str(raw.get("html_url", "")),
         )
 
-    def open_findings(self) -> list[Issue]:
-        issues: list[Issue] = []
+    def _findings(self, state: str) -> list[Mapping[str, Any]]:
+        out: list[Mapping[str, Any]] = []
         for page in range(1, 20):
             raw = cast(
                 list[Mapping[str, Any]],
                 self.api(
-                    f"repos/{{owner}}/{{repo}}/issues?state=open&labels={FINDING_LABEL}"
+                    f"repos/{{owner}}/{{repo}}/issues?state={state}&labels={FINDING_LABEL}"
                     f"&per_page=100&page={page}"
                 ),
             )
-            issues += [self._issue(i) for i in raw if "pull_request" not in i]
+            out += [i for i in raw if "pull_request" not in i]
             if len(raw) < 100:  # noqa: PLR2004 - page size
                 break
-        return issues
+        return out
+
+    def open_findings(self) -> list[Issue]:
+        return [self._issue(i) for i in self._findings("open")]
+
+    def accepted_fingerprints(self) -> set[str]:
+        """Findings a person closed as "not planned": an accepted difference, never filed
+        again."""
+        out: set[str] = set()
+        for raw in self._findings("closed"):
+            if raw.get("state_reason") != "not_planned":
+                continue
+            f = self._issue(raw).finding
+            if f is not None:
+                out.add(f.fingerprint)
+        return out
 
     def get(self, number: int) -> Issue:
         return self._issue(self.api(f"repos/{{owner}}/{{repo}}/issues/{number}"))
@@ -420,12 +436,14 @@ class SyncResult:
     created: list[str] = field(default_factory=list[str])
     updated: list[str] = field(default_factory=list[str])
     closed: list[str] = field(default_factory=list[str])
+    accepted: list[str] = field(default_factory=list[str])
 
     def lines(self) -> list[str]:
         return (
             [f"filed {u}" for u in self.created]
             + [f"still open {u}" for u in self.updated]
             + [f"resolved {u}" for u in self.closed]
+            + [f"accepted earlier (closed as not planned) {u}" for u in self.accepted]
         )
 
 
@@ -439,6 +457,7 @@ def sync_issues(
     close open ones of a scanned (kind, workload, environment) that the scan no longer finds.
     Environments whose scan failed are not in ``scanned``, so their issues stay open."""
     result = SyncResult()
+    accepted = tracker.accepted_fingerprints()
     open_by_fp: dict[str, Issue] = {}
     for issue in tracker.open_findings():
         f = issue.finding
@@ -450,6 +469,9 @@ def sync_issues(
         if fp in seen:
             continue
         seen.add(fp)
+        if fp in accepted:
+            result.accepted.append(f"{f.workload}-{f.environment} {f.resource_name}")
+            continue
         body = issue_body(f, scan_id)
         existing = open_by_fp.get(fp)
         if existing is None:

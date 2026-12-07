@@ -173,7 +173,8 @@ class FakeGitHub:
         method = args[args.index("-X") + 1] if "-X" in args else "GET"
         out: Any = None
         if path.startswith("repos/{owner}/{repo}/issues?"):
-            out = [i for i in self.issues if i["state"] == "open"]
+            state = "closed" if "state=closed" in path else "open"
+            out = [i for i in self.issues if i["state"] == state]
         elif method == "POST" and path == "repos/{owner}/{repo}/issues":
             assert body is not None
             n = 100 + len(self.issues)
@@ -214,21 +215,30 @@ def test_sync_files_updates_and_closes() -> None:
     still = _finding()
     gone = _finding(properties=("tags.owner",))
     other_env = _finding(environment="prd", auto_fix=False)
-    gh = FakeGitHub([_open_issue(1, still), _open_issue(2, gone), _open_issue(3, other_env)])
+    accepted = _finding(klass="unknown", properties=(), auto_fix=False)
+    gh = FakeGitHub(
+        [
+            _open_issue(1, still),
+            _open_issue(2, gone),
+            _open_issue(3, other_env),
+            {**_open_issue(4, accepted), "state": "closed", "state_reason": "not_planned"},
+        ]
+    )
     new = _finding(klass="missing", properties=())
     result = sync_issues(
         IssueTracker(Path("."), runner=gh),
-        [still, new, new],
+        [still, new, new, accepted],
         {("drift", "pilot", "dev")},
         "scan-2",
     )
-    assert result.created == ["https://gh/i/103"]
+    assert result.created == ["https://gh/i/104"]
     assert result.updated == ["https://gh/i/1"]
     assert result.closed == ["https://gh/i/2"]
+    assert result.accepted == ["pilot-dev ca-pilot-dev"]
     states = {i["number"]: i["state"] for i in gh.issues}
-    assert states == {1: "open", 2: "closed", 3: "open", 103: "open"}
+    assert states == {1: "open", 2: "closed", 3: "open", 4: "closed", 104: "open"}
     assert "scan `scan-2`" in gh.issues[0]["body"]
-    assert result.lines()[0] == "filed https://gh/i/103"
+    assert result.lines()[0] == "filed https://gh/i/104"
 
 
 def test_tracker_raises_on_gh_errors() -> None:

@@ -76,3 +76,15 @@ test_noncompliant_policy_state_is_a_finding if {
 	f.policy.definition == "d1"
 	f.auto_fix
 }
+
+test_child_type_noise_from_config if {
+	db := "/subscriptions/s/resourceGroups/rg-pilot-dev/providers/Microsoft.DBforPostgreSQL/flexibleServers/psql/databases/app"
+	fs := feedback.findings with input as scan("dev", [{"changeType": "Modify", "resourceId": db, "resourceType": "Microsoft.DBforPostgreSQL/flexibleServers/databases", "properties": ["properties"]}])
+	count(fs) == 0
+}
+
+test_env_values_from_reference_are_noise if {
+	fs := feedback.findings with input as scan("dev", [modify(ca, ["properties.template.containers.0.env.1.value", "properties.template.scale.maxReplicas"])])
+	some f in fs
+	f.properties == ["properties.template.scale.maxReplicas"]
+}

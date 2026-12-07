@@ -121,12 +121,34 @@ opsagent_config:
     # above (auto_fix_environments); elsewhere it waits for a person.
     max_triage_runs: 3
     # what-if property paths that are not drift: path is a glob ("." separates segments,
-    # ** spans them), type is "*" or one lower-case resource type.
+    # ** spans them), type is "*" or one lower-case resource type. A finding a person closes
+    # as "not planned" is never filed again (accepted difference).
     noise_properties:
       - {type: "*", path: "properties.provisioningState"}
       - {type: "*", path: "etag"}
       - {type: "*", path: "systemData.**"}
+      # Seen in a clean what-if of pilot dev (PR 34, 2026-12-07): defaults the API fills in,
+      # create-only settings, and values from reference() that what-if cannot evaluate.
       - {type: "microsoft.app/containerapps", path: "properties.latestRevision*"}
       - {type: "microsoft.app/containerapps", path: "properties.outboundIpAddresses*"}
+      - {type: "microsoft.app/containerapps", path: "properties.configuration.ingress.traffic*"}
+      - {type: "microsoft.app/containerapps", path: "properties.template.containers.*.env.*.value"}
+      - {type: "microsoft.app/containerapps", path: "properties.template.scale.cooldownPeriod"}
+      - {type: "microsoft.app/containerapps", path: "properties.template.scale.pollingInterval"}
+      - {type: "microsoft.app/managedenvironments", path: "properties.appLogsConfiguration.logAnalyticsConfiguration.customerId"}
+      - {type: "microsoft.app/managedenvironments", path: "properties.peerAuthentication*"}
+      - {type: "microsoft.app/managedenvironments", path: "properties.vnetConfiguration*"}
+      - {type: "microsoft.dbforpostgresql/flexibleservers", path: "properties.createMode"}
+      - {type: "microsoft.dbforpostgresql/flexibleservers", path: "properties.dataEncryption*"}
+      - {type: "microsoft.dbforpostgresql/flexibleservers", path: "properties.replica*"}
+      - {type: "microsoft.dbforpostgresql/flexibleservers", path: "properties.replicationRole"}
+      - {type: "microsoft.dbforpostgresql/flexibleservers", path: "properties.storage.iops"}
+      - {type: "microsoft.dbforpostgresql/flexibleservers", path: "properties.storage.tier"}
+      - {type: "microsoft.dbforpostgresql/flexibleservers/databases", path: "properties"}
+      - {type: "microsoft.dbforpostgresql/flexibleservers/firewallrules", path: "properties.sourceAddressPrefixes"}
+      - {type: "microsoft.keyvault/vaults", path: "properties.createMode"}
+      - {type: "microsoft.insights/diagnosticsettings", path: "properties.logAnalyticsDestinationType"}
+      - {type: "microsoft.insights/diagnosticsettings", path: "properties.logs.**"}
+      - {type: "microsoft.insights/diagnosticsettings", path: "properties.metrics.**"}
     # Policy definitions whose non-compliance is expected in the POC (by exception).
     ignored_policy_definitions: []
