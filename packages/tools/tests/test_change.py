@@ -17,7 +17,9 @@ from opsagent_tools import (
     DockerSandbox,
     SandboxSpec,
     make_change_tools,
+    preview_only_change,
     render_pr_body,
+    teardown_sandbox,
 )
 from opsagent_tools.workspace import _run as git_run  # pyright: ignore[reportPrivateUsage]
 
@@ -136,13 +138,20 @@ def test_non_json_output_is_wrapped_with_the_exit_code() -> None:
     assert out["exit_code"] == 127
 
 
+def _ctx(*whatif_passed: str) -> ChangeContext:
+    ctx = ChangeContext(run_id="r1", workspace=ChangeWorkspace(Path("."), "r1"))
+    ctx.whatif_passed.extend(whatif_passed)
+    return ctx
+
+
 def test_sandbox_deploy_clamps_ttl_and_quotes_paths() -> None:
     fx = FakeExec('{"passed": true}')
-    tool = _tools(fx)["sandbox_deploy"]
+    bad = "workloads/pilot/dev.bicepparam; rm -rf /"
+    tool = _tools(fx, _ctx(bad))["sandbox_deploy"]
     tool.invoke(
         {
             "template": "workloads/pilot/main.bicep",
-            "parameters": "workloads/pilot/dev.bicepparam; rm -rf /",
+            "parameters": bad,
             "environment": "sandbox",
             "ttl_hours": 99,
             "include_database": True,
@@ -175,7 +184,7 @@ def test_pr_body_has_every_template_section() -> None:
 
 
 def test_sandbox_deploy_records_a_pass_only_when_it_passed() -> None:
-    ctx = ChangeContext(run_id="r1", workspace=ChangeWorkspace(Path("."), "r1"))
+    ctx = _ctx("w/dev.bicepparam")
     args = {
         "template": "t.bicep",
         "parameters": "/workspace/w/dev.bicepparam",
@@ -187,6 +196,77 @@ def test_sandbox_deploy_records_a_pass_only_when_it_passed() -> None:
     assert ctx.sandbox_passed == []
     _tools(FakeExec('{"passed": true}'), ctx)["sandbox_deploy"].invoke(args)
     assert ctx.sandbox_passed == ["w/dev.bicepparam"]
+    # Both attempts may have created the stack, so the run deletes it either way.
+    assert ctx.sandbox_stacks == ["stk-sbx-r1", "stk-sbx-r1"]
+
+
+def test_sandbox_deploy_refused_until_whatif_passed() -> None:
+    ctx = _ctx()
+    args = {"template": "t.bicep", "parameters": "w/dev.bicepparam", "environment": "sandbox"}
+    fx = FakeExec('{"passed": true}')
+    tools = _tools(fx, ctx)
+    out = json.loads(tools["sandbox_deploy"].invoke(args))
+    assert out["failed_step"] == "precondition"
+    assert fx.commands == []
+    assert ctx.sandbox_stacks == []
+
+    tools["whatif"].invoke({"template": "t.bicep", "parameters": "/workspace/w/dev.bicepparam"})
+    assert ctx.whatif_passed == ["w/dev.bicepparam"]
+    out = json.loads(tools["sandbox_deploy"].invoke(args))
+    assert out["passed"] is True
+    assert fx.commands[-1][0].startswith("opsagent-deploy t.bicep w/dev.bicepparam")
+
+
+def test_failed_whatif_is_not_recorded() -> None:
+    ctx = _ctx()
+    _tools(FakeExec('{"passed": false, "failed_step": "policy"}', code=1), ctx)["whatif"].invoke(
+        {"template": "t.bicep", "parameters": "w/dev.bicepparam"}
+    )
+    assert ctx.whatif_passed == []
+
+
+def test_teardown_starts_an_async_stack_delete_per_stack() -> None:
+    ctx = _ctx()
+    ctx.sandbox_stacks += ["stk-sbx-r1", "stk-sbx-r1"]
+    fx = FakeExec("")
+    notes = teardown_sandbox(fx, ctx)
+    assert len(fx.commands) == 1
+    cmd = fx.commands[0][0]
+    assert cmd.startswith("az rest --method delete")
+    assert "/deploymentStacks/stk-sbx-r1?" in cmd
+    assert "unmanageAction.Resources=delete" in cmd
+    assert "${OPSAGENT_SANDBOX_RG:-rg-sandbox}" in cmd
+    assert notes == ["sandbox stack stk-sbx-r1: delete started"]
+
+
+def test_teardown_failure_points_at_the_cleanup_job() -> None:
+    ctx = _ctx()
+    ctx.sandbox_stacks.append("stk-sbx-r1")
+    notes = teardown_sandbox(FakeExec("AuthorizationFailed", code=1), ctx)
+    assert "AuthorizationFailed" in notes[0]
+    assert "cleanup job" in notes[0]
+
+
+def test_teardown_without_a_deploy_does_nothing() -> None:
+    fx = FakeExec("")
+    assert teardown_sandbox(fx, _ctx()) == []
+    assert fx.commands == []
+
+
+@pytest.mark.parametrize(
+    ("paths", "expected"),
+    [
+        (["workloads/pilot/dev.bicepparam"], True),
+        (["workloads/pilot/dev.bicepparam", "workloads/pilot/prd.bicepparam"], True),
+        (["workloads/pilot/main.bicep", "workloads/pilot/dev.bicepparam"], False),
+        (["workloads/shop/landing-zone.bicepparam"], False),
+        (["workloads/pilot/sandbox.bicepparam"], False),
+        (["workloads/pilot/nested/dev.bicepparam"], False),
+        ([], False),
+    ],
+)
+def test_preview_only_change(paths: list[str], expected: bool) -> None:
+    assert preview_only_change(paths) is expected
 
 
 def test_landing_zone_pr_body_names_deploy_vending() -> None:
@@ -325,12 +405,14 @@ def test_open_pr_refused_before_a_sandbox_deploy_passed(repo: Path) -> None:
     ws = ChangeWorkspace(repo, "r4", runner=gh)
     ws.create()
     (ws.path / "workloads" / "pilot" / "dev.bicepparam").write_text("param apiMaxReplicas = 5\n")
+    (ws.path / "workloads" / "pilot" / "main.bicep").write_text("param apiMaxReplicas int\n")
     ctx = ChangeContext(run_id="r4", workspace=ws, dry_run=True)
+    ctx.whatif_passed.append("workloads/pilot/dev.bicepparam")
     out = json.loads(
         _tools(FakeExec("{}"), ctx)["open_pull_request"].invoke(
             {
                 "title": "t",
-                "paths": ["workloads/pilot/dev.bicepparam"],
+                "paths": ["workloads/pilot/dev.bicepparam", "workloads/pilot/main.bicep"],
                 "intent": "i",
                 "changes": "c",
                 "whatif_summary": "w",
@@ -395,3 +477,40 @@ def test_dry_run_renders_without_pushing(repo: Path) -> None:
     assert "deploy-pilot pipeline" in out["body"]
     assert gh.calls == []
     assert _git(repo, "ls-remote", "origin", "agent/r3") == ""
+
+
+PR_ARGS: dict[str, Any] = {
+    "title": "pilot: 5 replicas",
+    "paths": ["workloads/pilot/dev.bicepparam"],
+    "intent": "i",
+    "changes": "c",
+    "whatif_summary": "w",
+    "checks": "k",
+    "sandbox_evidence": "what-if passed",
+}
+
+
+@needs_git
+def test_parameter_only_change_needs_a_whatif_of_every_changed_file(repo: Path) -> None:
+    ws = ChangeWorkspace(repo, "r6", runner=FakeGh())
+    ws.create()
+    (ws.path / "workloads" / "pilot" / "dev.bicepparam").write_text("param apiMaxReplicas = 5\n")
+    ctx = ChangeContext(run_id="r6", workspace=ws, dry_run=True)
+    out = json.loads(_tools(FakeExec("{}"), ctx)["open_pull_request"].invoke(PR_ARGS))
+    assert "parameter-only change" in out["error"]
+    assert out["missing_whatif"] == ["workloads/pilot/dev.bicepparam"]
+    assert ctx.opened == []
+
+
+@needs_git
+def test_parameter_only_change_opens_without_a_sandbox_deploy(repo: Path) -> None:
+    ws = ChangeWorkspace(repo, "r7", runner=FakeGh())
+    ws.create()
+    (ws.path / "workloads" / "pilot" / "dev.bicepparam").write_text("param apiMaxReplicas = 5\n")
+    ctx = ChangeContext(run_id="r7", workspace=ws, dry_run=True)
+    ctx.whatif_passed.append("workloads/pilot/dev.bicepparam")
+    out = json.loads(_tools(FakeExec("{}"), ctx)["open_pull_request"].invoke(PR_ARGS))
+    assert out["dry_run"] is True
+    assert "Sandbox deploy skipped: parameter-only change" in out["body"]
+    assert "what-if passed" in out["body"]
+    assert ctx.sandbox_stacks == []

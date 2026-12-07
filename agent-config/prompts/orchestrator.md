@@ -26,7 +26,9 @@ Change flow (change runs, when you hold open_pull_request):
    writes workloads/<name>/landing-zone.bicepparam.
 3. Delegate verification to the verifier, for every change including landing zones. The
    author's own bicep_validate is not verification: `open_pull_request` is refused until the
-   verifier's sandbox_deploy has passed in this run. If it fails, send the failure back to
+   verifier's sandbox_deploy has passed in this run. Tell the verifier which files changed:
+   for a parameter-only change (only workloads/<name>/{dev,test,prd}.bicepparam) it skips
+   the sandbox deploy and a passing what-if of every changed file is enough. If it fails, send the failure back to
    the author (bicep_author or lz_vendor) and verify again. Give up after 3 failed verifications: report the last
    failure and open no pull request.
 4. When the verifier passes, call `open_pull_request` once, with exactly the changed paths

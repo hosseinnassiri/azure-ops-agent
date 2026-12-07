@@ -2,6 +2,9 @@
 # Compiles a target .bicepparam (dev, test or prd values) to ARM parameters JSON and points it
 # at the sandbox: environmentName=sandbox, runId=$OPSAGENT_RUN_ID, and the database off unless
 # INCLUDE_DATABASE=1 (a PostgreSQL server adds ~10 minutes and cost to every run).
+# Cost-bearing values the file sets are forced to the cheapest ones: no always-on replica
+# (apiMinReplicas 0) and the smallest database (databaseSku Standard_B1ms). The OPA sandbox
+# cost rules (policies/rego/opsagent/change/sandbox_cost.rego) check the result in what-if.
 # Usage: opsagent-params <params.bicepparam> <out.json>
 set -euo pipefail
 src=${1:?params file}; dst=${2:?output}
@@ -11,5 +14,7 @@ jq --arg run "$run" --argjson db "$([[ "${INCLUDE_DATABASE:-0}" == "1" ]] && ech
   .parameters.environmentName = {value: "sandbox"}
   | .parameters.runId = {value: $run}
   | (if $db then . else .parameters.databaseEnabled = {value: false} end)
+  | (if .parameters.apiMinReplicas then .parameters.apiMinReplicas = {value: 0} else . end)
+  | (if .parameters.databaseSku then .parameters.databaseSku = {value: "Standard_B1ms"} else . end)
 ' "$dst.raw" > "$dst"
 rm -f "$dst.raw"

@@ -47,15 +47,29 @@ A change run:
    `/workspace`, the policies read-only, and the agent's certificate read-only (the container
    signs in to Azure as sp-opsagent-local: Reader, Contributor on rg-sandbox);
 3. runs the agent with the sandbox as its filesystem: bicep_author edits, the verifier runs
-   `bicep_validate`, `whatif` (rg-sandbox, with the target's values) and `sandbox_deploy`
-   (stack `stk-sbx-<runId>`, expires after 1 hour, smoke test);
+   `bicep_validate`, `whatif` (rg-sandbox, with the target's values, plus the sandbox cost
+   rules) and `sandbox_deploy` (stack `stk-sbx-<runId>`, smoke test). A parameter-only change
+   (only `workloads/<name>/{dev,test,prd}.bicepparam`) skips the sandbox deploy;
 4. opens a pull request (label `agent-change`) with your `git` and `gh` sign-in and turns on
    auto-merge. CI and the dev/test what-if run on the PR; after merge the pipeline deploys
    dev, then test, and posts each post-deploy check on the PR. The prd stage waits for approval.
 
-`--keep` keeps the worktree for a look afterwards. The sandbox stack stays until the
-cleanup job deletes it (every 30 minutes, once expired). Sandbox runs leave the PostgreSQL
-server out unless the change needs it (it adds ~10 minutes and cost).
+When the run ends, its sandbox stack is deleted (the delete runs on in Azure for a few
+minutes). `--keep` keeps the worktree and the stack for a look afterwards; the stack then
+lives until it expires (1 hour by default) and the cleanup job deletes it.
+
+Keeping sandbox cost near zero:
+- every sandbox run uses the cheapest values: no always-on replica, the smallest database
+  SKU, and no PostgreSQL server unless the change needs it (it adds ~10 minutes and cost);
+- the sandbox cost rules (`opsagent_config.sandbox` in `policies/data/config.yaml`) deny
+  expensive types and sizes in the what-if, and `sandbox_deploy` waits for that what-if;
+  Azure Policy on rg-sandbox denies the same types as a backstop;
+- `sandbox-cleanup` (every 30 minutes) deletes expired stacks, stacks without an expiry tag
+  and resources that no stack manages once they are 4 hours old;
+- a budget alert on rg-sandbox (3 a month by default) catches anything that slips through.
+
+After pulling this change, rebuild the sandbox image (`scripts/setup.sh`) so it has the new
+`opsagent-params`.
 
 Limits for now: the sandbox container has open egress and can read its own certificate (OPA
 refuses `execute` commands that name it, but that is a filter, not a boundary); its rights

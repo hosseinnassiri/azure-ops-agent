@@ -15,7 +15,7 @@ standing in for landing zones. All Bicep uses Azure Verified Modules pinned to e
 | `vending/main.bicep` + `workloads/<name>/landing-zone.bicepparam` | subscription | `deploy-vending` as `id-vend` (one approval) | `stk-lz-<name>` |
 | `../workloads/pilot/main.bicep` | `rg-pilot-<env>` | `deploy-pilot` as `id-deploy-pilot-<env>` | `stk-pilot-<env>` |
 | `../workloads/<name>/main.bicep` (vended workloads) | `rg-<name>-<env>` | `deploy-workloads` as `id-deploy-<name>-<env>` | `stk-<name>-<env>` |
-| verification runs | `rg-sandbox` | the agent (`sp-opsagent-local`) | `stk-sbx-<runId>`, deleted on expiry by `sandbox-cleanup` |
+| verification runs | `rg-sandbox` | the agent (`sp-opsagent-local`) | `stk-sbx-<runId>`, deleted when the run ends; `sandbox-cleanup` sweeps leftovers |
 
 ## Resource groups and identities
 

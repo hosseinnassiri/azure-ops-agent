@@ -2,7 +2,13 @@
 sandbox, validate, what-if, sandbox deploy, pull request)."""
 
 from opsagent_tools.azure import make_azure_tools
-from opsagent_tools.change import ChangeContext, make_change_tools, render_pr_body
+from opsagent_tools.change import (
+    ChangeContext,
+    make_change_tools,
+    preview_only_change,
+    render_pr_body,
+    teardown_sandbox,
+)
 from opsagent_tools.graph import impact_of, make_graph_tools, similar_episodes
 from opsagent_tools.offload import OffloadResult, estimate_tokens, offload_if_large
 from opsagent_tools.sandbox import DockerSandbox, SandboxError, SandboxSpec
@@ -22,6 +28,8 @@ __all__ = [
     "make_change_tools",
     "make_graph_tools",
     "offload_if_large",
+    "preview_only_change",
     "render_pr_body",
     "similar_episodes",
+    "teardown_sandbox",
 ]
