@@ -73,7 +73,7 @@ opsagent_config:
     redis_max_capacity: 0
     container_app_max_min_replicas: 0
     container_env_profiles: [consumption]
- Checked by opsagent.vending on every
+  # Workload landing zone vending (M4, infra/vending). Checked by opsagent.vending on every
   # workloads/<name>/landing-zone.bicepparam, in CI, in the agent's sandbox and in
   # deploy-vending. Defaults proposed 2026-12-06; change them here.
   vending:
