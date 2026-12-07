@@ -71,6 +71,60 @@ class AgentRuntime:
     change: ChangeSession | None = None
 
 
+def sandbox_env(settings: Settings) -> dict[str, str]:
+    """Environment for a sandbox container: the agent's Azure sign-in (certificate mounted
+    separately) and the values the .bicepparam files read with readEnvironmentVariable."""
+    env = {
+        k: v
+        for k in (
+            "AZURE_CLIENT_ID",
+            "AZURE_TENANT_ID",
+            "AZURE_SUBSCRIPTION_ID",
+            "OPSAGENT_OWNER",
+            "OPSAGENT_COST_CENTER",
+            "OPSAGENT_LOCATION",
+        )
+        if (v := os.environ.get(k))
+    }
+    env["OPSAGENT_SANDBOX_RG"] = settings.sandbox_resource_group
+    return env
+
+
+def _certificate() -> Path | None:
+    cert = os.environ.get("AZURE_CLIENT_CERTIFICATE_PATH")
+    return Path(cert) if cert and Path(cert).is_file() else None
+
+
+@contextmanager
+def open_sandbox(
+    settings: Settings,
+    repo_root: Path,
+    run_id: str,
+    *,
+    keep: bool = False,
+    scratch_branch: bool = False,
+) -> Generator[tuple[ChangeWorkspace, DockerSandbox]]:
+    """Worktree of origin/<change_base> on agent/<run_id> and a sandbox container on it,
+    signed in as sp-opsagent-local when local/.env has its certificate. ``scratch_branch``
+    deletes the local branch afterwards (runs that never push)."""
+    ws = ChangeWorkspace(repo_root, run_id, base=settings.change_base)
+    ws.create()
+    try:
+        spec = SandboxSpec(
+            run_id=run_id,
+            workspace=ws.path,
+            policies=ws.policies,
+            certificate=_certificate(),
+            env=sandbox_env(settings),
+            image=settings.sandbox_image,
+        )
+        with DockerSandbox(spec) as sandbox:
+            yield ws, sandbox
+    finally:
+        if not keep:
+            ws.remove(delete_branch=scratch_branch)
+
+
 @contextmanager
 def open_change_session(
     settings: Settings,
@@ -79,52 +133,33 @@ def open_change_session(
     *,
     keep: bool = False,
     dry_run: bool = False,
+    issue: int | None = None,
 ) -> Generator[ChangeSession]:
     """Worktree of origin/<change_base> on agent/<run_id>, and a sandbox container on it.
-    The container signs in as sp-opsagent-local when local/.env has its certificate.
-    ``dry_run`` renders the pull request instead of opening it. When the run ends, its
-    sandbox stack is deleted unless ``keep`` is set (then it lives until it expires)."""
-    ws = ChangeWorkspace(repo_root, run_id, base=settings.change_base)
-    ws.create()
-    try:
-        cert = os.environ.get("AZURE_CLIENT_CERTIFICATE_PATH")
-        env = {
-            k: v
-            for k in ("AZURE_CLIENT_ID", "AZURE_TENANT_ID", "AZURE_SUBSCRIPTION_ID")
-            if (v := os.environ.get(k))
-        }
-        env["OPSAGENT_SANDBOX_RG"] = settings.sandbox_resource_group
-        spec = SandboxSpec(
+    ``dry_run`` renders the pull request instead of opening it. ``issue`` is the finding a
+    fix run works on (M5). When the run ends, its sandbox stack is deleted unless ``keep``
+    is set (then it lives until it expires)."""
+    with open_sandbox(settings, repo_root, run_id, keep=keep) as (ws, sandbox):
+        ctx = ChangeContext(
             run_id=run_id,
-            workspace=ws.path,
-            policies=ws.policies,
-            certificate=Path(cert) if cert and Path(cert).is_file() else None,
-            env=env,
-            image=settings.sandbox_image,
+            workspace=ws,
+            auto_merge=settings.change_auto_merge,
+            dry_run=dry_run,
+            issue=issue,
         )
-        with DockerSandbox(spec) as sandbox:
-            ctx = ChangeContext(
-                run_id=run_id,
-                workspace=ws,
-                auto_merge=settings.change_auto_merge,
-                dry_run=dry_run,
-            )
-            try:
-                yield ChangeSession(sandbox=sandbox, ctx=ctx)
-            finally:
-                # Delete the run's sandbox stack while the container (and its Azure sign-in)
-                # is still up. --keep leaves it for inspection until it expires.
-                if ctx.sandbox_stacks and not keep:
-                    ctx.teardown_notes += teardown_sandbox(
-                        lambda cmd, t: sandbox.execute(cmd, timeout=t), ctx
-                    )
-                elif ctx.sandbox_stacks:
-                    ctx.teardown_notes.append(
-                        "sandbox stack kept (--keep); the cleanup job deletes it when it expires"
-                    )
-    finally:
-        if not keep:
-            ws.remove()
+        try:
+            yield ChangeSession(sandbox=sandbox, ctx=ctx)
+        finally:
+            # Delete the run's sandbox stack while the container (and its Azure sign-in)
+            # is still up. --keep leaves it for inspection until it expires.
+            if ctx.sandbox_stacks and not keep:
+                ctx.teardown_notes += teardown_sandbox(
+                    lambda cmd, t: sandbox.execute(cmd, timeout=t), ctx
+                )
+            elif ctx.sandbox_stacks:
+                ctx.teardown_notes.append(
+                    "sandbox stack kept (--keep); the cleanup job deletes it when it expires"
+                )
 
 
 def _postgres(settings: Settings, stack: ExitStack) -> tuple[Any, Any]:

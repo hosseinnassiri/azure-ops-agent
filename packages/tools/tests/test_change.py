@@ -514,3 +514,68 @@ def test_parameter_only_change_opens_without_a_sandbox_deploy(repo: Path) -> Non
     assert "Sandbox deploy skipped: parameter-only change" in out["body"]
     assert "what-if passed" in out["body"]
     assert ctx.sandbox_stacks == []
+
+
+# --- fix runs on a finding issue (M5) ------------------------------------------------------
+
+
+def test_redeploy_is_only_offered_in_fix_runs() -> None:
+    assert "redeploy_stack" not in _tools(FakeExec("{}"))
+    ctx = ChangeContext(run_id="r1", workspace=ChangeWorkspace(Path("."), "r1"), issue=12)
+    assert "redeploy_stack" in _tools(FakeExec("{}"), ctx)
+
+
+def test_fix_run_pr_body_closes_the_issue() -> None:
+    ctx = ChangeContext(run_id="r1", workspace=ChangeWorkspace(Path("."), "r1"), issue=12)
+    body = render_pr_body(
+        ctx,
+        intent="Keep the live value.",
+        changes="c",
+        whatif_summary="w",
+        checks="k",
+        sandbox_evidence="s",
+    )
+    assert "Keep the live value.\n\nCloses #12" in body
+
+
+@needs_git
+def test_redeploy_dispatches_the_workflow_once(repo: Path) -> None:
+    gh = FakeGh()
+    ws = ChangeWorkspace(repo, "r5", runner=gh)
+    ws.create()
+    ctx = ChangeContext(run_id="r5", workspace=ws, issue=12)
+    tool = _tools(FakeExec("{}"), ctx)["redeploy_stack"]
+    args = {"workload": "pilot", "environment": "dev", "reason": "hand edit,\n no PR"}
+    out = json.loads(tool.invoke(args))
+    assert out["started"] == "redeploy of stk-pilot-dev from main"
+    call = gh.calls[-1]
+    assert call[1:5] == [
+        "api",
+        "-X",
+        "POST",
+        "repos/{owner}/{repo}/actions/workflows/redeploy.yml/dispatches",
+    ]
+    assert "inputs[workload]=pilot" in call
+    assert "inputs[environment]=dev" in call
+    assert "inputs[issue]=12" in call
+    assert "inputs[reason]=hand edit, no PR" in call
+    assert ctx.dispatched == ["dev"]
+    assert "already started" in json.loads(tool.invoke(args))["error"]
+    ws.remove()
+
+
+@needs_git
+def test_redeploy_refuses_unknown_workloads(repo: Path) -> None:
+    ws = ChangeWorkspace(repo, "r6", runner=FakeGh())
+    ws.create()
+    ctx = ChangeContext(run_id="r6", workspace=ws, issue=3, dry_run=True)
+    tool = _tools(FakeExec("{}"), ctx)["redeploy_stack"]
+    bad = json.loads(tool.invoke({"workload": "../x", "environment": "dev", "reason": "r"}))
+    assert "no workloads/../x/dev.bicepparam" in bad["error"]
+    missing = json.loads(tool.invoke({"workload": "pilot", "environment": "prd", "reason": "r"}))
+    assert "error" in missing
+    dry = json.loads(tool.invoke({"workload": "pilot", "environment": "dev", "reason": "r"}))
+    assert dry["dry_run"] is True
+    assert dry["inputs"]["issue"] == "3"
+    ws.remove(delete_branch=True)
+    assert "agent/r6" not in _git(repo, "branch", "--list")

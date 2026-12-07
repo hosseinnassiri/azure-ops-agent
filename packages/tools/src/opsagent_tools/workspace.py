@@ -150,6 +150,9 @@ class ChangeWorkspace:
                 status = f"could not enable ({exc}); a human merges"
         return PullRequest(url=url, number=number, auto_merge=status)
 
-    def remove(self) -> None:
-        """Drop the worktree (the branch stays on the remote for the PR)."""
+    def remove(self, *, delete_branch: bool = False) -> None:
+        """Drop the worktree (the branch stays on the remote for the PR). ``delete_branch``
+        also deletes the local branch, for runs that never push (the nightly scan)."""
         self._run(["git", "worktree", "remove", "--force", str(self.path)], self.repo_root, None)
+        if delete_branch:
+            self._run(["git", "branch", "-D", self.branch], self.repo_root, None)

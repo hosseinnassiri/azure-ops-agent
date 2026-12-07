@@ -63,7 +63,8 @@ def _bicep_mcp() -> McpStdioClient:
 def _production_tools() -> list[Any]:
     """Every tool the runtime can register, built on fakes (same names as in production),
     including the change-run tools and the Bicep MCP server's."""
-    ctx = ChangeContext(run_id="r1", workspace=ChangeWorkspace(Path("."), "r1"))
+    # A fix run (issue set) holds every change tool, redeploy_stack included.
+    ctx = ChangeContext(run_id="r1", workspace=ChangeWorkspace(Path("."), "r1"), issue=1)
     return (
         make_graph_tools(_Reader(), _Embedder())
         + make_azure_tools(lambda _q: [], lambda _q, _s: [])

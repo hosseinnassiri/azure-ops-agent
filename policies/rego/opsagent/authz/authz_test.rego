@@ -54,6 +54,17 @@ test_promotion_to_prd_needs_approval if {
 	not authz.decision.requires_approval with input as inp
 }
 
+test_redeploy_follows_the_environment_gate if {
+	every env in ["dev", "test"] {
+		d := authz.decision with input as call("redeploy_stack", env)
+		d.allow
+		not d.requires_approval
+	}
+	d := authz.decision with input as call("redeploy_stack", "prd")
+	d.allow
+	d.requires_approval
+}
+
 test_promotion_to_unknown_environment_denied if {
 	d := authz.decision with input as call("promote", "staging")
 	not d.allow

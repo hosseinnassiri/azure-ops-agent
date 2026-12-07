@@ -44,6 +44,9 @@ opa test policies/rego policies/data
 uv run opsagent-api         # API on :8000 (/healthz, /readyz, /version)
 uv run opsagent --help
 uv run opsagent graph migrate && uv run opsagent graph sync --full   # estate graph (needs az access)
+uv run opsagent scan                       # drift + compliance scan, one issue per finding (M5)
+uv run opsagent fix 42                     # fix run on finding issue #42
+uv run opsagent jobs run drift-nightly     # scan + auto-fix runs; schedule: scripts/schedule-jobs.ps1
 ```
 
 Tools: [uv](https://docs.astral.sh/uv/), [Bicep CLI](https://github.com/Azure/bicep),

@@ -12,6 +12,7 @@ import os
 import secrets
 import uuid
 from collections.abc import Mapping
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Any, NoReturn, cast
@@ -96,12 +97,13 @@ def run_turn(
     no_input: bool,
     *,
     run_id: str | None = None,
+    trigger: str = "chat",
 ) -> str:
     run_id = run_id or str(uuid.uuid4())
     change_session = getattr(rt, "change", None)
     config: dict[str, Any] = {
         "configurable": {"thread_id": thread_id},
-        "metadata": {"run_id": run_id, "trigger": "chat", "requester": settings.requester},
+        "metadata": {"run_id": run_id, "trigger": trigger, "requester": settings.requester},
         "callbacks": list(rt.tracer.callbacks(run_id, {"thread": thread_id})),
         # A change run (author, verifier with retries, PR) takes many more steps than Q&A.
         "recursion_limit": 400 if change_session is not None else 150,
@@ -125,12 +127,12 @@ def run_turn(
     return answer + (f"\n\ntrace: {url}" if url else "")
 
 
-def _fail(exc: Exception) -> NoReturn:
+def fail(exc: Exception) -> NoReturn:
     typer.secho(f"error: {exc}", fg=typer.colors.RED, err=True)
     raise typer.Exit(code=1) from exc
 
 
-def _settings(root: Path) -> Settings:
+def load_settings(root: Path) -> Settings:
     load_local_env(root)
     settings = Settings()
     uses_foundry = any(
@@ -145,7 +147,7 @@ def _settings(root: Path) -> Settings:
 
 
 def _open(root: Path) -> tuple[Settings, Any]:
-    settings = _settings(root)
+    settings = load_settings(root)
     from opsagent_agent.runtime import open_runtime  # noqa: PLC0415
 
     return settings, open_runtime(settings, root)
@@ -172,7 +174,7 @@ def ask(
             typer.echo(run_turn(rt, question, thread_id, settings, no_input))
     except Exception as exc:
         if _setup_error(exc):
-            _fail(exc)
+            fail(exc)
         raise
     typer.secho(f"thread: {thread_id}", fg=typer.colors.BRIGHT_BLACK, err=True)
 
@@ -194,7 +196,7 @@ def chat(thread: ThreadOpt = None) -> None:
                 typer.echo(run_turn(rt, text, thread_id, settings, no_input=False))
     except Exception as exc:
         if _setup_error(exc):
-            _fail(exc)
+            fail(exc)
         raise
 
 
@@ -216,6 +218,60 @@ BaseOpt = Annotated[
 ]
 
 
+@dataclass
+class ChangeOutcome:
+    run_id: str
+    answer: str
+    opened: list[str] = field(default_factory=list[str])
+    dispatched: list[str] = field(default_factory=list[str])
+    teardown: list[str] = field(default_factory=list[str])
+
+
+def run_change(
+    root: Path,
+    request: str,
+    *,
+    no_input: bool,
+    keep: bool = False,
+    no_pr: bool = False,
+    base: str | None = None,
+    issue: int | None = None,
+    trigger: str = "chat",
+) -> ChangeOutcome:
+    """One change run (M3), or a fix run on a finding issue (M5) when ``issue`` is set.
+    Raises on setup problems; the commands turn those into one-line errors."""
+    run_id = new_run_id()
+    settings = load_settings(root)
+    if base:
+        settings = settings.model_copy(update={"change_base": base})
+    from opsagent_agent.runtime import open_change_session, open_runtime  # noqa: PLC0415
+
+    typer.secho(f"run {run_id}: worktree, sandbox and agent starting", err=True)
+    outcome = ChangeOutcome(run_id=run_id, answer="")
+    with (
+        open_change_session(
+            settings, root, run_id, keep=keep, dry_run=no_pr, issue=issue
+        ) as session,
+        open_runtime(settings, root, change=session) as rt,
+    ):
+        outcome.teardown = session.ctx.teardown_notes  # filled when the session closes
+        for note in rt.notes:
+            typer.secho(f"note: {note}", fg=typer.colors.BRIGHT_BLACK, err=True)
+        outcome.answer = run_turn(
+            rt, request, run_id, settings, no_input, run_id=run_id, trigger=trigger
+        )
+        outcome.opened = list(session.ctx.opened)
+        outcome.dispatched = list(session.ctx.dispatched)
+    return outcome
+
+
+def change_failed(exc: Exception) -> bool:
+    """True for errors the user fixes by setup (printed as one line)."""
+    from opsagent_tools import SandboxError, WorkspaceError  # noqa: PLC0415
+
+    return _setup_error(exc) or isinstance(exc, SandboxError | WorkspaceError)
+
+
 def change(
     request: Annotated[str, typer.Argument(help="The change to make, in plain words.")],
     no_input: AutoReject = False,
@@ -227,31 +283,15 @@ def change(
     (build, lint, policy, what-if, sandbox deploy, smoke test) and open a pull request that
     auto-merges and deploys to dev, then test (prd waits for one approval)."""
     root = Path(os.getcwd())
-    run_id = new_run_id()
-    teardown: list[str] = []
     try:
-        settings = _settings(root)
-        if base:
-            settings = settings.model_copy(update={"change_base": base})
-        from opsagent_agent.runtime import open_change_session, open_runtime  # noqa: PLC0415
-
-        typer.secho(f"run {run_id}: worktree, sandbox and agent starting", err=True)
-        with (
-            open_change_session(settings, root, run_id, keep=keep, dry_run=no_pr) as session,
-            open_runtime(settings, root, change=session) as rt,
-        ):
-            teardown = session.ctx.teardown_notes  # filled when the session closes
-            for note in rt.notes:
-                typer.secho(f"note: {note}", fg=typer.colors.BRIGHT_BLACK, err=True)
-            typer.echo(run_turn(rt, request, run_id, settings, no_input, run_id=run_id))
-            for url in session.ctx.opened:
-                typer.secho(f"pull request: {url}", fg=typer.colors.GREEN, err=True)
+        out = run_change(root, request, no_input=no_input, keep=keep, no_pr=no_pr, base=base)
     except Exception as exc:
-        from opsagent_tools import SandboxError, WorkspaceError  # noqa: PLC0415
-
-        if _setup_error(exc) or isinstance(exc, SandboxError | WorkspaceError):
-            _fail(exc)
+        if change_failed(exc):
+            fail(exc)
         raise
-    for note in teardown:
+    typer.echo(out.answer)
+    for url in out.opened:
+        typer.secho(f"pull request: {url}", fg=typer.colors.GREEN, err=True)
+    for note in out.teardown:
         typer.secho(f"note: {note}", fg=typer.colors.BRIGHT_BLACK, err=True)
-    typer.secho(f"run: {run_id}", fg=typer.colors.BRIGHT_BLACK, err=True)
+    typer.secho(f"run: {out.run_id}", fg=typer.colors.BRIGHT_BLACK, err=True)

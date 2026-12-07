@@ -11,6 +11,9 @@ open the pull request.
 - ``open_pull_request``: commit, push ``agent/<runId>``, PR with the FR-15 body, auto-merge.
   Needs a passing sandbox deploy, except for a parameter-only change (see
   ``preview_only_change``), which a passing what-if of every changed file is enough for.
+- ``redeploy_stack`` (fix runs on a finding issue only, M5): starts the ``redeploy``
+  workflow, which redeploys main to one environment with its deploy identity, to restore
+  drift when the Bicep is right. OPA treats it like a promotion: prd needs an approval.
 
 ``teardown_sandbox`` deletes the run's stack when the run ends (``--keep`` skips it); the
 sandbox-cleanup job sweeps anything a run leaves behind.
@@ -121,6 +124,10 @@ class ChangeContext:
     sandbox_stacks: list[str] = field(default_factory=list[str])
     """Stacks sandbox_deploy created or tried to create; teardown_sandbox deletes them."""
     teardown_notes: list[str] = field(default_factory=list[str])
+    issue: int | None = None
+    """The finding issue a fix run works on (M5): the PR closes it, redeploy_stack cites it."""
+    dispatched: list[str] = field(default_factory=list[str])
+    """Environments redeploy_stack started a redeploy for."""
 
 
 def preview_only_change(changed: list[str]) -> bool:
@@ -178,6 +185,8 @@ def render_pr_body(
     landing_zone: str | None = None,
 ) -> str:
     """``landing_zone`` is the workload name when the change is a landing zone request."""
+    if ctx.issue is not None:
+        intent = f"{intent.strip()}\n\nCloses #{ctx.issue} (Ops Agent finding)."
     return PR_TEMPLATE.format(
         whatif_scope=LANDING_ZONE_SCOPE if landing_zone else WORKLOAD_SCOPE,
         pipeline_check=LANDING_ZONE_CHECK if landing_zone else WORKLOAD_CHECK,
@@ -338,9 +347,69 @@ def make_change_tools(execute: Exec, ctx: ChangeContext) -> list[BaseTool]:
             {"url": pr.url, "number": pr.number, "commit": sha, "auto_merge": pr.auto_merge}
         )
 
-    return [
+    tools: list[BaseTool] = [
         StructuredTool.from_function(bicep_validate),
         StructuredTool.from_function(whatif),
         StructuredTool.from_function(sandbox_deploy),
         StructuredTool.from_function(open_pull_request),
     ]
+    if ctx.issue is not None:
+        tools.append(make_redeploy_tool(ctx))
+    return tools
+
+
+def make_redeploy_tool(ctx: ChangeContext) -> BaseTool:
+    def redeploy_stack(
+        workload: str, environment: Literal["dev", "test", "prd"], reason: str
+    ) -> str:
+        """Redeploy main to one environment of a workload, to restore drift when the Bicep
+        is right and the live change was not intended (drift-remediation skill). Starts the
+        ``redeploy`` workflow, which deploys stk-<workload>-<environment> with that
+        environment's deploy identity and runs the post-deploy check; the result is posted
+        on the finding issue. prd needs a human approval. Only in fix runs on a finding.
+        """
+        if ctx.issue is None:
+            return json.dumps({"error": "redeploy_stack is only for fix runs on a finding"})
+        ws = ctx.workspace
+        name = workload.strip().lower()
+        if (
+            not re.fullmatch(r"[a-z][a-z0-9-]{1,20}", name)
+            or not (ws.path / "workloads" / name / f"{environment}.bicepparam").is_file()
+        ):
+            return json.dumps(
+                {"error": f"no workloads/{name}/{environment}.bicepparam on main to redeploy"}
+            )
+        if environment in ctx.dispatched:
+            return json.dumps({"error": f"this run already started a redeploy of {environment}"})
+        inputs = {
+            "workload": name,
+            "environment": environment,
+            "issue": str(ctx.issue),
+            "reason": " ".join(reason.split())[:200],
+            "run_id": ctx.run_id,
+        }
+        if ctx.dry_run:
+            ctx.dispatched.append(environment)
+            return json.dumps({"dry_run": True, "workflow": "redeploy.yml", "inputs": inputs})
+        args = [
+            "api",
+            "-X",
+            "POST",
+            "repos/{owner}/{repo}/actions/workflows/redeploy.yml/dispatches",
+        ]
+        args += ["-f", "ref=main"]
+        for key, value in inputs.items():
+            args += ["-f", f"inputs[{key}]={value}"]
+        try:
+            ws.gh(*args)
+        except WorkspaceError as exc:
+            return json.dumps({"error": str(exc)})
+        ctx.dispatched.append(environment)
+        return json.dumps(
+            {
+                "started": f"redeploy of stk-{name}-{environment} from main",
+                "result": f"posted on issue #{ctx.issue} when the workflow ends",
+            }
+        )
+
+    return StructuredTool.from_function(redeploy_stack)

@@ -4,9 +4,10 @@ Principles as code. Each rule set says what it enforces and why; CODEOWNERS revi
 
 | Package | Input | Enforced at | Rules |
 | --- | --- | --- | --- |
-| `opsagent.authz` | tool call (run, tool, target, context) | agent middleware, before every tool call | allow-list of tools; `sandbox_deploy` only to sandbox; `promote` follows the environment gate in `data/config.yaml` (dev and test automatic, prd needs one approval); deletes always need approval; token budget |
+| `opsagent.authz` | tool call (run, tool, target, context) | agent middleware, before every tool call | allow-list of tools; `sandbox_deploy` only to sandbox; `promote` and `redeploy_stack` follow the environment gate in `data/config.yaml` (dev and test automatic, prd needs one approval); deletes always need approval; token budget |
 | `opsagent.change` | compiled ARM JSON (`bicep build`) | CI and the verifier | AVM modules only, unless excepted |
 | `opsagent.vending` | landing zone request (`workloads/<name>/landing-zone.bicepparam` values) with every landing zone as data | CI, the agent's sandbox, `deploy-vending` | name, environments, budgets per environment and across all landing zones, VNet ranges from the pool without overlaps, app roles, cost guard baseline |
+| `opsagent.feedback` | one environment's nightly scan: what-if changes (flattened) and Azure Policy states | `opsagent scan`, in the scan's sandbox | drift classes (modified, missing, unknown), noise property paths, non-compliant policy states, which findings the agent fixes on its own (`feedback_loop` in `data/config.yaml`: dev and test only) |
 | `opsagent.change` | what-if JSON (`--no-pretty-print`) | deploy workflow and the verifier | required tags, allowed regions, no public network access on data services unless excepted, deletes need the `allow-delete` label |
 
 Data:

@@ -1,0 +1,185 @@
+"""Feedback loop commands (M5): ``opsagent scan``, ``opsagent fix <issue>`` and
+``opsagent jobs run drift-nightly``.
+
+- ``scan`` what-ifs main against every workload environment and reads Azure Policy states,
+  as the agent's own identity (read-only), and files one GitHub issue per finding.
+- ``fix`` starts a change run on one finding issue: the agent either changes the Bicep (a
+  pull request that closes the issue) or redeploys main to restore the resource.
+- ``jobs run drift-nightly`` is the nightly job: a scan, then fix runs for the oldest
+  findings the policy lets the agent fix on its own (``feedback_loop`` in
+  policies/data/config.yaml). Schedule it with scripts/schedule-jobs.ps1 (Windows).
+"""
+
+import os
+from pathlib import Path
+from typing import Annotated, Any, cast
+
+import typer
+
+from opsagent_cli.agent import (
+    AutoReject,
+    change_failed,
+    fail,
+    load_settings,
+    new_run_id,
+    run_change,
+)
+
+jobs_app = typer.Typer(help="Scheduled jobs, run by hand or by the scheduler.")
+
+REPO_VARIABLES = ("OPSAGENT_OWNER", "OPSAGENT_COST_CENTER", "OPSAGENT_LOCATION")
+
+
+def _repo_variables(tracker: Any) -> None:
+    """The pipeline deploys with these repo variables (tags, region); the scan must use the
+    same values, or every resource shows up as tag drift. Values already in the environment
+    win; unset repo variables keep the .bicepparam defaults, as in the pipeline."""
+    from opsagent_tools.feedback import IssueError  # noqa: PLC0415
+
+    for name in REPO_VARIABLES:
+        if os.environ.get(name):
+            continue
+        try:
+            value = tracker.api(f"repos/{{owner}}/{{repo}}/actions/variables/{name}")
+        except IssueError:
+            continue
+        found = cast(dict[str, Any], value).get("value") if isinstance(value, dict) else None
+        if found:
+            os.environ[name] = str(found)
+
+
+def _scan(root: Path, *, file_issues: bool) -> int:
+    """Run one scan and print what it found. Returns the number of failed environments."""
+    from opsagent_agent.feedback import scan_estate  # noqa: PLC0415
+    from opsagent_tools.feedback import IssueTracker, sync_issues  # noqa: PLC0415
+
+    settings = load_settings(root)
+    tracker = IssueTracker(root)
+    _repo_variables(tracker)
+    scan_id = new_run_id()
+    typer.secho(f"scan {scan_id}: sandbox starting", err=True)
+    report = scan_estate(settings, root, scan_id)
+    for note in report.notes:
+        typer.secho(f"note: {note}", fg=typer.colors.BRIGHT_BLACK, err=True)
+    for err in report.errors:
+        typer.secho(f"error: {err}", fg=typer.colors.RED, err=True)
+    scanned = sorted({f"{w}-{e}" for _, w, e in report.scanned})
+    typer.echo(f"scanned: {', '.join(scanned) or 'nothing'}")
+    typer.echo(f"findings: {len(report.findings)}")
+    for f in report.findings:
+        fix = "auto-fix" if f.auto_fix else "for a person"
+        props = f" {', '.join(f.properties[:4])}" if f.properties else ""
+        typer.echo(
+            f"  {f.kind}/{f.klass} {f.workload}-{f.environment} {f.resource_name}{props} ({fix})"
+        )
+    if file_issues:
+        result = sync_issues(tracker, report.findings, report.scanned, scan_id)
+        for line in result.lines():
+            typer.echo(f"  {line}")
+    return len(report.errors)
+
+
+ScanIssuesOpt = Annotated[
+    bool,
+    typer.Option("--issues/--no-issues", help="File, update and close finding issues."),
+]
+
+
+def scan(file_issues: ScanIssuesOpt = True) -> None:
+    """Drift and compliance scan of every workload environment (read-only): what-if of main
+    and Azure Policy states, one GitHub issue per finding."""
+    root = Path(os.getcwd())
+    try:
+        failed = _scan(root, file_issues=file_issues)
+    except Exception as exc:
+        if change_failed(exc) or isinstance(exc, RuntimeError):
+            fail(exc)
+        raise
+    if failed:
+        raise typer.Exit(code=1)
+
+
+def _fix(root: Path, number: int, *, no_input: bool, no_pr: bool) -> None:
+    from opsagent_tools.feedback import (  # noqa: PLC0415
+        FIX_STARTED_LABEL,
+        IssueTracker,
+        fix_request,
+    )
+
+    tracker = IssueTracker(root)
+    issue = tracker.get(number)
+    request = fix_request(issue)
+    if not no_pr:
+        tracker.add_labels(number, [FIX_STARTED_LABEL])
+    out = run_change(root, request, no_input=no_input, no_pr=no_pr, issue=number, trigger="issue")
+    typer.echo(out.answer)
+    for url in out.opened:
+        typer.secho(f"pull request: {url}", fg=typer.colors.GREEN, err=True)
+    for note in out.teardown:
+        typer.secho(f"note: {note}", fg=typer.colors.BRIGHT_BLACK, err=True)
+    if no_pr:
+        return
+    lines = [f"### Ops Agent fix run `{out.run_id}`", "", out.answer.strip()]
+    lines += [f"\nPull request: {u}" for u in out.opened]
+    lines += [f"\nRedeploy of {env} started from main." for env in out.dispatched]
+    if not out.opened and not out.dispatched:
+        lines.append("\nNo pull request or redeploy: a person needs to decide on this one.")
+    tracker.comment(number, "\n".join(lines))
+
+
+def fix(
+    issue: Annotated[int, typer.Argument(help="Finding issue number.")],
+    no_input: AutoReject = False,
+    no_pr: Annotated[
+        bool, typer.Option("--no-pr", help="Verify and render, change nothing on GitHub.")
+    ] = False,
+) -> None:
+    """Fix one finding issue: change the Bicep through a pull request that closes it, or
+    redeploy main to restore the resource (the agent decides, with evidence)."""
+    root = Path(os.getcwd())
+    try:
+        _fix(root, issue, no_input=no_input, no_pr=no_pr)
+    except Exception as exc:
+        from opsagent_tools.feedback import IssueError  # noqa: PLC0415
+
+        if change_failed(exc) or isinstance(exc, IssueError):
+            fail(exc)
+        raise
+
+
+MaxFixesOpt = Annotated[
+    int | None,
+    typer.Option("--max-fixes", help="Fix runs after the scan (default: feedback_loop config)."),
+]
+
+
+@jobs_app.command("run")
+def run_job(
+    name: Annotated[str, typer.Argument(help="Job name: drift-nightly.")],
+    max_fixes: MaxFixesOpt = None,
+) -> None:
+    """Run a scheduled job now. drift-nightly: scan, then fix runs for auto-fix findings."""
+    if name != "drift-nightly":
+        fail(ValueError(f"unknown job {name!r} (known: drift-nightly)"))
+    root = Path(os.getcwd())
+    from opsagent_agent.feedback import LoopConfig, pick_fixes  # noqa: PLC0415
+    from opsagent_tools.feedback import IssueTracker  # noqa: PLC0415
+
+    try:
+        failed = _scan(root, file_issues=True)
+        limit = LoopConfig.load(root).max_fix_runs if max_fixes is None else max_fixes
+        todo = pick_fixes(IssueTracker(root).open_findings(), limit)
+    except Exception as exc:
+        if change_failed(exc) or isinstance(exc, RuntimeError):
+            fail(exc)
+        raise
+    typer.echo(f"fix runs: {len(todo)} (limit {limit})")
+    for issue in todo:
+        typer.secho(f"fixing #{issue.number}: {issue.title}", bold=True)
+        try:
+            _fix(root, issue.number, no_input=True, no_pr=False)
+        except Exception as exc:
+            failed += 1
+            typer.secho(f"error: fix #{issue.number} failed: {exc}", fg=typer.colors.RED)
+    if failed:
+        raise typer.Exit(code=1)

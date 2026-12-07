@@ -295,7 +295,7 @@ The web chat (Agent Chat UI) talks to the same API, using the LangGraph streamin
 | M3 Changes in dev | 6 to 8 | Built; first agent change PR auto-merged and deployed to dev and test |
 | M4 Landing zone vending | 8 to 10 | Built; pilot re-vended through the module; first live vend of a new workload open |
 | Gate 2: dev changes shipped and a landing zone vended | 10 | Partly met |
-| M5 Promotion, feedback loop and review | 10 to 12 | Not started |
+| M5 Promotion, feedback loop and review | 10 to 12 | Started: nightly drift and compliance scan with issues and fix runs built |
 
 The plan is 12 weeks for 2 to 3 engineers. The first gate (week 6) proves the agent understands the subscription before it gets any write path. The second gate (week 10) proves it can ship a change to dev and vend a landing zone. The review (week 12) checks promotion to prd and the feedback loop against the success criteria. Week numbers are estimates.
 

@@ -18,7 +18,8 @@
 //                           data-plane roles granted here (later by vending), so workload
 //                           deploy identities never need to assign roles
 //   agent principal         sp-opsagent-local (an app registration made by the script): Reader
-//                           on the subscription, Contributor + constrained RBAC Administrator on
+//                           and Ops Agent What-If Reader (what-if only, for the drift scan) on
+//                           the subscription, Contributor + constrained RBAC Administrator on
 //                           rg-sandbox, data-plane roles on rg-opsagent
 targetScope = 'subscription'
 
@@ -244,6 +245,38 @@ module agentReader 'br/public:avm/res/authorization/role-assignment/sub-scope:0.
     principalType: 'ServicePrincipal'
     roleDefinitionIdOrName: role.reader
     description: 'Ops Agent: read the whole subscription (estate graph, what-if, triage)'
+  }
+}
+
+// Drift scan (M5, FR-17): what-if of main against each workload environment, as the agent.
+// Reader cannot call what-if (Microsoft.Resources/deployments/whatIf/action), and no built-in
+// role has it without write rights, so this custom role adds only that action. What-if
+// changes nothing; with --validation-level ProviderNoRbac it checks read rights only. No AVM
+// module defines a role at subscription scope (avm/ptn/authorization/role-definition is
+// management-group only): exception in policies/data/exceptions.yaml.
+resource whatIfRole 'Microsoft.Authorization/roleDefinitions@2022-04-01' = if (!empty(agentPrincipalId)) {
+  name: guid(subscription().id, 'opsagent-whatif-reader')
+  properties: {
+    roleName: 'Ops Agent What-If Reader'
+    description: 'Preview deployments with what-if. Grants no write rights.'
+    type: 'CustomRole'
+    assignableScopes: [subscription().id]
+    permissions: [
+      {
+        actions: ['Microsoft.Resources/deployments/whatIf/action']
+        notActions: []
+      }
+    ]
+  }
+}
+
+module agentWhatIf 'br/public:avm/res/authorization/role-assignment/sub-scope:0.1.1' = if (!empty(agentPrincipalId)) {
+  name: 'bootstrap-ra-agent-whatif'
+  params: {
+    principalId: agentPrincipalId
+    principalType: 'ServicePrincipal'
+    roleDefinitionIdOrName: whatIfRole.id
+    description: 'Ops Agent: nightly drift scan (what-if of main against each workload environment)'
   }
 }
 

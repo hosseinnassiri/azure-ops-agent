@@ -105,3 +105,24 @@ opsagent_config:
       - microsoft.network/virtualnetworkgateways
       - microsoft.network/natgateways
       - microsoft.network/bastionhosts
+  # Feedback loop (M5, FR-17/FR-18): the nightly scan of every workload environment
+  # (`opsagent jobs run drift-nightly`). Checked by opsagent.feedback. Proposed 2026-12-07.
+  feedback_loop:
+    scan_environments: [dev, test, prd]
+    # The agent starts a fix run on its own only here; prd findings wait for a person.
+    auto_fix_environments: [dev, test]
+    auto_fix_classes:
+      drift: [modified, missing]
+      compliance: [noncompliant]
+    # Fix runs per nightly job, oldest finding first (each is a change run: tokens, sandbox).
+    max_fix_runs: 2
+    # what-if property paths that are not drift: path is a glob ("." separates segments,
+    # ** spans them), type is "*" or one lower-case resource type.
+    noise_properties:
+      - {type: "*", path: "properties.provisioningState"}
+      - {type: "*", path: "etag"}
+      - {type: "*", path: "systemData.**"}
+      - {type: "microsoft.app/containerapps", path: "properties.latestRevision*"}
+      - {type: "microsoft.app/containerapps", path: "properties.outboundIpAddresses*"}
+    # Policy definitions whose non-compliance is expected in the POC (by exception).
+    ignored_policy_definitions: []
