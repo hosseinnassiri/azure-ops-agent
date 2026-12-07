@@ -12,7 +12,7 @@ day-of-month and day-of-week are restricted, either may match (standard cron).
 """
 
 import json
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -105,19 +105,25 @@ class Cron:
         return None
 
 
+EVENTS = ("resource-change", "alert")
+"""Event kinds a job can run on (opsagent_agent.events): a change made outside the pipeline
+in a workload resource group, or a fired Azure Monitor alert."""
+
+
 @dataclass(frozen=True)
 class Job:
     name: str
-    cron: Cron
+    cron: Cron | None = None
+    event: str | None = None
+    """Event kind that also starts the job (``EVENTS``)."""
     timeout_minutes: int = 60
     catch_up: bool = False
     """Run once at start when a scheduled run was missed (the PC was off). Local only:
     Container Apps jobs never miss a run."""
     description: str = ""
 
-    @property
-    def command(self) -> list[str]:
-        return ["opsagent", "jobs", "run", self.name]
+    def command(self, args: Sequence[str] = ()) -> list[str]:
+        return ["opsagent", "jobs", "run", self.name, *args]
 
 
 def load_jobs(path: Path) -> list[Job]:
@@ -127,10 +133,17 @@ def load_jobs(path: Path) -> list[Job]:
         name = str(item.get("name") or "")
         if not name:
             raise CronError(f"{path}: every job needs a name")
+        cron = str(item.get("cron") or "")
+        on = str(item.get("event") or "") or None
+        if not cron and not on:
+            raise CronError(f"{path}: job {name} needs a cron, an event or both")
+        if on is not None and on not in EVENTS:
+            raise CronError(f"{path}: job {name}: unknown event {on!r} (known: {EVENTS})")
         out.append(
             Job(
                 name=name,
-                cron=Cron.parse(str(item.get("cron") or "")),
+                cron=Cron.parse(cron) if cron else None,
+                event=on,
                 timeout_minutes=int(item.get("timeout_minutes", 60)),
                 catch_up=bool(item.get("catch_up", False)),
                 description=str(item.get("description") or "").strip(),
@@ -145,6 +158,8 @@ def load_jobs(path: Path) -> list[Job]:
 def due(job: Job, now: datetime, last_start: datetime | None) -> bool:
     """True when the job's cron matches this minute, or (catch_up) a scheduled run since
     its last start was missed."""
+    if job.cron is None:
+        return False
     if job.cron.matches(now) and (
         last_start is None or last_start < now.replace(second=0, microsecond=0)
     ):
@@ -160,8 +175,8 @@ class Process(Protocol):
     def kill(self) -> None: ...
 
 
-Launch = Callable[[Job, Path], Process]
-"""Start a job: ``launch(job, log_path)`` returns the running process."""
+Launch = Callable[[Job, Path, Sequence[str]], Process]
+"""Start a job: ``launch(job, log_path, args)`` returns the running process."""
 
 
 @dataclass
@@ -172,12 +187,13 @@ class _Running:
 
 @dataclass
 class Scheduler:
-    """Runs a job catalog on its crons, one tick a minute (``opsagent jobs serve``).
+    """Runs a job catalog on its crons and on request (events), one tick at a time
+    (``opsagent jobs serve``).
 
-    A job never runs twice at once: a run still going at its next slot skips that slot.
-    Last starts are kept in ``state_path``, so a restart neither repeats nor (for catch_up
-    jobs) forgets a run. A job seen for the first time is not caught up: the first
-    ``jobs serve`` does not start a nightly scan in the middle of the day."""
+    A job never runs twice at once: a run still going at its next slot skips that slot, and
+    requested runs wait their turn. Last starts are kept in ``state_path``, so a restart
+    neither repeats nor (for catch_up jobs) forgets a run. A job seen for the first time is
+    not caught up: the first ``jobs serve`` does not start a nightly scan mid-day."""
 
     jobs: list[Job]
     state_path: Path
@@ -186,6 +202,7 @@ class Scheduler:
     log: Callable[[str], None] = print
     running: dict[str, _Running] = field(default_factory=lambda: {})
     last_start: dict[str, datetime] = field(default_factory=lambda: {})
+    requested: list[tuple[str, tuple[str, ...]]] = field(default_factory=lambda: [])
 
     def __post_init__(self) -> None:
         if self.state_path.exists():
@@ -197,22 +214,60 @@ class Scheduler:
         data = {k: v.isoformat() for k, v in self.last_start.items()}
         self.state_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
 
+    def request(self, name: str, args: Sequence[str] = ()) -> None:
+        """Run a job as soon as it is free (an event). The same request twice is one run."""
+        if not any(j.name == name for j in self.jobs):
+            raise CronError(f"unknown job {name!r}")
+        item = (name, tuple(args))
+        if item not in self.requested:
+            self.requested.append(item)
+
+    @property
+    def idle(self) -> bool:
+        return not self.running and not self.requested
+
+    def _start(self, job: Job, now: datetime, args: Sequence[str]) -> None:
+        log_path = self.log_dir / f"{job.name}-{now:%Y%m%d}.log"
+        why = f" {' '.join(args)}" if args else ""
+        self.log(f"{job.name}{why}: starting, log {log_path}")
+        self.log_dir.mkdir(parents=True, exist_ok=True)
+        self.running[job.name] = _Running(self.launch(job, log_path, args), now)
+
+    def _reap(self, job: Job, now: datetime) -> bool:
+        """Clear a finished or timed-out run. True while the job is still running."""
+        run = self.running.get(job.name)
+        if run is None:
+            return False
+        code = run.proc.poll()
+        if code is not None:
+            del self.running[job.name]
+            self.log(f"{job.name}: finished, exit code {code}")
+            return False
+        if now - run.started >= timedelta(minutes=job.timeout_minutes):
+            run.proc.kill()
+            del self.running[job.name]
+            self.log(f"{job.name}: stopped after {job.timeout_minutes} min (timeout)")
+            return False
+        return True
+
     def tick(self, now: datetime) -> None:
         now = now.astimezone(UTC)
         changed = False
         for job in self.jobs:
-            run = self.running.get(job.name)
-            if run is not None:
-                code = run.proc.poll()
-                if code is not None:
-                    del self.running[job.name]
-                    self.log(f"{job.name}: finished, exit code {code}")
-                elif now - run.started >= timedelta(minutes=job.timeout_minutes):
-                    run.proc.kill()
-                    del self.running[job.name]
-                    self.log(f"{job.name}: stopped after {job.timeout_minutes} min (timeout)")
-                else:
+            if self._reap(job, now):
+                continue
+            asked = next((r for r in self.requested if r[0] == job.name), None)
+            if asked is not None:
+                self.requested.remove(asked)
+                self._start(job, now, asked[1])
+                if job.cron is None:
                     continue
+                # an event run counts as this slot's run
+                self.last_start[job.name] = now
+                changed = True
+                continue
+            if job.cron is None:
+                continue
             if job.name not in self.last_start:
                 self.last_start[job.name] = now
                 changed = True
@@ -221,10 +276,7 @@ class Scheduler:
                 self.last_start[job.name] = now - timedelta(minutes=1)
             if not due(job, now, self.last_start[job.name]):
                 continue
-            log_path = self.log_dir / f"{job.name}-{now:%Y%m%d}.log"
-            self.log(f"{job.name}: starting, log {log_path}")
-            self.log_dir.mkdir(parents=True, exist_ok=True)
-            self.running[job.name] = _Running(self.launch(job, log_path), now)
+            self._start(job, now, ())
             self.last_start[job.name] = now
             changed = True
         if changed:

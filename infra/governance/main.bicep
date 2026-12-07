@@ -5,7 +5,7 @@
 targetScope = 'subscription'
 
 metadata name = 'Ops Agent governance (subscription)'
-metadata description = 'Allowed locations, required and inherited tags, sandbox cost guard, and budgets.'
+metadata description = 'Allowed locations, required and inherited tags, sandbox cost guard, budgets, and the agent\'s event triggers.'
 
 param location string
 
@@ -37,6 +37,12 @@ param budgetContactEmails array
 
 @description('First day of the budget period (yyyy-MM-01). Must not be in the past at first deploy.')
 param budgetStartDate string
+
+@description('Route resource changes and fired alerts to the agent\'s queue (needs id-opsagent-events from infra/bootstrap).')
+param agentEvents bool = true
+
+@description('Resource group of the agent landing zone (Service Bus namespace, infra/agent-lz).')
+param agentResourceGroup string = 'rg-opsagent'
 
 var builtIn = {
   allowedLocations: '/providers/Microsoft.Authorization/policyDefinitions/e56962a6-4747-49cd-b67b-bf8b01975c4c'
@@ -152,5 +158,21 @@ module sandboxBudgetAlerts 'br/public:avm/res/consumption/budget:0.3.8' = {
     contactEmails: budgetContactEmails
     resourceGroupFilter: ['rg-sandbox']
     location: location
+  }
+}
+
+// ---------- Agent event triggers (M5) ----------
+
+module agentEventRouting 'modules/events.bicep' = if (agentEvents) {
+  name: 'gov-agent-events'
+  scope: resourceGroup(agentResourceGroup)
+  params: {
+    location: location
+    senderIdentityId: resourceId(
+      'rg-opsagent-identity',
+      'Microsoft.ManagedIdentity/userAssignedIdentities',
+      'id-opsagent-events'
+    )
+    tags: { workload: 'opsagent', environment: 'poc' }
   }
 }

@@ -100,7 +100,7 @@ These targets are my proposal. Adjust them before work starts.
 
 - FR-17: The nightly drift job runs what-if for every workload stack (read-only). It classifies changes as drift, expected noise or unknown, and files one GitHub issue per finding, deduplicated by a fingerprint. For finding classes the agent may fix (set in policies/data/config.yaml), it starts a fix run through the change flow.
 - FR-18: The compliance job lists non-compliant resources from Azure Policy and OPA, then files issues and starts fix runs the same way.
-- FR-19: Fired Azure Monitor alerts on workload resource groups reach the agent. The agent opens or updates a GitHub issue, posts a triage comment, and opens a fix PR when the cause is in Bicep it owns. While the agent runs locally it polls fired alerts from Resource Graph every 10 minutes (alerts stay there 30 days, so none are lost while it is off); the action group to webhook and Service Bus path returns when the harness is hosted in Azure.
+- FR-19: Fired Azure Monitor alerts on workload resource groups reach the agent. The agent opens or updates a GitHub issue, posts a triage comment, and opens a fix PR when the cause is in Bicep it owns. An alert processing rule adds the agent's action group to every fired alert; a Logic App puts it on the `agent-triggers` queue and `alert-triage` starts at once. An hourly poll of fired alerts in Resource Graph (kept 30 days) catches any alert whose message was lost or arrived while the agent was off.
 - FR-20: GitHub issue commands /fix, /explain and /close start the matching run.
 
 **Landing zone vending**
@@ -269,8 +269,8 @@ The web chat (Agent Chat UI) talks to the same API, using the LangGraph streamin
 
 ### Events
 
-- **Service Bus queue `agent-triggers`**: alerts, schedules and GitHub commands, as `{trigger, payload, dedupe_key}`. A worker app consumes them and starts runs.
-- **Schedules**: one catalog, `agent-config/jobs.yaml` (name, cron, timeout). While the agent runs locally, `opsagent jobs serve` runs it; once hosted, each entry is a Container Apps job with a schedule trigger running `opsagent jobs run <name>`. Crons are in UTC, as in Container Apps: `drift-nightly` (scan and compliance together) at 07:00 UTC (02:00 EST) and `alert-triage` every 10 minutes.
+- **Service Bus queue `agent-triggers`**: events that start jobs (`infra/governance`, module `events`, sending as `id-opsagent-events`). Resource writes and deletes in workload resource groups arrive from an Event Grid subscription on the subscription (Event Grid schema); fired alerts arrive from the agent's action group through a Logic App as `{trigger: "alert", payload: <common alert schema>}`. `opsagent jobs serve` reads the queue: a change by anyone but the deploy identities starts `drift-check` for that workload environment after 3 quiet minutes, and an alert starts `alert-triage`. GitHub commands join the same queue later.
+- **Schedules**: one catalog, `agent-config/jobs.yaml` (name, cron, timeout). While the agent runs locally, `opsagent jobs serve` runs it; once hosted, each entry is a Container Apps job with a schedule trigger running `opsagent jobs run <name>`. Crons are in UTC, as in Container Apps: `drift-nightly` (scan and compliance together) at 07:00 UTC (02:00 EST) and `alert-triage` hourly, both as safety nets behind the events. Once hosted, the entries with `event:` become one event-driven Container Apps job (Service Bus scale rule) running `opsagent jobs serve --drain`.
 
 ## Testing and evals
 

@@ -1,12 +1,17 @@
 import io
+import json
 import sys
+from collections.abc import Sequence
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import httpx
 import pytest
 from typer.testing import CliRunner
 
 import opsagent_cli
+from opsagent_agent.jobs import Job, Scheduler
 from opsagent_cli import agent, feedback, main
 
 runner = CliRunner()
@@ -100,7 +105,7 @@ def test_jobs_serve_once_starts_due_jobs(monkeypatch: pytest.MonkeyPatch, tmp_pa
         def kill(self) -> None:
             pass
 
-    def launch(job: object, log_path: Path) -> Proc:
+    def launch(job: object, log_path: Path, _args: object = ()) -> Proc:
         launched.append((getattr(job, "name", ""), log_path))
         return Proc()
 
@@ -122,3 +127,38 @@ def test_jobs_serve_rejects_unknown_jobs(monkeypatch: pytest.MonkeyPatch, tmp_pa
     result = runner.invoke(main.app, ["jobs", "serve", "--once"])
     assert result.exit_code != 0
     assert "unknown jobs" in result.output
+
+
+def _no_launch(_job: Job, _log: Path, _args: Sequence[str]) -> Any:
+    raise AssertionError("not started in this test")
+
+
+def test_event_router_debounces_changes_and_requests_alert_triage(tmp_path: Path) -> None:
+    jobs = [Job("drift-check", event="resource-change"), Job("alert-triage", event="alert")]
+    sched = Scheduler(jobs, tmp_path / "state.json", tmp_path / "logs", _no_launch)
+    lines: list[str] = []
+    router = feedback.EventRouter(jobs, sched, lines.append)
+    t0 = datetime(2026, 12, 7, 14, 0, tzinfo=UTC)
+    rid = "/subscriptions/x/resourceGroups/rg-pilot-dev/providers/Microsoft.App/containerApps/a"
+    change = json.dumps(
+        {
+            "eventType": "Microsoft.Resources.ResourceWriteSuccess",
+            "subject": rid,
+            "data": {"operationName": "Microsoft.App/containerApps/write"},
+        }
+    )
+    alert = json.dumps(
+        {
+            "trigger": "alert",
+            "payload": {
+                "data": {"essentials": {"monitorCondition": "Fired", "alertTargetIDs": [rid]}}
+            },
+        }
+    )
+    router.route([change, change, alert, "junk"], t0)
+    assert sched.requested == [("alert-triage", ())]
+    router.flush(t0 + timedelta(minutes=1))
+    assert len(sched.requested) == 1
+    router.flush(t0 + timedelta(minutes=4))
+    assert sched.requested[-1] == ("drift-check", ("--target", "pilot/dev"))
+    assert any("ignored" in line for line in lines)

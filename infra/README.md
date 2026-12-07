@@ -21,7 +21,7 @@ standing in for landing zones. All Bicep uses Azure Verified Modules pinned to e
 
 | Resource group | Holds | Who writes |
 | --- | --- | --- |
-| `rg-opsagent` | Key Vault, Service Bus `agent-triggers` queue, Foundry (AI Services) with model deployments, Log Analytics | `id-deploy-opsagent` |
+| `rg-opsagent` | Key Vault, Service Bus `agent-triggers` queue, Foundry (AI Services) with model deployments, Log Analytics; the event routing to the queue (Event Grid system topic, alert Logic App, action group, alert processing rule) | `id-deploy-opsagent`; `id-vend` for event routing (governance) |
 | `rg-opsagent-identity` | Deploy identities and their GitHub federated credentials | Owner, later `id-vend` |
 | `rg-sandbox` | Per-run verification stacks | the agent; `id-deploy-opsagent` for cleanup |
 | `rg-<workload>-<env>` (pilot: dev, test, prd) | the workload's stack, its app identity, VNet and cost guard policy (made by vending) | `id-deploy-<workload>-<env>`; `id-vend` for the landing zone |
@@ -31,6 +31,7 @@ standing in for landing zones. All Bicep uses Azure Verified Modules pinned to e
 | `id-vend` | Contributor, RBAC Administrator (condition: Reader, Contributor, AcrPull, Key Vault Secrets User, Key Vault Crypto User, Monitoring Metrics Publisher, Storage Blob Data Contributor; service principals only), Resource Policy Contributor, all on the subscription | `vend` |
 | `id-deploy-opsagent` | Contributor on `rg-opsagent` and `rg-sandbox`; constrained RBAC Administrator on `rg-sandbox` (cleanup deletes the sandbox's role assignments) | `opsagent`, `sandbox` |
 | `id-deploy-<workload>-<env>` (made by vending) | Contributor on `rg-<workload>-<env>` | `<workload>-<env>` |
+| `id-opsagent-events` | Azure Service Bus Data Sender on `rg-opsagent`: the Event Grid subscription and the alert Logic App put events on `agent-triggers` | none |
 | `sp-opsagent-local` (agent, app registration with a certificate) | Reader on the subscription; Contributor and constrained RBAC Administrator on `rg-sandbox`; Key Vault Secrets User, Service Bus Data Receiver, Azure AI User and Cognitive Services OpenAI User on `rg-opsagent` | none (runs on your machine) |
 
 The agent never deploys a workload. It opens PRs, and each environment's pipeline identity
@@ -51,6 +52,17 @@ cost guard policy (`vending/README.md`).
 Allowed locations and allowed resource-group locations (Canada Central), enforced. Required
 tags on resource groups (`workload`, `environment`, `owner`, `costCenter`) in audit mode until
 Azure-created groups are tagged, and tag inheritance from the resource group (modify effect).
+
+## Agent event triggers (`governance/modules/events.bicep`)
+
+Deployed by the governance stack because the subscription is their scope. Resource writes and
+deletes in `rg-<workload>-<dev|test|prd>` (Event Grid system topic on the subscription,
+deployments and stacks filtered out) and every fired alert outside `rg-sandbox` (alert
+processing rule, action group `ag-opsagent`, Logic App `logic-opsagent-alerts`) go to the
+`agent-triggers` queue, sent as `id-opsagent-events`. Order on first setup: re-run
+`scripts/bootstrap-azure.sh` (identity, its Data Sender role, providers), then deploy
+governance. `agentEvents=false` turns the routing off. Cost: Event Grid's first 100k
+operations a month are free; the Logic App is pay per run.
 
 ## Known gaps
 

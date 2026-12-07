@@ -350,9 +350,32 @@ def pick_fixes(issues: Sequence[Issue], limit: int) -> list[Issue]:
     return sorted(ready, key=lambda i: i.number)[: max(0, limit)]
 
 
-def scan_estate(settings: Any, repo_root: Path, scan_id: str) -> ScanReport:
+def parse_target(text: str) -> ScanTarget:
+    """``pilot/dev`` or ``pilot-dev`` -> ScanTarget (a workload name may contain dashes)."""
+    wl, sep, env = text.strip().lower().rpartition("/" if "/" in text else "-")
+    if not sep or not NAME.match(wl) or env not in ("dev", "test", "prd"):
+        raise ValueError(f"bad target {text!r}: use <workload>/<env>, e.g. pilot/dev")
+    return ScanTarget(wl, env)
+
+
+def pick_target_fixes(issues: Sequence[Issue], target: ScanTarget, limit: int) -> list[Issue]:
+    """``pick_fixes`` for one workload environment (an event-driven drift check)."""
+    mine = [
+        i
+        for i in issues
+        if i.finding is not None
+        and (i.finding.workload, i.finding.environment) == (target.workload, target.environment)
+    ]
+    return pick_fixes(mine, limit)
+
+
+def scan_estate(
+    settings: Any, repo_root: Path, scan_id: str, only: Sequence[ScanTarget] = ()
+) -> ScanReport:
     """The real scan: a sandbox on origin/main signed in as the agent, Resource Graph for
-    resource groups and policy states. Needs Docker, the sandbox image and Azure settings."""
+    resource groups and policy states. Needs Docker, the sandbox image and Azure settings.
+    ``only`` limits it to those workload environments (event-driven drift checks); issues of
+    other environments are left alone."""
     from opsagent_agent.runtime import open_sandbox  # noqa: PLC0415 - heavy imports
     from opsagent_graph.sync.azure import ResourceGraph, credential  # noqa: PLC0415
 
@@ -366,6 +389,8 @@ def scan_estate(settings: Any, repo_root: Path, scan_id: str) -> ScanReport:
 
         cfg = LoopConfig.load(ws.path)
         targets = discover_targets(ws.path / "workloads", cfg.scan_environments)
+        if only:
+            targets = [t for t in targets if t in set(only)]
         return run_scan(
             scan_id,
             targets,

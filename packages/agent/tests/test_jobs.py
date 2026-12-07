@@ -1,3 +1,4 @@
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -14,10 +15,16 @@ def t(day: int, hour: int, minute: int, second: int = 0) -> datetime:
 
 def test_catalog_parses_and_names_known_jobs() -> None:
     jobs = {j.name: j for j in load_jobs(REPO / CATALOG)}
-    assert set(jobs) == {"drift-nightly", "alert-triage"}
+    assert set(jobs) == {"drift-nightly", "drift-check", "alert-triage"}
     assert jobs["drift-nightly"].catch_up
-    assert jobs["alert-triage"].cron.matches(t(7, 13, 40))
-    assert jobs["drift-nightly"].command == ["opsagent", "jobs", "run", "drift-nightly"]
+    cron = jobs["alert-triage"].cron
+    assert cron is not None
+    assert cron.matches(t(7, 13, 0))
+    assert jobs["alert-triage"].event == "alert"
+    assert jobs["drift-check"].cron is None
+    assert jobs["drift-check"].event == "resource-change"
+    assert jobs["drift-nightly"].command() == ["opsagent", "jobs", "run", "drift-nightly"]
+    assert jobs["drift-check"].command(["--target", "pilot/dev"])[-2:] == ["--target", "pilot/dev"]
 
 
 @pytest.mark.parametrize(
@@ -50,9 +57,10 @@ def test_bad_cron_is_rejected(expr: str) -> None:
 
 
 def test_previous_and_catch_up() -> None:
-    nightly = Job("drift-nightly", Cron.parse("0 7 * * *"), catch_up=True)
-    assert nightly.cron.previous(t(7, 9, 30)) == t(7, 7, 0)
-    assert nightly.cron.previous(t(7, 7, 0)) == t(6, 7, 0)
+    cron = Cron.parse("0 7 * * *")
+    nightly = Job("drift-nightly", cron, catch_up=True)
+    assert cron.previous(t(7, 9, 30)) == t(7, 7, 0)
+    assert cron.previous(t(7, 7, 0)) == t(6, 7, 0)
     assert due(nightly, t(7, 9, 30), last_start=t(6, 7, 0, 5))  # missed this morning's run
     assert not due(nightly, t(7, 9, 30), last_start=t(7, 7, 0, 5))
     triage = Job("alert-triage", Cron.parse("*/10 * * * *"))
@@ -76,9 +84,9 @@ class FakeProc:
 def make(tmp_path: Path, jobs: list[Job]) -> tuple[Scheduler, list[tuple[str, FakeProc]]]:
     started: list[tuple[str, FakeProc]] = []
 
-    def launch(job: Job, _log: Path) -> FakeProc:
+    def launch(job: Job, _log: Path, args: Sequence[str]) -> FakeProc:
         proc = FakeProc()
-        started.append((job.name, proc))
+        started.append((" ".join([job.name, *args]), proc))
         return proc
 
     sched = Scheduler(jobs, tmp_path / "state.json", tmp_path / "logs", launch, log=lambda _m: None)
@@ -147,3 +155,33 @@ def test_catalog_errors(tmp_path: Path) -> None:
     bad.write_text("jobs:\n  - cron: '* * * * *'\n")
     with pytest.raises(CronError, match="name"):
         load_jobs(bad)
+    bad.write_text("jobs:\n  - name: a\n")
+    with pytest.raises(CronError, match="needs a cron"):
+        load_jobs(bad)
+    bad.write_text("jobs:\n  - name: a\n    event: tuesday\n")
+    with pytest.raises(CronError, match="unknown event"):
+        load_jobs(bad)
+
+
+def test_requested_runs_wait_their_turn_and_dedupe(tmp_path: Path) -> None:
+    check = Job("drift-check", event="resource-change")
+    triage = Job("alert-triage", Cron.parse("0 * * * *"), event="alert")
+    sched, started = make(tmp_path, [check, triage])
+    sched.request("drift-check", ["--target", "pilot/dev"])
+    sched.request("drift-check", ["--target", "pilot/dev"])  # same: one run
+    sched.request("drift-check", ["--target", "pilot/test"])
+    sched.request("alert-triage")
+    assert not sched.idle
+    sched.tick(t(7, 9, 5, 1))
+    assert [n for n, _ in started] == ["drift-check --target pilot/dev", "alert-triage"]
+    sched.tick(t(7, 9, 6, 1))  # pilot/test waits: drift-check is still running
+    assert len(started) == 2
+    started[0][1].code = 0
+    started[1][1].code = 0
+    sched.tick(t(7, 9, 7, 1))
+    assert started[-1][0] == "drift-check --target pilot/test"
+    started[-1][1].code = 0
+    sched.tick(t(7, 9, 8, 1))
+    assert sched.idle
+    with pytest.raises(CronError):
+        sched.request("nope")

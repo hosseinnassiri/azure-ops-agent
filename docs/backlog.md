@@ -98,6 +98,15 @@ and one PR per milestone (or per two or three tasks), each PR green on CI before
 - [x] Job schedules in one catalog, `agent-config/jobs.yaml` (name, cron in UTC, timeout,
   catch-up): `opsagent jobs serve` runs it locally while open (drift-nightly 07:00 UTC,
   alert-triage every 10 minutes); the same file becomes Container Apps jobs once hosted
+- [x] Event triggers (alongside the crons): `infra/governance` module `events` routes
+  resource writes and deletes in workload resource groups (Event Grid on the subscription)
+  and every fired alert (alert processing rule, action group, Logic App) to the
+  `agent-triggers` queue as `id-opsagent-events`; `jobs serve` listens, starts `drift-check
+  --target <wl>/<env>` after 3 quiet minutes (pipeline identities ignored) and
+  `alert-triage` at once. Nightly scan and an hourly alert poll stay as the safety net
+- [ ] Re-run `scripts/bootstrap-azure.sh` (Owner) for `id-opsagent-events` and the new
+  providers, then approve deploy-governance; check a portal edit on pilot dev reaches
+  `jobs serve`
 - [ ] Re-run `scripts/bootstrap-azure.sh` (Owner) to create the what-if role, then the first
   live scan; tune `feedback_loop.noise_properties` from it
 - [x] Alert loop (FR-19, UC7): pilot's API 5xx metric alert; `opsagent jobs run
@@ -114,7 +123,7 @@ and one PR per milestone (or per two or three tasks), each PR green on CI before
 
 ## Later: agent in Azure (after the POC)
 Moves the jobs off the PC without changing what they do.
-- [ ] One Azure Container Apps job per entry of `agent-config/jobs.yaml` (schedule trigger,
+- [ ] One Azure Container Apps job per cron in `agent-config/jobs.yaml` (schedule trigger,
   `cronExpression` = `cron`, `replicaTimeout` = `timeout_minutes`), in agent-lz Bicep and
   deployed by deploy-agent-lz; command `opsagent jobs run <name>` from the agent image;
   scales to zero between runs. A check keeps the Bicep and the catalog in step
@@ -124,6 +133,5 @@ Moves the jobs off the PC without changing what they do.
 - [ ] Managed identity with the roles of sp-opsagent-local (Reader, Ops Agent What-If Reader,
   sandbox deploys) instead of the certificate
 - [ ] Postgres, OPA and Langfuse reachable from Azure (hosted, not the local compose stack)
-- [ ] Optional: alert-triage started by alerts (action group to the Service Bus queue in
-  rg-opsagent, event-driven Container Apps job) instead of polling Resource Graph; polling
-  stays as the fallback
+- [ ] One event-driven Container Apps job (Service Bus scale rule on `agent-triggers`)
+  running `opsagent jobs serve --drain` for the catalog entries with `event:`
