@@ -67,6 +67,11 @@ if docker info >/dev/null 2>&1; then
   fi
   if docker image inspect opsagent-sandbox:local >/dev/null 2>&1; then
     ok "sandbox image opsagent-sandbox:local exists"
+    if docker run --rm --entrypoint test opsagent-sandbox:local -f /opt/bicep-mcp/Azure.Bicep.McpServer.dll; then
+      ok "sandbox image has the Bicep MCP server"
+    else
+      warn "sandbox image predates the Bicep MCP server: rebuild it (docker build -t opsagent-sandbox:local local/sandbox)"
+    fi
   else
     warn "no sandbox image: opsagent change needs it (docker build -t opsagent-sandbox:local local/sandbox)"
   fi
