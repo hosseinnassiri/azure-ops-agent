@@ -166,7 +166,11 @@ module pg 'br/public:avm/res/db-for-postgre-sql/flexible-server:0.16.2' = if (da
       }
     ]
     // Public endpoint (exception: no private endpoints in the POC). 0.0.0.0 lets Azure
-    // services in (Container Apps egress has no fixed IP without a VNet).
+    // services in (Container Apps egress has no fixed IP without a VNet). The AVM module
+    // defaults publicNetworkAccess to Disabled, which made the firewall rules moot: the app's
+    // connections timed out and /readyz was never ready (found by the e2e alert scenario,
+    // 2026-12-09).
+    publicNetworkAccess: 'Enabled'
     firewallRules: [{ name: 'AllowAllAzureServices', startIpAddress: '0.0.0.0', endIpAddress: '0.0.0.0' }]
     databases: [{ name: names.db }]
   }
