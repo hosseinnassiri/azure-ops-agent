@@ -19,6 +19,9 @@ import typer
 
 from opsagent_cli.agent import fail, load_settings, new_run_id
 
+OUT = Path(".opsagent") / "e2e"
+ACTIVE = OUT / "active"
+
 app = typer.Typer(help="Live feedback loop scenarios against a real workload environment.")
 
 
@@ -102,6 +105,43 @@ def _backends(root: Path, run_dir: Path) -> Any:
     )
 
 
+def _finish_unfinished(root: Path, every: list[Any]) -> int:
+    """Restore after runs that stopped before their own restore (killed, crashed): their
+    fault may still be live and their issue open, which would block or confuse the next
+    run. Returns how many were finished."""
+    from opsagent_agent.e2e import LiveRunner, report_lines, unfinished_runs  # noqa: PLC0415
+
+    by_name = {s.name: s for s in every}
+    done = 0
+    for path, marker in unfinished_runs(root / ACTIVE):
+        s = by_name.get(str(marker.get("scenario")))
+        run_id = str(marker.get("run_id") or path.stem)
+        if s is None:
+            typer.secho(f"unfinished run {run_id}: unknown scenario, left {path}", fg="red")
+            continue
+        typer.secho(f"unfinished run {run_id} of {s.name}: restoring it first", bold=True)
+        backends = _backends(root, root / OUT / run_id)
+        runner = LiveRunner(s, backends, run_id, marker_dir=root / ACTIVE)
+        state = runner.finish_unfinished(marker)
+        for line in report_lines(s, state)[1:]:
+            typer.echo(line)
+        done += 1
+    return done
+
+
+@app.command("cleanup")
+def cleanup() -> None:
+    """Restore after live runs that stopped before their own restore (Ctrl+C, a closed
+    terminal): undo the fault, close their PRs and issues, redeploy main. `run` does this
+    on its own before it starts."""
+    root = Path(os.getcwd())
+    try:
+        done = _finish_unfinished(root, _scenarios(root))
+    except RuntimeError as exc:
+        fail(exc)
+    typer.echo(f"unfinished runs restored: {done}")
+
+
 @app.command("run")
 def run(
     names: Annotated[
@@ -134,7 +174,12 @@ def run(
         fg=typer.colors.YELLOW,
     )
     failed = 0
-    out_dir = root / ".opsagent" / "e2e"
+    out_dir = root / OUT
+    if not keep:
+        try:
+            _finish_unfinished(root, every)
+        except RuntimeError as exc:
+            fail(exc)
     for s in chosen:
         run_id = new_run_id()
         typer.secho(f"{s.name} ({s.target}) run {run_id}", bold=True)
@@ -142,7 +187,7 @@ def run(
             backends = _backends(root, out_dir / run_id)
         except RuntimeError as exc:
             fail(exc)
-        state = LiveRunner(s, backends, run_id).run(keep=keep)
+        state = LiveRunner(s, backends, run_id, marker_dir=root / ACTIVE).run(keep=keep)
         for line in report_lines(s, state):
             color = typer.colors.GREEN if state.passed else typer.colors.RED
             typer.secho(line, fg=color if line == report_lines(s, state)[0] else None)

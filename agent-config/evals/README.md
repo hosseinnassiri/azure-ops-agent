@@ -71,6 +71,9 @@ uv run opsagent e2e run portal-scale-out-is-kept   # or --all; --keep leaves eve
 Stop `opsagent jobs serve` first (it reacts to the same faults and races the run), and have
 no open finding issue for the target. Azure CLI steps run as you (`az login`, Contributor on
 the resource group); the agent's steps run as the agent. Reports: `.opsagent/e2e/`.
+A run that stops before its restore (Ctrl+C twice, a closed terminal) leaves a marker in
+`.opsagent/e2e/active/`; the next `opsagent e2e run` restores it first, or run
+`opsagent e2e cleanup`.
 
 | Scenario | Fault | Expected |
 | --- | --- | --- |

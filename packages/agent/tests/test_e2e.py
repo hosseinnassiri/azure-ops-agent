@@ -19,6 +19,7 @@ from opsagent_agent.e2e import (
     load_live_scenario,
     load_live_scenarios,
     report_lines,
+    unfinished_runs,
 )
 from opsagent_tools.feedback import Finding, issue_body, issue_labels
 
@@ -421,3 +422,60 @@ def test_keep_leaves_everything_in_place() -> None:
     assert fake.issues[14]["state"] == "open"
     assert not fake.dispatched
     assert json.dumps(state.to_json())
+
+
+class _DiesBeforeRestore(LiveRunner):
+    """The process dies (terminal closed) before its restore runs."""
+
+    def _restore(self) -> None:
+        pass
+
+    def _drop_marker(self) -> None:
+        pass
+
+
+def test_a_killed_run_leaves_a_marker_that_cleanup_restores(tmp_path: Path) -> None:
+    """2026-12-07: a run stopped during the alert fix run; the bad PGHOST and issue #46
+    stayed. The marker lets the next run (or `opsagent e2e cleanup`) finish the restore."""
+    fake = Fake()
+    fake.az_out["containerapp show"] = "ca.example.io"
+    s = SCENARIOS["bad-database-host-alert"]
+
+    def killed(f: Fake, _: list[str]) -> None:
+        f.file_issue(
+            46,
+            Finding("alert", "sev2", "pilot", "dev", CA, "microsoft.app/containerapps", ("a",)),
+        )
+        raise KeyboardInterrupt
+
+    fake.alerts = [{"rule": "/x/alert-pilot-dev-api-5xx", "fired": "t"}]
+    fake.on_opsagent = {"alert-triage": killed}
+    runner = _DiesBeforeRestore(s, fake.backends(), "run-k", marker_dir=tmp_path)
+    with pytest.raises(KeyboardInterrupt):
+        runner.run()
+    markers = unfinished_runs(tmp_path)
+    assert [m["run_id"] for _, m in markers] == ["run-k"]
+    assert markers[0][1]["values"]["pghost"] == "ca.example.io"
+    assert fake.issues[46]["state"] == "open"
+
+    later = LiveRunner(s, fake.backends(), "run-k", marker_dir=tmp_path)
+    state = later.finish_unfinished(markers[0][1])
+    assert fake.issues[46]["state"] == "closed"  # found although the step never returned it
+    assert fake.az_calls[-1][-1] == "PGHOST=ca.example.io"
+    assert fake.dispatched
+    assert not unfinished_runs(tmp_path)
+    assert state.issue is not None
+
+
+def test_a_finished_run_removes_its_marker(tmp_path: Path) -> None:
+    fake = Fake()
+    fake.az_out["containerapp show"] = "3"
+    fake.on_opsagent = {
+        "scan": lambda f, _: f.file_issue(
+            14, drift(CA, ("properties.template.scale.maxReplicas",))
+        ),
+    }
+    LiveRunner(
+        SCENARIOS["portal-scale-out-is-kept"], fake.backends(), "r", marker_dir=tmp_path
+    ).run()
+    assert not unfinished_runs(tmp_path)
