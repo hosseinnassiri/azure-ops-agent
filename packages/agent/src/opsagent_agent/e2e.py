@@ -188,6 +188,8 @@ class RunState:
     triage: str = ""
     fix_answer: str = ""
     injected: bool = False
+    timings: list[tuple[str, float]] = field(default_factory=list[tuple[str, float]])
+    """(phase, seconds): where a run's time went."""
     checks: list[Check] = field(default_factory=list[Check])
     errors: list[str] = field(default_factory=list[str])
     restore_notes: list[str] = field(default_factory=list[str])
@@ -207,9 +209,11 @@ class RunState:
             "checks": [c.__dict__ for c in self.checks],
             "errors": self.errors,
             "restore": self.restore_notes,
+            "timings": [{"phase": p, "seconds": round(t)} for p, t in self.timings],
         }
 
 
+AGENT_REDEPLOY_CHECK = "after: the agent's redeploy passed"
 PR_URL = re.compile(r"Pull request: \S*/pull/(\d+)")
 REDEPLOY_LINE = re.compile(r"Redeploy of (\w+) started from main")
 
@@ -224,7 +228,11 @@ class LiveRunner:
         backends: Backends,
         run_id: str,
         marker_dir: Path | None = None,
+        *,
+        force_redeploy: bool = False,
     ) -> None:
+        self.force_redeploy = force_redeploy
+        """Redeploy main after every run, even when the targeted restore worked."""
         self.s = scenario
         self.b = backends
         self.state = RunState(run_id, backends.now())
@@ -268,6 +276,7 @@ class LiveRunner:
         ``run`` would have."""
         st = self.state
         st.injected = True
+        self.force_redeploy = True  # the state after a stopped run is unknown
         st.values.update(
             {str(k): str(v) for k, v in cast(Mapping[str, Any], marker.get("values") or {}).items()}
         )
@@ -305,11 +314,11 @@ class LiveRunner:
                 self._save_marker()
                 self.b.az(az_args(cmd, st.values))
             for step in self.s.steps:
-                self._step(step)
+                self._timed(step.kind, lambda step=step: self._step(step))
                 self._save_marker()
             self._collect()
             st.checks += check(self.s, st, self._pr_details)
-            self._after()
+            self._timed("after", self._after)
         except Exception as exc:  # a failure must still restore
             st.errors.append(f"{type(exc).__name__}: {exc}")
             self.b.log(f"error: {exc}")
@@ -319,9 +328,16 @@ class LiveRunner:
                     "--keep: nothing restored or closed; `opsagent e2e cleanup` restores it"
                 )
             else:
-                self._restore()
+                self._timed("restore", self._restore)
                 self._drop_marker()
         return st
+
+    def _timed(self, phase: str, fn: Callable[[], None]) -> None:
+        start = self.b.now()
+        try:
+            fn()
+        finally:
+            self.state.timings.append((phase, (self.b.now() - start).total_seconds()))
 
     def _preflight(self) -> None:
         """Stop when an open finding is the one this run expects (same kind and resource):
@@ -497,7 +513,7 @@ class LiveRunner:
             return
         if after.get("redeploy_passes") and st.redeploys:
             ok, detail = self._wait_redeploy(float(after.get("minutes", 30)))
-            st.checks.append(Check("after: the agent's redeploy passed", ok, detail))
+            st.checks.append(Check(AGENT_REDEPLOY_CHECK, ok, detail))
             if not ok:
                 return
         if after.get("rescan_closes_issue"):
@@ -565,13 +581,31 @@ class LiveRunner:
             note("fault never applied: nothing to undo in Azure")
             self._close_issue(tag)
             return
+        targeted_ok = True
         for cmd in self.s.restore:
             missing = [m for m in PLACEHOLDER.findall(cmd) if m not in st.values]
             if missing:
+                targeted_ok = False
                 note(f"az {cmd}: skipped, {missing} not captured")
                 continue
-            note(f"az {cmd}: {self._az_retry(az_args(cmd, st.values))}")
-        if self.s.redeploy:
+            ok, detail = self._az_retry(az_args(cmd, st.values))
+            targeted_ok = targeted_ok and ok
+            note(f"az {cmd}: {detail}")
+        # A redeploy of main takes about 6 minutes, so it runs only when it is needed: the
+        # targeted restore failed or does not exist, and the agent did not already redeploy
+        # main successfully after the fault (2026-12-09: --all took over an hour, five
+        # redeploys, three of them after a restore that had already worked).
+        agent_restored = any(c.ok and c.name == AGENT_REDEPLOY_CHECK for c in st.checks)
+        # A run that broke off (st.errors) may have left more than its own fault.
+        need = (
+            self.force_redeploy
+            or bool(st.errors)
+            or not (agent_restored or (self.s.restore and targeted_ok))
+        )
+        if self.s.redeploy and not need:
+            why = "the agent's redeploy passed" if agent_restored else "targeted restore done"
+            note(f"redeploy of {self.s.target} skipped: {why}")
+        elif self.s.redeploy:
             dispatched = self.b.now()
             try:
                 self.b.gh(
@@ -596,18 +630,18 @@ class LiveRunner:
                 note(f"redeploy: could not start ({exc})")
         self._close_issue(tag)
 
-    def _az_retry(self, args: list[str], tries: int = 3) -> str:
+    def _az_retry(self, args: list[str], tries: int = 3) -> tuple[bool, str]:
         """A restore command, retried: the Azure CLI on Windows sometimes fails to start
         ("Failed to load python executable", 2026-12-09) and the fault must not stay."""
         for attempt in range(1, tries + 1):
             try:
                 self.b.az(args)
-                return "done" if attempt == 1 else f"done (try {attempt})"
+                return True, "done" if attempt == 1 else f"done (try {attempt})"
             except Exception as exc:
                 if attempt == tries:
-                    return f"FAILED after {tries} tries ({exc}); undo it by hand"
+                    return False, f"FAILED after {tries} tries ({exc}); undo it by hand"
                 self.b.sleep(15)
-        return "not run"
+        return False, "not run"
 
     def _close_issue(self, tag: str) -> None:
         st, note = self.state, self.state.restore_notes.append
@@ -794,6 +828,10 @@ def report_lines(s: LiveScenario, st: RunState) -> list[str]:
     ]
     lines += [f"  [error] {e}" for e in st.errors]
     lines += [f"  restore: {n}" for n in st.restore_notes]
+    if st.timings:
+        total = sum(t for _, t in st.timings)
+        parts = ", ".join(f"{p} {t / 60:.1f}" for p, t in st.timings)
+        lines.append(f"  time: {total / 60:.1f} min ({parts})")
     return lines
 
 

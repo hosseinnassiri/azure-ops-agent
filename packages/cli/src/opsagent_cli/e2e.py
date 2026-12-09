@@ -152,6 +152,14 @@ def run(
         bool,
         typer.Option("--keep", help="Leave the fault, issues and PRs in place (debugging)."),
     ] = False,
+    redeploy: Annotated[
+        bool,
+        typer.Option(
+            "--redeploy",
+            help="Redeploy main after every scenario (about 6 min each), even when the "
+            "targeted restore worked or the agent already redeployed.",
+        ),
+    ] = False,
 ) -> None:
     """Run live scenarios: inject the fault, let the agent find and fix it, check the
     result on GitHub, restore. Changes a real dev/test environment and spends model tokens."""
@@ -187,7 +195,8 @@ def run(
             backends = _backends(root, out_dir / run_id)
         except RuntimeError as exc:
             fail(exc)
-        state = LiveRunner(s, backends, run_id, marker_dir=root / ACTIVE).run(keep=keep)
+        runner = LiveRunner(s, backends, run_id, marker_dir=root / ACTIVE, force_redeploy=redeploy)
+        state = runner.run(keep=keep)
         for line in report_lines(s, state):
             color = typer.colors.GREEN if state.passed else typer.colors.RED
             typer.secho(line, fg=color if line == report_lines(s, state)[0] else None)

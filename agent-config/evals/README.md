@@ -87,8 +87,11 @@ Each has an offline twin in `harness/` (`fix-run-keeps-intended-scale`,
 A scenario file: `target` (dev or test only), `capture` (az queries whose output becomes
 `{name}`), `inject` (az commands), `steps` (`scan`, `note`, `fix`, `alert_triage`,
 `traffic`, `wait_alert`, `wait`), `expect` (`issue`, `triage`, `outcome`, `pull_request`,
-`fix_answer`, `after`), `restore` (az commands; a redeploy of main follows unless
-`redeploy: false`). See `opsagent_agent.e2e`.
+`fix_answer`, `after`), `restore` (az commands). A redeploy of main (about 6 minutes)
+follows only when it is needed: no targeted restore, or it failed, and the agent did not
+already redeploy main successfully; `--redeploy` forces one after every scenario, and
+`redeploy: false` turns it off for a scenario. The report shows how long each step took.
+See `opsagent_agent.e2e`.
 
 ## Model evals (golden sets)
 

@@ -238,7 +238,9 @@ def test_scale_out_kept_passes_when_the_agent_opens_the_pr() -> None:
     assert fake.az_calls[-1][-2:] == ["--max-replicas", "3"]
     assert fake.pulls[43]["state"] == "closed"
     assert fake.issues[14]["state"] == "closed"
-    assert fake.dispatched[0]["inputs"]["environment"] == "dev"
+    # the targeted restore worked, so no 6-minute redeploy of main
+    assert not fake.dispatched
+    assert "redeploy of pilot/dev skipped: targeted restore done" in state.restore_notes
 
 
 def test_scale_out_kept_fails_when_the_agent_reverts() -> None:
@@ -347,7 +349,7 @@ def test_a_failing_step_still_restores() -> None:
     assert not state.passed
     assert any("no finding issue" in e for e in state.errors)
     assert fake.az_calls[-1][-2:] == ["--max-replicas", "3"]
-    assert fake.dispatched
+    assert fake.dispatched  # a run that broke off always ends with a redeploy of main
 
 
 def test_an_open_finding_for_the_target_stops_the_run_before_any_fault() -> None:
@@ -383,7 +385,7 @@ def test_unrelated_open_findings_do_not_block_the_run() -> None:
     assert fake.issues[41]["state"] == "open"
     assert fake.issues[43]["state"] == "open"
     assert fake.issues[44]["state"] == "closed"
-    assert any("from main passed" in n for n in state.restore_notes)
+    assert any("skipped: targeted restore done" in n for n in state.restore_notes)
 
 
 def test_restore_skips_commands_whose_values_were_not_captured() -> None:
@@ -516,3 +518,55 @@ def test_a_failing_restore_command_is_retried() -> None:
     b.az = flaky
     state = LiveRunner(SCENARIOS["portal-scale-out-is-kept"], b, "run-r").run()
     assert any("done (try 3)" in n for n in state.restore_notes), state.restore_notes
+
+
+def test_redeploy_runs_when_the_targeted_restore_fails_or_is_forced() -> None:
+    def run(*, fail_restore: bool, force: bool) -> Fake:
+        fake = Fake()
+        fake.az_out["containerapp show"] = "3"
+
+        def az(args: Sequence[str]) -> str:
+            if fail_restore and args[-2:] == ["--max-replicas", "3"]:
+                raise RuntimeError("az failed")
+            return fake.az(args)
+
+        fake.on_opsagent = {
+            "scan": lambda f, _: f.file_issue(
+                14, drift(CA, ("properties.template.scale.maxReplicas",))
+            ),
+        }
+        b = fake.backends()
+        b.az = az
+        s = SCENARIOS["portal-scale-out-is-kept"]
+        LiveRunner(s, b, "r", force_redeploy=force).run()
+        return fake
+
+    assert run(fail_restore=True, force=False).dispatched
+    assert run(fail_restore=False, force=True).dispatched
+    assert not run(fail_restore=False, force=False).dispatched
+
+
+def test_no_extra_redeploy_after_the_agent_redeployed_main() -> None:
+    fake = Fake()
+
+    def scan(f: Fake, _: list[str]) -> None:
+        if 15 not in f.issues:
+            f.file_issue(
+                15, drift(CA, ("properties.configuration.ingress.allowInsecure",), security=True)
+            )
+        else:
+            f.issues[15]["state"] = "closed"
+
+    def fix(f: Fake, _: list[str]) -> None:
+        f.comment(
+            15, "### Ops Agent fix run `r`\n\nSecurity.\n\nRedeploy of dev started from main."
+        )
+        f.runs.append({"status": "completed", "conclusion": "success", "html_url": "u"})
+
+    fake.on_opsagent = {"scan": scan, "fix": fix}
+    s = SCENARIOS["insecure-ingress-is-reverted"]
+    state = LiveRunner(s, fake.backends(), "r").run()
+    assert state.passed, "\n".join(report_lines(s, state))
+    assert not fake.dispatched
+    assert "redeploy of pilot/dev skipped: the agent's redeploy passed" in state.restore_notes
+    assert any(line.startswith("  time: ") for line in report_lines(s, state))
