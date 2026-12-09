@@ -140,6 +140,8 @@ module kv 'br/public:avm/res/key-vault/vault:0.15.0' = {
 // (ProvisioningDisabled).
 
 module pg 'br/public:avm/res/db-for-postgre-sql/flexible-server:0.16.2' = if (databaseEnabled) {
+  // After the app, so its outbound IPs exist for the firewall.
+  dependsOn: [api]
   params: {
     name: names.pg
     location: location
@@ -165,13 +167,17 @@ module pg 'br/public:avm/res/db-for-postgre-sql/flexible-server:0.16.2' = if (da
         principalType: 'ServicePrincipal'
       }
     ]
-    // Public endpoint (exception: no private endpoints in the POC). 0.0.0.0 lets Azure
-    // services in (Container Apps egress has no fixed IP without a VNet). The AVM module
-    // defaults publicNetworkAccess to Disabled, which made the firewall rules moot: the app's
-    // connections timed out and /readyz was never ready (found by the e2e alert scenario,
-    // 2026-12-09).
+    // Public endpoint (exception: no private endpoints in the POC), open only to the pilot
+    // app's outbound IPs, read from the deployed Container App. The AVM module defaults
+    // publicNetworkAccess to Disabled, which made any firewall rule moot: the app's connections
+    // timed out and /readyz was never ready (found by the e2e alert scenario, 2026-12-09).
+    // Consumption egress IPs can change; the 5xx alert catches it, a redeploy picks up the new set.
     publicNetworkAccess: 'Enabled'
-    firewallRules: [{ name: 'AllowAllAzureServices', startIpAddress: '0.0.0.0', endIpAddress: '0.0.0.0' }]
+    firewallRules: map(apiApp.properties.outboundIpAddresses, (ip, i) => {
+      name: 'pilot-api-outbound-${i}'
+      startIpAddress: ip
+      endIpAddress: ip
+    })
     databases: [{ name: names.db }]
   }
 }
@@ -192,6 +198,9 @@ module cae 'br/public:avm/res/app/managed-environment:0.17.1' = {
     workloadProfiles: [{ name: 'Consumption', workloadProfileType: 'Consumption' }]
   }
 }
+
+// Public endpoint host name of the server; same value as pg's fqdn output.
+var pgHost = '${names.pg}.postgres.database.azure.com'
 
 module api 'br/public:avm/res/app/container-app:0.23.1' = {
   params: {
@@ -216,7 +225,8 @@ module api 'br/public:avm/res/app/container-app:0.23.1' = {
         resources: { cpu: json('0.25'), memory: '0.5Gi' }
         env: [
           { name: 'AZURE_CLIENT_ID', value: app.clientId }
-          { name: 'PGHOST', value: databaseEnabled ? (pg!.outputs.?fqdn ?? '') : '' }
+          // Built from the name, not pg's output: the server is deployed after the app (firewall).
+          { name: 'PGHOST', value: databaseEnabled ? pgHost : '' }
           { name: 'PGDATABASE', value: names.db }
           { name: 'PGUSER', value: names.id }
           { name: 'KEY_VAULT_URI', value: kv.outputs.uri }
@@ -242,6 +252,10 @@ module api 'br/public:avm/res/app/container-app:0.23.1' = {
       }
     ]
   }
+}
+
+resource apiApp 'Microsoft.App/containerApps@2025-07-01' existing = {
+  name: names.app
 }
 
 // ---------- Outputs (read by the post-deploy check) ----------
