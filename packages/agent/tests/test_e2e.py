@@ -163,9 +163,10 @@ class Fake:
         raise AssertionError(f"unexpected gh {method} {path}")
 
     def backends(self) -> Backends:
-        def http_get(url: str) -> int:
+        def http_get(url: str) -> tuple[int, str]:
             del url
-            return self.http.pop(0) if self.http else 200
+            code = self.http.pop(0) if self.http else 200
+            return code, "" if code == 200 else '{"checks": {"postgres": {"status": "failed"}}}'
 
         return Backends(
             az=self.az,
@@ -295,7 +296,7 @@ def test_security_drift_is_restored_and_the_rescan_closes_the_issue() -> None:
 def test_alert_scenario_waits_for_the_alert_and_reads_the_triage() -> None:
     fake = Fake()
     fake.az_out["containerapp show"] = "ca.example.io"
-    fake.http = [503] * 40 + [200]
+    fake.http = [200] + [503] * 40 + [200]  # baseline, traffic, after
 
     def triage(f: Fake, _: list[str]) -> None:
         f.issues[16] = {}
@@ -570,3 +571,16 @@ def test_no_extra_redeploy_after_the_agent_redeployed_main() -> None:
     assert not fake.dispatched
     assert "redeploy of pilot/dev skipped: the agent's redeploy passed" in state.restore_notes
     assert any(line.startswith("  time: ") for line in report_lines(s, state))
+
+
+def test_an_unhealthy_baseline_stops_the_run_before_the_fault() -> None:
+    fake = Fake()
+    fake.az_out["containerapp show"] = "ca.example.io"
+    fake.http = [503] * 10
+    s = SCENARIOS["bad-database-host-alert"]
+    state = LiveRunner(s, fake.backends(), "run-b").run()
+    assert not state.passed
+    assert "baseline: GET https://ca.example.io/readyz -> got 503" in state.errors[0]
+    assert "postgres" in state.errors[0]  # the body says which check fails
+    assert not any("--set-env-vars" in a for c in fake.az_calls for a in c)
+    assert not fake.dispatched

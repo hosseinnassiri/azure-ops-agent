@@ -69,6 +69,8 @@ class LiveScenario:
     steps: tuple[Step, ...]
     expect: Mapping[str, Any]
     restore: tuple[str, ...] = ()
+    baseline: tuple[Mapping[str, Any], ...] = ()
+    """HTTP checks that must pass before the fault (``{url, status}``)."""
     """az commands that put the environment back (fast); run before ``redeploy``."""
     redeploy: bool = True
     """Also redeploy main to the target and wait for it (the real restore)."""
@@ -123,6 +125,9 @@ def load_live_scenario(path: Path) -> LiveScenario:
         steps=tuple(_step(s, where) for s in cast(list[Any], raw["steps"])),
         expect=expect,
         restore=tuple(str(c) for c in cast(list[Any], raw.get("restore") or [])),
+        baseline=tuple(
+            cast(Mapping[str, Any], b) for b in cast(list[Any], raw.get("baseline") or [])
+        ),
         redeploy=bool(raw.get("redeploy", True)),
         path=path,
     )
@@ -161,8 +166,8 @@ class Backends:
     """Run ``opsagent <args>``, output to the named log; returns the exit code."""
     gh: Callable[..., Any]
     """``IssueTracker.api``: ``gh api`` with ``{owner}/{repo}`` filled in."""
-    http_get: Callable[[str], int]
-    """GET a URL, return the status code (0 when unreachable)."""
+    http_get: Callable[[str], tuple[int, str]]
+    """GET a URL: status code (0 when unreachable) and the start of the body."""
     fired_alerts: Callable[[], Sequence[Mapping[str, Any]]]
     """Fired alerts on workload resource groups (opsagent_agent.feedback.FIRED_ALERTS_KQL)."""
     sleep: Callable[[float], None] = time.sleep
@@ -307,6 +312,7 @@ class LiveRunner:
                 st.values[name] = self.b.az(az_args(cmd, st.values)).strip()
                 self.b.log(f"capture {name} = {st.values[name]!r}")
             self._preflight()
+            self._baseline()
             st.started = self.b.now()
             for cmd in self.s.inject:
                 self.b.log(f"inject: az {cmd}")
@@ -398,7 +404,7 @@ class LiveRunner:
         seconds = float(a.get("seconds", 120))
         statuses: dict[int, int] = {}
         for _ in range(requests):
-            code = self.b.http_get(url)
+            code, _ = self.b.http_get(url)
             statuses[code] = statuses.get(code, 0) + 1
             self.b.sleep(seconds / max(requests, 1))
         self.b.log(f"traffic {url}: {statuses}")
@@ -528,13 +534,33 @@ class LiveRunner:
             spec = cast(Mapping[str, Any], after["http"])
             url = self._fill(str(spec["url"]))
             want = int(spec.get("status", 200))
-            code = 0
-            for _ in range(int(spec.get("tries", 10))):
-                code = self.b.http_get(url)
-                if code == want:
-                    break
-                self.b.sleep(15)
-            st.checks.append(Check(f"after: GET {url} -> {want}", code == want, f"got {code}"))
+            code, body = self._http_until(url, want, int(spec.get("tries", 10)))
+            st.checks.append(
+                Check(f"after: GET {url} -> {want}", code == want, _http_detail(code, body))
+            )
+
+    def _http_until(self, url: str, want: int, tries: int) -> tuple[int, str]:
+        code, body = 0, ""
+        for attempt in range(tries):
+            code, body = self.b.http_get(url)
+            if code == want or attempt == tries - 1:
+                break
+            self.b.sleep(15)
+        return code, body
+
+    def _baseline(self) -> None:
+        """The environment must be healthy before the fault, or the run proves nothing
+        (2026-12-09: /readyz was 503 after the agent's fix, with no baseline to compare)."""
+        for spec in self.s.baseline:
+            url = self._fill(str(spec["url"]))
+            want = int(spec.get("status", 200))
+            code, body = self._http_until(url, want, int(spec.get("tries", 4)))
+            if code != want:
+                raise RuntimeError(
+                    f"baseline: GET {url} -> {_http_detail(code, body)}, want {want}; "
+                    "fix the environment first, nothing was broken"
+                )
+            self.b.log(f"baseline GET {url} -> {code}")
 
     def _wait_redeploy(self, minutes: float, since: datetime | None = None) -> tuple[bool, str]:
         """The newest redeploy.yml run started since ``since`` (default: the fault), until
@@ -803,6 +829,11 @@ def _check_pr(
     if want.get("closes_issue") and issue is not None:
         out.append(Check(f"PR closes #{issue.number}", f"#{issue.number}" in body))
     return out
+
+
+def _http_detail(code: int, body: str) -> str:
+    text = " ".join(body.split())[:300]
+    return f"got {code}" + (f": {text}" if text else "")
 
 
 def _ref(issue: Issue | None) -> str:

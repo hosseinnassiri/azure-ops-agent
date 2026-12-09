@@ -10,6 +10,10 @@ target: pilot/dev
 capture:
   fqdn: containerapp show -g rg-pilot-dev -n ca-pilot-api --query properties.configuration.ingress.fqdn -o tsv
   pghost: containerapp show -g rg-pilot-dev -n ca-pilot-api --query "properties.template.containers[0].env[?name=='PGHOST'].value | [0]" -o tsv
+# /readyz checks Key Vault and PostgreSQL; it must be 200 before the fault, or the final
+# check below proves nothing.
+baseline:
+  - {url: "https://{fqdn}/readyz", status: 200}
 inject:
   - containerapp update -g rg-pilot-dev -n ca-pilot-api --set-env-vars PGHOST=psql-pilot-dev-missing.postgres.database.azure.com
 steps:

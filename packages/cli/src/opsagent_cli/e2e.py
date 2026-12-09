@@ -86,11 +86,12 @@ def _backends(root: Path, run_dir: Path) -> Any:
                 cwd=root,
             ).returncode
 
-    def http_get(url: str) -> int:
+    def http_get(url: str) -> tuple[int, str]:
         try:
-            return httpx.get(url, timeout=30, follow_redirects=True).status_code
-        except httpx.HTTPError:
-            return 0
+            resp = httpx.get(url, timeout=30, follow_redirects=True)
+            return resp.status_code, resp.text[:500]
+        except httpx.HTTPError as exc:
+            return 0, str(exc)
 
     def log(msg: str) -> None:
         typer.echo(f"  {msg}")
