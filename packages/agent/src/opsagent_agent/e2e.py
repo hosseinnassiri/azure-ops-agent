@@ -343,15 +343,15 @@ class LiveRunner:
         self.b.log(f"step {step.kind} {dict(a) if a else ''}".rstrip())
         if step.kind == "scan":
             self._opsagent(["scan", "--target", self.s.target], "scan")
-            st.issue = self._find_issue()
+            st.issue = self._wait_issue()
         elif step.kind == "fix":
-            issue = st.issue or self._find_issue()
+            issue = st.issue or self._wait_issue()
             if issue is None:
                 raise RuntimeError("fix: no finding issue to fix (did the scan file one?)")
             st.issue = issue
             self._opsagent(["fix", str(issue.number), "--no-input"], "fix")
         elif step.kind == "note":
-            issue = st.issue or self._find_issue()
+            issue = st.issue or self._wait_issue()
             if issue is None:
                 raise RuntimeError("note: no finding issue to comment on")
             text = str(a.get("value") or a.get("text") or "").strip()
@@ -363,7 +363,7 @@ class LiveRunner:
             )
         elif step.kind == "alert_triage":
             self._opsagent(["jobs", "run", "alert-triage"], "alert-triage")
-            st.issue = self._find_issue()
+            st.issue = self._wait_issue()
         elif step.kind == "traffic":
             self._traffic(a)
         elif step.kind == "wait_alert":
@@ -427,6 +427,16 @@ class LiveRunner:
             if resource and resource not in f.resource_id.lower():
                 continue
             return issue
+        return None
+
+    def _wait_issue(self, tries: int = 12) -> Issue | None:
+        """``_find_issue`` until it shows: GitHub's issue list lags a new issue by seconds
+        to a minute (2026-12-09: #48 and #50 were filed, the next step saw neither)."""
+        for attempt in range(tries):
+            issue = self._find_issue()
+            if issue is not None or attempt == tries - 1:
+                return issue
+            self.b.sleep(10)
         return None
 
     def _fill(self, text: str) -> str:
@@ -560,11 +570,7 @@ class LiveRunner:
             if missing:
                 note(f"az {cmd}: skipped, {missing} not captured")
                 continue
-            try:
-                self.b.az(az_args(cmd, st.values))
-                note(f"az {cmd}")
-            except Exception as exc:
-                note(f"az {cmd}: failed ({exc})")
+            note(f"az {cmd}: {self._az_retry(az_args(cmd, st.values))}")
         if self.s.redeploy:
             dispatched = self.b.now()
             try:
@@ -589,6 +595,19 @@ class LiveRunner:
             except Exception as exc:
                 note(f"redeploy: could not start ({exc})")
         self._close_issue(tag)
+
+    def _az_retry(self, args: list[str], tries: int = 3) -> str:
+        """A restore command, retried: the Azure CLI on Windows sometimes fails to start
+        ("Failed to load python executable", 2026-12-09) and the fault must not stay."""
+        for attempt in range(1, tries + 1):
+            try:
+                self.b.az(args)
+                return "done" if attempt == 1 else f"done (try {attempt})"
+            except Exception as exc:
+                if attempt == tries:
+                    return f"FAILED after {tries} tries ({exc}); undo it by hand"
+                self.b.sleep(15)
+        return "not run"
 
     def _close_issue(self, tag: str) -> None:
         st, note = self.state, self.state.restore_notes.append

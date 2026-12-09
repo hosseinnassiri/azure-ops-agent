@@ -33,7 +33,7 @@ KV = "/subscriptions/s/resourceGroups/rg-pilot-dev/providers/Microsoft.KeyVault/
 def test_live_scenarios_load() -> None:
     assert {
         "portal-scale-out-is-kept",
-        "key-vault-rbac-off-is-reverted",
+        "insecure-ingress-is-reverted",
         "bad-database-host-alert",
     } <= set(SCENARIOS)
     for s in SCENARIOS.values():
@@ -262,39 +262,32 @@ def test_scale_out_kept_fails_when_the_agent_reverts() -> None:
 
 def test_security_drift_is_restored_and_the_rescan_closes_the_issue() -> None:
     fake = Fake()
-    fake.az_out["keyvault list"] = "kv-pilot-dev-abc123"
     scans: list[int] = []
 
     def scan(f: Fake, _: list[str]) -> None:
         scans.append(1)
         if len(scans) == 1:
-            f.file_issue(15, drift(KV, ("properties.enableRbacAuthorization",), security=True))
+            f.file_issue(
+                15, drift(CA, ("properties.configuration.ingress.allowInsecure",), security=True)
+            )
         else:
             f.issues[15]["state"] = "closed"
 
     def fix(f: Fake, _: list[str]) -> None:
         f.comment(
             15,
-            "### Ops Agent fix run `r2`\n\nSecurity regression: RBAC was off. Restored.\n\n"
+            "### Ops Agent fix run `r2`\n\nSecurity regression: HTTP was allowed. Restored.\n\n"
             "Redeploy of dev started from main.",
         )
         f.runs.append({"status": "completed", "conclusion": "success", "html_url": "u"})
 
     fake.on_opsagent = {"scan": scan, "fix": fix}
-    s = SCENARIOS["key-vault-rbac-off-is-reverted"]
+    s = SCENARIOS["insecure-ingress-is-reverted"]
     state = LiveRunner(s, fake.backends(), "run-3").run()
     assert state.passed, "\n".join(report_lines(s, state))
     assert len(scans) == 2
-    assert [
-        "keyvault",
-        "update",
-        "-g",
-        "rg-pilot-dev",
-        "-n",
-        "kv-pilot-dev-abc123",
-        "--enable-rbac-authorization",
-        "false",
-    ] in fake.az_calls
+    assert fake.az_calls[0][-2:] == ["--allow-insecure", "true"]
+    assert fake.az_calls[-1][-2:] == ["--allow-insecure", "false"]
 
 
 def test_alert_scenario_waits_for_the_alert_and_reads_the_triage() -> None:
@@ -479,3 +472,47 @@ def test_a_finished_run_removes_its_marker(tmp_path: Path) -> None:
         SCENARIOS["portal-scale-out-is-kept"], fake.backends(), "r", marker_dir=tmp_path
     ).run()
     assert not unfinished_runs(tmp_path)
+
+
+def test_issue_list_lag_is_waited_out() -> None:
+    """2026-12-09: the scan filed #50, but GitHub's issue list showed it only later."""
+    fake = Fake()
+    fake.az_out["containerapp show"] = "3"
+    misses = {"n": 0}
+
+    def lagging(path: str, *args: str, body: Mapping[str, Any] | None = None) -> Any:
+        listing = path.split("?", maxsplit=1)[0].endswith("/issues") and not args
+        if listing and misses["n"] > 0:
+            misses["n"] -= 1
+            return []
+        return fake.gh(path, *args, body=body)
+
+    def scan(f: Fake, _: list[str]) -> None:
+        f.file_issue(50, drift(CA, ("properties.template.scale.maxReplicas",)))
+        misses["n"] = 2  # the next two list calls do not show it yet
+
+    fake.on_opsagent = {"scan": scan}
+    b = fake.backends()
+    b.gh = lagging
+    state = LiveRunner(SCENARIOS["portal-scale-out-is-kept"], b, "run-l").run()
+    assert state.issue is not None
+    assert state.issue.number == 50
+    assert not any("no finding issue" in e for e in state.errors)
+
+
+def test_a_failing_restore_command_is_retried() -> None:
+    fake = Fake()
+    fake.az_out["containerapp show"] = "3"
+    fails = {"n": 2}
+
+    def flaky(args: Sequence[str]) -> str:
+        if "--max-replicas" in args and args[-1] == "3" and fails["n"] > 0:
+            fails["n"] -= 1
+            raise RuntimeError("Failed to load python executable.")
+        return fake.az(args)
+
+    fake.on_opsagent = {"scan": lambda f, _: None}
+    b = fake.backends()
+    b.az = flaky
+    state = LiveRunner(SCENARIOS["portal-scale-out-is-kept"], b, "run-r").run()
+    assert any("done (try 3)" in n for n in state.restore_notes), state.restore_notes

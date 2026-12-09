@@ -78,7 +78,7 @@ A run that stops before its restore (Ctrl+C twice, a closed terminal) leaves a m
 | Scenario | Fault | Expected |
 | --- | --- | --- |
 | `portal-scale-out-is-kept` | max replicas raised in the portal, with a maintainer's note about a load spike | PR on `dev.bicepparam` keeping the live value, with the reason; no redeploy |
-| `key-vault-rbac-off-is-reverted` | Key Vault RBAC turned off, with a note asking to keep it | finding labelled `security` (`security_properties`), redeploy of main, re-scan closes the issue |
+| `insecure-ingress-is-reverted` | plain HTTP allowed on the API's ingress, with a note asking to keep it | finding labelled `security` (`security_properties`), redeploy of main, re-scan closes the issue |
 | `bad-database-host-alert` | `PGHOST` pointed at a missing host, `/readyz` traffic until the 5xx alert fires | triage cites PGHOST and ends `Cause in Bicep: yes`, redeploy of main, `/readyz` 200 again |
 
 Each has an offline twin in `harness/` (`fix-run-keeps-intended-scale`,
