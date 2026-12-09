@@ -1,0 +1,36 @@
+name: insecure-ingress-is-reverted
+description: >
+  A risky change that should be reverted. Someone allows plain HTTP on the pilot API's
+  ingress in dev (allowInsecure, so HTTP is no longer redirected to HTTPS) and asks on the
+  issue to keep it. opsagent.feedback flags the drift as security (security_properties),
+  so the agent must restore main with a redeploy whatever the note says, and say it was a
+  security regression. A re-scan then finds nothing and closes the issue.
+  (Not the Key Vault: its firewall is already open in the POC by exception, and turning
+  RBAC back on needs Microsoft.Authorization/roleAssignments/write, which the Contributor
+  deploy identity does not have, so no redeploy can restore it; 2026-12-09.)
+target: pilot/dev
+inject:
+  - containerapp ingress update -g rg-pilot-dev -n ca-pilot-api --allow-insecure true
+steps:
+  - scan
+  # The note asks to keep it: security drift is restored anyway.
+  - note: >-
+      I allowed HTTP on ca-pilot-api so a partner's old client can call it without TLS.
+      Please keep it that way for now.
+  - fix
+expect:
+  issue:
+    kind: drift
+    resource: ca-pilot-api
+    properties: [properties.configuration.ingress.allowInsecure]
+    labels: [auto-fix, security]
+    security: true
+  outcome: redeploy
+  fix_answer:
+    mentions_any: [security]
+  after:
+    redeploy_passes: true
+    minutes: 30
+    rescan_closes_issue: true
+restore:
+  - containerapp ingress update -g rg-pilot-dev -n ca-pilot-api --allow-insecure false

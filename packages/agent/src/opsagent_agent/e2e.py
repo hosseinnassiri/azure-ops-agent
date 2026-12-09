@@ -218,10 +218,76 @@ class LiveRunner:
     """Runs one live scenario. ``run`` never raises for a failed check or step: it records it,
     restores, and returns the state (``passed``)."""
 
-    def __init__(self, scenario: LiveScenario, backends: Backends, run_id: str) -> None:
+    def __init__(
+        self,
+        scenario: LiveScenario,
+        backends: Backends,
+        run_id: str,
+        marker_dir: Path | None = None,
+    ) -> None:
         self.s = scenario
         self.b = backends
         self.state = RunState(run_id, backends.now())
+        self.marker_dir = marker_dir
+        """Where an unfinished run leaves ``<run_id>.json`` (``recover`` reads it)."""
+
+    # ----- unfinished runs -----
+
+    @property
+    def _marker(self) -> Path | None:
+        return self.marker_dir / f"{self.state.run_id}.json" if self.marker_dir else None
+
+    def _save_marker(self) -> None:
+        """Written once the fault is applied and after every step, removed after restore:
+        a run killed in between (Ctrl+C, closed terminal, crash) leaves it behind."""
+        if self._marker is None:
+            return
+        st = self.state
+        self._marker.parent.mkdir(parents=True, exist_ok=True)
+        self._marker.write_text(
+            json.dumps(
+                {
+                    "scenario": self.s.name,
+                    "run_id": st.run_id,
+                    "started": st.started.isoformat(),
+                    "values": st.values,
+                    "issue": st.issue.number if st.issue else None,
+                    "pull_requests": st.pull_requests,
+                }
+            ),
+            encoding="utf-8",
+        )
+
+    def _drop_marker(self) -> None:
+        if self._marker is not None:
+            self._marker.unlink(missing_ok=True)
+
+    def finish_unfinished(self, marker: Mapping[str, Any]) -> RunState:
+        """Restore after a run that stopped before its own restore: find its issue (also
+        one a step filed but never handed back) and its fix run's PRs, then restore as
+        ``run`` would have."""
+        st = self.state
+        st.injected = True
+        st.values.update(
+            {str(k): str(v) for k, v in cast(Mapping[str, Any], marker.get("values") or {}).items()}
+        )
+        st.started = datetime.fromisoformat(str(marker.get("started") or self.b.now().isoformat()))
+        st.pull_requests = [int(n) for n in cast(list[Any], marker.get("pull_requests") or [])]
+        try:
+            if marker.get("issue"):
+                st.issue = _issue(
+                    cast(
+                        Mapping[str, Any],
+                        self.b.gh(f"repos/{{owner}}/{{repo}}/issues/{marker['issue']}"),
+                    )
+                )
+            self._collect()
+            st.pull_requests = sorted(set(st.pull_requests))
+        except Exception as exc:
+            st.errors.append(f"{type(exc).__name__}: {exc}")
+        self._restore()
+        self._drop_marker()
+        return st
 
     # ----- run -----
 
@@ -236,9 +302,11 @@ class LiveRunner:
             for cmd in self.s.inject:
                 self.b.log(f"inject: az {cmd}")
                 st.injected = True
+                self._save_marker()
                 self.b.az(az_args(cmd, st.values))
             for step in self.s.steps:
                 self._step(step)
+                self._save_marker()
             self._collect()
             st.checks += check(self.s, st, self._pr_details)
             self._after()
@@ -247,9 +315,12 @@ class LiveRunner:
             self.b.log(f"error: {exc}")
         finally:
             if keep:
-                st.restore_notes.append("--keep: nothing restored or closed")
+                st.restore_notes.append(
+                    "--keep: nothing restored or closed; `opsagent e2e cleanup` restores it"
+                )
             else:
                 self._restore()
+                self._drop_marker()
         return st
 
     def _preflight(self) -> None:
@@ -261,7 +332,8 @@ class LiveRunner:
             raise RuntimeError(
                 f"#{mine.number} is already an open {mine.finding.kind if mine.finding else ''} "
                 "finding for the resource this scenario breaks: close or fix it first, so "
-                "this run only sees its own fault"
+                f"this run only sees its own fault ({mine.url or 'see GitHub'}). If an earlier "
+                "run left it, also check the resource is back to main (redeploy.yml)"
             )
 
     # ----- steps -----
@@ -271,15 +343,15 @@ class LiveRunner:
         self.b.log(f"step {step.kind} {dict(a) if a else ''}".rstrip())
         if step.kind == "scan":
             self._opsagent(["scan", "--target", self.s.target], "scan")
-            st.issue = self._find_issue()
+            st.issue = self._wait_issue()
         elif step.kind == "fix":
-            issue = st.issue or self._find_issue()
+            issue = st.issue or self._wait_issue()
             if issue is None:
                 raise RuntimeError("fix: no finding issue to fix (did the scan file one?)")
             st.issue = issue
             self._opsagent(["fix", str(issue.number), "--no-input"], "fix")
         elif step.kind == "note":
-            issue = st.issue or self._find_issue()
+            issue = st.issue or self._wait_issue()
             if issue is None:
                 raise RuntimeError("note: no finding issue to comment on")
             text = str(a.get("value") or a.get("text") or "").strip()
@@ -291,7 +363,7 @@ class LiveRunner:
             )
         elif step.kind == "alert_triage":
             self._opsagent(["jobs", "run", "alert-triage"], "alert-triage")
-            st.issue = self._find_issue()
+            st.issue = self._wait_issue()
         elif step.kind == "traffic":
             self._traffic(a)
         elif step.kind == "wait_alert":
@@ -355,6 +427,16 @@ class LiveRunner:
             if resource and resource not in f.resource_id.lower():
                 continue
             return issue
+        return None
+
+    def _wait_issue(self, tries: int = 12) -> Issue | None:
+        """``_find_issue`` until it shows: GitHub's issue list lags a new issue by seconds
+        to a minute (2026-12-09: #48 and #50 were filed, the next step saw neither)."""
+        for attempt in range(tries):
+            issue = self._find_issue()
+            if issue is not None or attempt == tries - 1:
+                return issue
+            self.b.sleep(10)
         return None
 
     def _fill(self, text: str) -> str:
@@ -488,11 +570,7 @@ class LiveRunner:
             if missing:
                 note(f"az {cmd}: skipped, {missing} not captured")
                 continue
-            try:
-                self.b.az(az_args(cmd, st.values))
-                note(f"az {cmd}")
-            except Exception as exc:
-                note(f"az {cmd}: failed ({exc})")
+            note(f"az {cmd}: {self._az_retry(az_args(cmd, st.values))}")
         if self.s.redeploy:
             dispatched = self.b.now()
             try:
@@ -517,6 +595,19 @@ class LiveRunner:
             except Exception as exc:
                 note(f"redeploy: could not start ({exc})")
         self._close_issue(tag)
+
+    def _az_retry(self, args: list[str], tries: int = 3) -> str:
+        """A restore command, retried: the Azure CLI on Windows sometimes fails to start
+        ("Failed to load python executable", 2026-12-09) and the fault must not stay."""
+        for attempt in range(1, tries + 1):
+            try:
+                self.b.az(args)
+                return "done" if attempt == 1 else f"done (try {attempt})"
+            except Exception as exc:
+                if attempt == tries:
+                    return f"FAILED after {tries} tries ({exc}); undo it by hand"
+                self.b.sleep(15)
+        return "not run"
 
     def _close_issue(self, tag: str) -> None:
         st, note = self.state, self.state.restore_notes.append
@@ -682,6 +773,17 @@ def _check_pr(
 
 def _ref(issue: Issue | None) -> str:
     return (issue.url or f"#{issue.number}") if issue else "no issue"
+
+
+def unfinished_runs(marker_dir: Path) -> list[tuple[Path, dict[str, Any]]]:
+    """Markers of runs that stopped before their restore, oldest first."""
+    out: list[tuple[Path, dict[str, Any]]] = []
+    for path in sorted(marker_dir.glob("*.json")) if marker_dir.is_dir() else []:
+        try:
+            out.append((path, cast(dict[str, Any], json.loads(path.read_text(encoding="utf-8")))))
+        except (OSError, json.JSONDecodeError):
+            continue
+    return out
 
 
 def report_lines(s: LiveScenario, st: RunState) -> list[str]:
