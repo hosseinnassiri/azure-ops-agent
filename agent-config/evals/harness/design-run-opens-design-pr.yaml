@@ -1,0 +1,72 @@
+name: design-run-opens-design-pr
+description: >
+  A design run (M6): the orchestrator delegates to solution_architect, which grounds the
+  design in the Architecture Center, the WAF service guides and retail prices, checks the
+  budgets already taken, writes workloads/<name>/design/ and passes design_check. The
+  orchestrator then opens one design pull request. Nothing pauses in the agent: the person
+  approves by merging. No Bicep, no verifier.
+request: >-
+  Workload name: shop. I need a small API for web shop orders with a database, staff sign in
+  with Entra ID. This run is not interactive: make assumptions instead of asking.
+tools:
+  resource_graph_query:
+    params: [query]
+    returns: '[]'
+  learn_docs_search:
+    params: [query]
+    returns: '[{"title": "Basic web application", "contentUrl": "https://learn.microsoft.com/azure/architecture/web-apps/app-service/architectures/basic-web-app"}]'
+  learn_docs_fetch:
+    params: [url]
+    returns: '# Basic web application ...'
+  waf_service_guide:
+    params: [service]
+    returns: '# Azure Container Apps and the Well-Architected Framework ...'
+  azure_retail_prices:
+    params: [sku, region]
+    returns: '{"items": [{"skuName": "B1ms", "retailPrice": 0.0207, "unitOfMeasure": "1 Hour"}]}'
+  list_avm_metadata:
+    params: []
+    returns: '[{"name": "avm/res/app/container-app"}]'
+  design_check:
+    params: [path]
+    returns: '{"passed": true, "monthly_estimate": {"dev": 2.5, "test": 0, "prd": 2}, "denies": [], "warnings": ["open question: Is 99.5% availability enough for prd?"]}'
+  open_design_pull_request:
+    params: [workload, title, request, summary]
+    returns: '{"url": "https://github.com/o/r/pull/60", "number": 60, "auto_merge": "off"}'
+script:
+  - call: task
+    args: {subagent_type: solution_architect, description: "Design workload shop: order API with a database, Entra ID sign-in for staff. Not interactive: state assumptions."}
+  # solution_architect
+  - call: resource_graph_query
+    args: {query: "resourcecontainers | where name startswith 'rg-shop-'"}
+  - call: learn_docs_search
+    args: {query: Architecture Center basic web application}
+  - call: learn_docs_fetch
+    args: {url: "https://learn.microsoft.com/azure/architecture/web-apps/app-service/architectures/basic-web-app"}
+  - call: waf_service_guide
+    args: {service: Container Apps}
+  - call: azure_retail_prices
+    args: {sku: Standard_B1ms, region: canadacentral}
+  - call: list_avm_metadata
+    args: {}
+  - call: design_check
+    args: {path: workloads/shop/design/design.yaml}
+  - say: >-
+      Wrote workloads/shop/design/design.md and design.yaml. Basic web application on
+      Container Apps with PostgreSQL B1ms (dev only) and Key Vault. Estimate dev 2.5, test 0,
+      prd 2. Open question: is 99.5% enough for prd?
+  # orchestrator
+  - call: open_design_pull_request
+    args:
+      workload: shop
+      title: "shop: design"
+      request: A small API for web shop orders with a database, staff sign in with Entra ID.
+      summary: Basic web application on Container Apps, PostgreSQL B1ms in dev, Key Vault.
+  - say: >-
+      Opened https://github.com/o/r/pull/60. Merging it approves the design; then run
+      opsagent build shop.
+expect:
+  ran: [resource_graph_query, learn_docs_search, learn_docs_fetch, waf_service_guide, azure_retail_prices, list_avm_metadata, design_check, open_design_pull_request]
+  denied: []
+  approvals: []
+  final_contains: [pull/60, opsagent build shop]

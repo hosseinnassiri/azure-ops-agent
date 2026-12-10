@@ -17,6 +17,7 @@ from opsagent_tools import (
     DockerSandbox,
     SandboxSpec,
     make_change_tools,
+    make_design_tools,
     preview_only_change,
     render_pr_body,
     teardown_sandbox,
@@ -579,3 +580,123 @@ def test_redeploy_refuses_unknown_workloads(repo: Path) -> None:
     assert dry["inputs"]["issue"] == "3"
     ws.remove(delete_branch=True)
     assert "agent/r6" not in _git(repo, "branch", "--list")
+
+
+# --- design runs (M6) ---------------------------------------------------------------------
+
+PASS = json.dumps(
+    {
+        "passed": True,
+        "path": "workloads/shop/design/design.yaml",
+        "monthly_estimate": {"dev": 1.2, "prd": 2},
+        "budgets": [{"name": "dev", "budget": 3}, {"name": "prd", "budget": 3}],
+        "budget_total_all_landing_zones": 32,
+        "denies": [],
+        "warnings": ["open question: CDN?"],
+    }
+)
+YML = "workloads/shop/design/design.yaml"
+
+
+def _dtools(exec_: FakeExec, ctx: ChangeContext) -> dict[str, Any]:
+    return {t.name: t for t in make_design_tools(exec_, ctx)}
+
+
+def _dctx(ws: ChangeWorkspace | None = None, **kw: Any) -> ChangeContext:
+    return ChangeContext(
+        run_id="r1", workspace=ws or ChangeWorkspace(Path("."), "r1"), design=True, **kw
+    )
+
+
+def test_design_check_runs_the_script_and_remembers_a_pass() -> None:
+    ctx = _dctx()
+    fx = FakeExec("noise\n" + PASS)
+    out = json.loads(_dtools(fx, ctx)["design_check"].invoke({"path": f"/workspace/{YML}"}))
+    assert out["passed"] is True
+    assert fx.commands[0][0] == f"opsagent-design-check {YML}"
+    assert ctx.design_checks[YML]["monthly_estimate"]["dev"] == 1.2
+
+
+def test_a_failing_check_forgets_the_earlier_pass() -> None:
+    ctx = _dctx()
+    _dtools(FakeExec(PASS), ctx)["design_check"].invoke({"path": YML})
+    _dtools(FakeExec('{"passed": false, "denies": ["x"]}', 1), ctx)["design_check"].invoke(
+        {"path": YML}
+    )
+    assert YML not in ctx.design_checks
+
+
+def _write_design(ws: ChangeWorkspace) -> None:
+    d = ws.path / "workloads" / "shop" / "design"
+    d.mkdir(parents=True)
+    (d / "design.md").write_text("# Shop\n")
+    (d / "design.yaml").write_text("workload: shop\n")
+
+
+ARGS = {"workload": "shop", "title": "shop: design", "request": "an order API", "summary": "s"}
+
+
+@needs_git
+def test_design_pr_needs_a_passing_check(repo: Path) -> None:
+    ws = ChangeWorkspace(repo, "r1", runner=FakeGh())
+    ws.create()
+    _write_design(ws)
+    out = json.loads(_dtools(FakeExec("{}"), _dctx(ws))["open_design_pull_request"].invoke(ARGS))
+    assert "run design_check" in out["error"]
+
+
+@needs_git
+def test_design_pr_changes_only_the_design_folder(repo: Path) -> None:
+    ws = ChangeWorkspace(repo, "r1", runner=FakeGh())
+    ws.create()
+    _write_design(ws)
+    (ws.path / "workloads" / "shop" / "main.bicep").write_text("// too early\n")
+    ctx = _dctx(ws)
+    ctx.design_checks[YML] = json.loads(PASS)
+    out = json.loads(_dtools(FakeExec("{}"), ctx)["open_design_pull_request"].invoke(ARGS))
+    assert out["outside"] == ["workloads/shop/main.bicep"]
+
+
+@needs_git
+def test_design_pr_needs_both_files(repo: Path) -> None:
+    ws = ChangeWorkspace(repo, "r1", runner=FakeGh())
+    ws.create()
+    _write_design(ws)
+    (ws.path / "workloads" / "shop" / "design" / "design.md").unlink()
+    ctx = _dctx(ws)
+    ctx.design_checks[YML] = json.loads(PASS)
+    out = json.loads(_dtools(FakeExec("{}"), ctx)["open_design_pull_request"].invoke(ARGS))
+    assert out["missing"] == ["workloads/shop/design/design.md"]
+
+
+@needs_git
+def test_design_pr_is_labelled_and_never_auto_merged(repo: Path) -> None:
+    gh = FakeGh()
+    ws = ChangeWorkspace(repo, "r1", runner=gh)
+    ws.create()
+    _git(ws.path, "config", "user.email", "t@example.com")
+    _git(ws.path, "config", "user.name", "t")
+    _write_design(ws)
+    ctx = _dctx(ws, trace_url="https://lf/t")
+    ctx.design_checks[YML] = json.loads(PASS)
+    out = json.loads(_dtools(FakeExec("{}"), ctx)["open_design_pull_request"].invoke(ARGS))
+    assert out["number"] == 7
+    assert out["auto_merge"] == "off"
+    create = next(c for c in gh.calls if c[1:3] == ["pr", "create"])
+    assert create[create.index("--label") + 1] == "agent-design"
+    body = create[-1]
+    assert "| dev | 1.2 | 3 |" in body
+    assert "- open question: CDN?" in body
+    assert "merging it approves the design" in body
+    assert "opsagent build shop" in body
+    assert not any(c[1:3] == ["pr", "merge"] for c in gh.calls)
+    assert any(c[1:3] == ["label", "create"] for c in gh.calls)
+
+
+def test_bad_workload_name() -> None:
+    out = json.loads(
+        _dtools(FakeExec("{}"), _dctx())["open_design_pull_request"].invoke(
+            {**ARGS, "workload": "../x"}
+        )
+    )
+    assert "not a workload name" in out["error"]

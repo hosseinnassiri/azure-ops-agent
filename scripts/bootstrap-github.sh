@@ -94,6 +94,7 @@ label() {
 label poc 0e8a16 "POC work breakdown task"
 label agent-finding d93f0b "Drift, compliance or triage finding from Ops Agent"
 label agent-change 1d76db "Change proposed by Ops Agent"
+label agent-design 5319e7 "Workload design proposed by Ops Agent (merge = sign-off)"
 label allow-delete b60205 "Lets a change delete resources (policy gate)"
 
 echo "== auto-merge (agent PRs merge once required checks pass, FR-16)"

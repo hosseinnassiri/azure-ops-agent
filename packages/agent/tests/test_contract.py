@@ -24,11 +24,15 @@ from opsagent_tools import (
     ChangeContext,
     ChangeWorkspace,
     McpStdioClient,
+    make_azure_mcp_tools,
     make_azure_tools,
     make_bicep_mcp_tools,
     make_change_tools,
+    make_design_tools,
     make_graph_tools,
+    make_learn_mcp_tools,
 )
+from opsagent_tools.design_mcp import AZURE_MCP_TOOLS, LEARN_MCP_TOOLS
 
 # Built-in deepagents tools that the policy denies on purpose. A new built-in (for example
 # after a deepagents upgrade) fails test_every_tool_the_agent_holds_is_known_to_policy until
@@ -50,19 +54,23 @@ class _Embedder:
         return [0.0]
 
 
-def _bicep_mcp() -> McpStdioClient:
-    """A client that lists every allowed Bicep MCP tool, without starting a server."""
-    client = McpStdioClient("bicep-mcp")
+def _listing(command: str, names: Any) -> McpStdioClient:
+    """A client that lists these tools, without starting a server."""
+    client = McpStdioClient(command)
     client.tools = [
         types.Tool(name=n, description=n, inputSchema={"type": "object", "properties": {}})
-        for n in sorted(BICEP_MCP_TOOLS)
+        for n in sorted(names)
     ]
     return client
 
 
+def _bicep_mcp() -> McpStdioClient:
+    return _listing("bicep-mcp", BICEP_MCP_TOOLS)
+
+
 def _production_tools() -> list[Any]:
     """Every tool the runtime can register, built on fakes (same names as in production),
-    including the change-run tools and the Bicep MCP server's."""
+    including the change-run and design-run tools and the MCP servers'."""
     # A fix run (issue set) holds every change tool, redeploy_stack included.
     ctx = ChangeContext(run_id="r1", workspace=ChangeWorkspace(Path("."), "r1"), issue=1)
     return (
@@ -70,6 +78,10 @@ def _production_tools() -> list[Any]:
         + make_azure_tools(lambda _q: [], lambda _q, _s, _w: [])
         + make_change_tools(lambda _c, _t: ExecuteResponse(output="{}"), ctx)
         + make_bicep_mcp_tools(_bicep_mcp())
+        # Design runs (M6): the design tools and the Azure MCP and Learn MCP tools.
+        + make_design_tools(lambda _c, _t: ExecuteResponse(output="{}"), ctx)
+        + make_azure_mcp_tools(_listing("azure-mcp", [n for n in AZURE_MCP_TOOLS if "azmcp_" in n]))
+        + make_learn_mcp_tools(_listing("https://learn", LEARN_MCP_TOOLS))
     )
 
 

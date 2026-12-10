@@ -21,12 +21,21 @@ bicep_mcp_tools := {
 	"get_azure_resource_type_schema", "get_file_references", "get_deployment_snapshot",
 }
 
+# Design runs (M6): the design policy check, and read-only guidance from the Azure MCP Server
+# (WAF service guides, Cloud Architect, retail prices; none reads the subscription) and the
+# Microsoft Learn docs.
+design_tools := {
+	"design_check", "waf_service_guide", "cloud_architect_design", "azure_retail_prices",
+	"learn_docs_search", "learn_docs_fetch",
+}
+
 # Writes inside the agent's own scratch filesystem or the code sandbox (execute is deepagents'
 # shell tool, which runs in the run's Docker sandbox; sandbox_exec is its name in the spec).
 workspace_tools := {"write_file", "edit_file", "execute", "sandbox_exec"}
 
 # GitHub writes; real environments change only after merge, through the pipeline.
-github_tools := {"open_pull_request", "upsert_issue"}
+# open_design_pull_request opens a design PR that is never auto-merged (merge = sign-off).
+github_tools := {"open_pull_request", "open_design_pull_request", "upsert_issue"}
 
 # Moves a merged change to the next environment (FR-14, FR-16), or redeploys main to one
 # environment to restore drift (redeploy_stack, M5 fix runs). Both follow the environment gate.
@@ -35,7 +44,7 @@ promotion_tools := {"promote", "redeploy_stack"}
 # Always pause for a human, whatever the environment.
 approval_tools := {"delete_resource", "delete_stack"}
 
-known_tools := (((((read_only_tools | bicep_mcp_tools) | workspace_tools) | github_tools) | promotion_tools) | approval_tools) | {"sandbox_deploy"}
+known_tools := ((((((read_only_tools | bicep_mcp_tools) | design_tools) | workspace_tools) | github_tools) | promotion_tools) | approval_tools) | {"sandbox_deploy"}
 
 env := input.target.environment
 
@@ -112,6 +121,13 @@ agent_may_change(p) if {
 	not contains(p, "..")
 	some prefix in data.opsagent_config.agent_pr_paths
 	startswith(lower(p), prefix)
+}
+
+# A design PR holds only the design of one workload (the tool checks the files too).
+denies contains msg if {
+	input.tool.name == "open_design_pull_request"
+	not regex.match(`^[a-z][a-z0-9]{1,7}$`, object.get(input.tool.args, "workload", ""))
+	msg := sprintf("'%v' is not a workload name", [object.get(input.tool.args, "workload", "")])
 }
 
 gate := data.opsagent_config.environment_gates[env]

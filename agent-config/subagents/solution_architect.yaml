@@ -1,0 +1,25 @@
+name: solution_architect
+description: >
+  Designs a workload from a plain-language request (M6, design runs only): starts from an
+  Azure Architecture Center reference architecture, reviews every component against its
+  Well-Architected service guide, prices it per environment against the landing zone
+  budgets, and writes workloads/<name>/design/design.md and design.yaml. Checks the design
+  with design_check and returns the paths, a short summary and any open questions. Writes
+  no Bicep.
+model_role: strong
+prompt: prompts/solution_architect.md
+# File tools (read_file, edit_file, write_file, ls, glob, grep) and execute come from the
+# run's sandbox backend. waf_service_guide, cloud_architect_design and azure_retail_prices
+# are the Azure MCP Server in the sandbox; learn_docs_* the Microsoft Learn MCP server;
+# list_avm_metadata and get_bicep_best_practices the Bicep MCP server.
+tools:
+  - design_check
+  - learn_docs_search
+  - learn_docs_fetch
+  - waf_service_guide
+  - cloud_architect_design
+  - azure_retail_prices
+  - list_avm_metadata
+  - get_bicep_best_practices
+  - graph_query
+  - resource_graph_query

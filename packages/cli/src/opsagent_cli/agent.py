@@ -11,7 +11,7 @@ import json
 import os
 import secrets
 import uuid
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -237,8 +237,12 @@ def run_change(
     base: str | None = None,
     issue: int | None = None,
     trigger: str = "chat",
+    design: bool = False,
+    follow_up: Callable[[str], str | None] | None = None,
 ) -> ChangeOutcome:
-    """One change run (M3), or a fix run on a finding issue (M5) when ``issue`` is set.
+    """One change run (M3), a fix run on a finding issue (M5) when ``issue`` is set, or a
+    design run (M6) when ``design`` is set. ``follow_up`` makes the run a conversation: after
+    each answer that opened no pull request it is asked for the user's reply (None ends).
     Raises on setup problems; the commands turn those into one-line errors."""
     run_id = new_run_id()
     settings = load_settings(root)
@@ -250,16 +254,21 @@ def run_change(
     outcome = ChangeOutcome(run_id=run_id, answer="")
     with (
         open_change_session(
-            settings, root, run_id, keep=keep, dry_run=no_pr, issue=issue
+            settings, root, run_id, keep=keep, dry_run=no_pr, issue=issue, design=design
         ) as session,
         open_runtime(settings, root, change=session) as rt,
     ):
         outcome.teardown = session.ctx.teardown_notes  # filled when the session closes
         for note in rt.notes:
             typer.secho(f"note: {note}", fg=typer.colors.BRIGHT_BLACK, err=True)
-        outcome.answer = run_turn(
-            rt, request, run_id, settings, no_input, run_id=run_id, trigger=trigger
-        )
+        text: str | None = request
+        while text:
+            outcome.answer = run_turn(
+                rt, text, run_id, settings, no_input, run_id=run_id, trigger=trigger
+            )
+            if follow_up is None or session.ctx.opened:
+                break
+            text = follow_up(outcome.answer)
         outcome.opened = list(session.ctx.opened)
         outcome.dispatched = list(session.ctx.dispatched)
     return outcome
@@ -294,4 +303,60 @@ def change(
         typer.secho(f"pull request: {url}", fg=typer.colors.GREEN, err=True)
     for note in out.teardown:
         typer.secho(f"note: {note}", fg=typer.colors.BRIGHT_BLACK, err=True)
+    typer.secho(f"run: {out.run_id}", fg=typer.colors.BRIGHT_BLACK, err=True)
+
+
+WorkloadOpt = Annotated[
+    str | None,
+    typer.Option("--workload", "-w", help="Workload name (2 to 8 letters); revises its design."),
+]
+
+
+def _reply(answer: str) -> str | None:
+    typer.echo(answer)
+    typer.secho(
+        "Answer the agent, or press Enter to stop without a design PR.",
+        fg=typer.colors.BRIGHT_BLACK,
+    )
+    text = typer.prompt("you", default="", show_default=False, prompt_suffix="> ").strip()
+    return text or None
+
+
+def design(  # noqa: PLR0917 - typer command options
+    request: Annotated[str, typer.Argument(help="The workload you need, in plain words.")],
+    workload: WorkloadOpt = None,
+    no_input: AutoReject = False,
+    keep: KeepOpt = False,
+    no_pr: NoPrOpt = False,
+    base: BaseOpt = None,
+) -> None:
+    """Design a workload (M6): the agent asks what it needs to know, proposes an architecture
+    that follows the Cloud Adoption Framework and the Well-Architected Framework, priced
+    against the landing zone budgets, and opens a design pull request
+    (workloads/<name>/design/). Merging it approves the design; nothing is deployed."""
+    root = Path(os.getcwd())
+    text = request.strip()
+    if workload:
+        text = f"Workload name: {workload.strip().lower()}. {text}"
+    if no_input:
+        text += "\n\nThis run is not interactive: make assumptions instead of asking."
+    try:
+        out = run_change(
+            root,
+            text,
+            no_input=no_input,
+            keep=keep,
+            no_pr=no_pr,
+            base=base,
+            design=True,
+            follow_up=None if no_input else _reply,
+        )
+    except Exception as exc:
+        if change_failed(exc):
+            fail(exc)
+        raise
+    if out.opened or no_input:
+        typer.echo(out.answer)
+    for url in out.opened:
+        typer.secho(f"design pull request: {url}", fg=typer.colors.GREEN, err=True)
     typer.secho(f"run: {out.run_id}", fg=typer.colors.BRIGHT_BLACK, err=True)

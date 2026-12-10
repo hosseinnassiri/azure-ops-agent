@@ -16,6 +16,14 @@ from opsagent_tools.change import (
     render_pr_body,
     teardown_sandbox,
 )
+from opsagent_tools.design import make_design_tools, render_design_pr_body
+from opsagent_tools.design_mcp import (
+    DESIGN_MCP_TOOL_NAMES,
+    learn_mcp,
+    make_azure_mcp_tools,
+    make_learn_mcp_tools,
+    sandbox_azure_mcp,
+)
 from opsagent_tools.graph import impact_of, make_graph_tools, similar_episodes
 from opsagent_tools.offload import OffloadResult, estimate_tokens, offload_if_large
 from opsagent_tools.sandbox import DockerSandbox, SandboxError, SandboxSpec
@@ -23,6 +31,7 @@ from opsagent_tools.workspace import ChangeWorkspace, WorkspaceError
 
 __all__ = [
     "BICEP_MCP_TOOLS",
+    "DESIGN_MCP_TOOL_NAMES",
     "ChangeContext",
     "ChangeWorkspace",
     "DockerSandbox",
@@ -34,13 +43,19 @@ __all__ = [
     "WorkspaceError",
     "estimate_tokens",
     "impact_of",
+    "learn_mcp",
+    "make_azure_mcp_tools",
     "make_azure_tools",
     "make_bicep_mcp_tools",
     "make_change_tools",
+    "make_design_tools",
     "make_graph_tools",
+    "make_learn_mcp_tools",
     "offload_if_large",
     "preview_only_change",
+    "render_design_pr_body",
     "render_pr_body",
+    "sandbox_azure_mcp",
     "sandbox_bicep_mcp",
     "similar_episodes",
     "teardown_sandbox",

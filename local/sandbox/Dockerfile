@@ -10,6 +10,8 @@
 #
 # Also runs the Bicep MCP server (opsagent_tools.bicep_mcp): `bicep-mcp` on stdio, started
 # by the agent with `docker exec -i`. Keep BICEP_MCP_VERSION equal to BICEP_VERSION.
+# Design runs (M6) also start `azure-mcp`: the Azure MCP Server with only its read-only
+# Well-Architected, Cloud Architect and pricing tools.
 #
 # Build: docker build -t opsagent-sandbox:local local/sandbox  (scripts/setup.sh does this)
 
@@ -23,6 +25,10 @@ ARG OPA_VERSION=1.23.0
 # NuGet Azure.Bicep.McpServer; the hash is NuGet's packageHash (SHA512) for this version.
 ARG BICEP_MCP_VERSION=0.49.2
 ARG BICEP_MCP_SHA512=c151314ea8fb51027e594a571aad5ad01c6b81de0689279065f1318afc4a29606e48779768a2f11e812430fc3c7f5ad1a7e62ffd5566a4817f0b2f3663856908
+# NuGet Azure.Mcp.linux-x64 (Azure MCP Server, self-contained `azmcp`), for design runs (M6):
+# only its read-only WAF, Cloud Architect and pricing tools are started (bin/azure-mcp).
+ARG AZURE_MCP_VERSION=3.0.3
+ARG AZURE_MCP_SHA512=53b91f6deec10cd8c48ea082277648c9cb4b28fcb346bf9daa61f3e4679994af7be9a5de127b3d0d1aca9c089eaac21e89fbbb74d67c7972725a7b31e8b9888d
 
 ENV DEBIAN_FRONTEND=noninteractive \
     AZURE_CORE_COLLECT_TELEMETRY=no \
@@ -30,6 +36,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
     DOTNET_ROOT=/usr/share/dotnet \
     DOTNET_NOLOGO=1 \
     DOTNET_CLI_TELEMETRY_OPTOUT=1 \
+    AZURE_MCP_COLLECT_TELEMETRY=false \
     PATH=/opt/opsagent/bin:$PATH
 
 # python3 is needed by the agent's file tools (deepagents reads files with a small script).
@@ -60,6 +67,14 @@ RUN ln -s /usr/share/dotnet/dotnet /usr/local/bin/dotnet \
  && unzip -q /tmp/bicep-mcp.nupkg 'tools/net10.0/any/*' -d /tmp/bicep-mcp \
  && mv /tmp/bicep-mcp/tools/net10.0/any /opt/bicep-mcp \
  && rm -rf /tmp/bicep-mcp /tmp/bicep-mcp.nupkg
+
+RUN curl -fsSLo /tmp/azure-mcp.nupkg \
+      "https://api.nuget.org/v3-flatcontainer/azure.mcp.linux-x64/${AZURE_MCP_VERSION}/azure.mcp.linux-x64.${AZURE_MCP_VERSION}.nupkg" \
+ && echo "${AZURE_MCP_SHA512}  /tmp/azure-mcp.nupkg" | sha512sum -c - \
+ && unzip -q /tmp/azure-mcp.nupkg 'tools/any/linux-x64/*' -d /tmp/azure-mcp \
+ && mv /tmp/azure-mcp/tools/any/linux-x64 /opt/azure-mcp \
+ && chmod +x /opt/azure-mcp/azmcp \
+ && rm -rf /tmp/azure-mcp /tmp/azure-mcp.nupkg
 
 COPY bin/ /opt/opsagent/bin/
 RUN chmod +x /opt/opsagent/bin/* && mkdir -p /workspace /scratch

@@ -15,6 +15,7 @@ POC_SUBAGENTS = {
     "bicep_author",
     "verifier",
     "drift_compliance",
+    "solution_architect",
     "incident_triage",
     "lz_vendor",
 }

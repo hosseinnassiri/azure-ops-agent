@@ -6,3 +6,7 @@
 /agent-config/          @hosseinnassiri
 /infra/                 @hosseinnassiri
 /.github/               @hosseinnassiri
+
+# Workload designs (M6): merging a design PR is the architecture sign-off; the agent never
+# auto-merges one.
+/workloads/*/design/    @hosseinnassiri
