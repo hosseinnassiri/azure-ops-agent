@@ -83,6 +83,10 @@ class Settings(BaseSettings):
     # Bicep MCP server in the sandbox (best practices, AVM catalog, schemas, snapshot).
     # Off only to run with an image built before it was added.
     bicep_mcp: bool = True
+    # Design runs (M6): Azure MCP Server in the sandbox (WAF guides, Cloud Architect, retail
+    # prices) and the remote Microsoft Learn MCP server (Architecture Center). Empty URL = off.
+    azure_mcp: bool = True
+    learn_mcp_url: str = "https://learn.microsoft.com/api/mcp"
     foundry_endpoint: HttpUrl | None = None
     foundry_api_version: str = "2025-04-01-preview"
     servicebus_namespace: str | None = None

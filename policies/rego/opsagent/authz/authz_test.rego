@@ -157,3 +157,25 @@ test_bicep_mcp_build_and_decompile_not_allowed if {
 		not authz.decision.allow with input as call(t, "sandbox")
 	}
 }
+
+test_design_tools_allowed if {
+	every tool in ["design_check", "waf_service_guide", "cloud_architect_design", "azure_retail_prices", "learn_docs_search", "learn_docs_fetch"] {
+		d := authz.decision with input as call(tool, "sandbox")
+		d.allow
+		not d.requires_approval
+	}
+}
+
+test_azure_mcp_write_tools_not_allowed if {
+	d := authz.decision with input as call("azmcp_storage_account_create", "sandbox")
+	not d.allow
+}
+
+test_design_pr_needs_a_workload_name if {
+	ok := json.patch(call("open_design_pull_request", "sandbox"), [{"op": "replace", "path": "/tool/args", "value": {"workload": "shop"}}])
+	d := authz.decision with input as ok
+	d.allow
+	not d.requires_approval
+	bad := json.patch(ok, [{"op": "replace", "path": "/tool/args/workload", "value": "../policies"}])
+	not authz.decision.allow with input as bad
+}

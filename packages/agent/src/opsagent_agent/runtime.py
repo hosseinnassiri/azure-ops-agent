@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from azure.monitor.query import LogsQueryClient, LogsQueryStatus
+from deepagents.backends.protocol import ExecuteResponse
 from langchain_core.tools import BaseTool
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.checkpoint.postgres import PostgresSaver
@@ -39,11 +40,17 @@ from opsagent_tools import (
     ChangeWorkspace,
     DockerSandbox,
     McpError,
+    McpStdioClient,
     SandboxSpec,
+    learn_mcp,
+    make_azure_mcp_tools,
     make_azure_tools,
     make_bicep_mcp_tools,
     make_change_tools,
+    make_design_tools,
     make_graph_tools,
+    make_learn_mcp_tools,
+    sandbox_azure_mcp,
     sandbox_bicep_mcp,
     teardown_sandbox,
 )
@@ -134,10 +141,12 @@ def open_change_session(
     keep: bool = False,
     dry_run: bool = False,
     issue: int | None = None,
+    design: bool = False,
 ) -> Generator[ChangeSession]:
     """Worktree of origin/<change_base> on agent/<run_id>, and a sandbox container on it.
     ``dry_run`` renders the pull request instead of opening it. ``issue`` is the finding a
-    fix run works on (M5). When the run ends, its sandbox stack is deleted unless ``keep``
+    fix run works on (M5). ``design`` makes it a design run (M6): design tools instead of
+    change tools. When the run ends, its sandbox stack is deleted unless ``keep``
     is set (then it lives until it expires)."""
     with open_sandbox(settings, repo_root, run_id, keep=keep) as (ws, sandbox):
         ctx = ChangeContext(
@@ -146,6 +155,7 @@ def open_change_session(
             auto_merge=settings.change_auto_merge,
             dry_run=dry_run,
             issue=issue,
+            design=design,
         )
         try:
             yield ChangeSession(sandbox=sandbox, ctx=ctx)
@@ -241,6 +251,41 @@ def _bicep_mcp_tools(
     return make_bicep_mcp_tools(client)
 
 
+def _start_mcp(
+    client: McpStdioClient, name: str, stack: ExitStack, notes: list[str], hint: str
+) -> bool:
+    try:
+        client.start()
+    except McpError as exc:
+        log.warning("%s", exc)
+        notes.append(f"{name} off: it did not start ({hint})")
+        return False
+    stack.callback(client.stop)
+    return True
+
+
+def _design_mcp_tools(
+    settings: Settings, change: ChangeSession, stack: ExitStack, notes: list[str]
+) -> list[BaseTool]:
+    """Design guidance for a design run: the Azure MCP Server in the run's sandbox and the
+    Microsoft Learn MCP server. A run goes on without either (the design policy still
+    checks the result), with a note."""
+    tools: list[BaseTool] = []
+    if not settings.azure_mcp:
+        notes.append("Azure MCP Server off: OPSAGENT_AZURE_MCP is false")
+    else:
+        client = sandbox_azure_mcp(change.sandbox.spec.container, change.sandbox.spec.docker)
+        if _start_mcp(client, "Azure MCP Server", stack, notes, "rebuild the sandbox image"):
+            tools += make_azure_mcp_tools(client)
+    if not settings.learn_mcp_url:
+        notes.append("Microsoft Learn MCP off: OPSAGENT_LEARN_MCP_URL is empty")
+    else:
+        client = learn_mcp(settings.learn_mcp_url)
+        if _start_mcp(client, "Microsoft Learn MCP", stack, notes, "no network to Learn?"):
+            tools += make_learn_mcp_tools(client)
+    return tools
+
+
 @contextmanager
 def open_runtime(
     settings: Settings, repo_root: Path | None = None, change: ChangeSession | None = None
@@ -256,7 +301,16 @@ def open_runtime(
         tools = _graph_tools(settings, stack, notes) + _azure_tools(settings, notes)
         if change is not None:
             sandbox = change.sandbox
-            tools += make_change_tools(lambda cmd, t: sandbox.execute(cmd, timeout=t), change.ctx)
+
+            def run_in_sandbox(cmd: str, timeout: int) -> ExecuteResponse:
+                return sandbox.execute(cmd, timeout=timeout)
+
+            if change.ctx.design:
+                tools += make_design_tools(run_in_sandbox, change.ctx)
+                tools += _design_mcp_tools(settings, change, stack, notes)
+            else:
+                tools += make_change_tools(run_in_sandbox, change.ctx)
+            # AVM catalog and best practices help a design too (module names, versions).
             tools += _bicep_mcp_tools(settings, change, stack, notes)
         else:
             notes.append("read-only run: no sandbox or change tools (use opsagent change)")

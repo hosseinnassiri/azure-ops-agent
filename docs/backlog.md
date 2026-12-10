@@ -134,27 +134,30 @@ Flow: `opsagent design "<request>"` -> design PR (`workloads/<name>/design/`) ->
 workload PR -> dev and test on their own, prd after one approval.
 
 Slice 1, design:
-- [ ] `design.yaml` schema (`packages/core`): workload, environments, components (Azure
-  resource type, AVM module, SKU per environment, auth, network exposure, data
-  classification), dependencies, availability target, RTO and RPO, alerts, monthly cost
-  estimate per environment, accepted WAF trade-offs and POC exceptions
-- [ ] `opsagent.design` Rego with tests: allowed region and resource types (vending cost
-  guard), SKUs within the POC limits, estimate inside the vending budget envelope, Entra ID
-  auth and managed identities, diagnostics to Log Analytics, an alert per component, public
-  data endpoints only as an exception a human must add
-- [ ] Azure MCP Server in the sandbox image, pinned and hash-checked like the Bicep MCP
-  server, read-only tools only: `wellarchitectedframework` (WAF service guides),
-  `cloudarchitect` (requirement questions), `pricing` (retail prices). Plus Microsoft Learn
-  docs search for Architecture Center reference architectures
-- [ ] `solution_architect` subagent and prompt: asks at most 5 questions when the request is
-  unclear (users, data, availability, budget, integrations), starts from an Architecture
-  Center reference architecture, reviews each component against its WAF service guide,
-  checks the estate graph for names, free address ranges and budget left, and writes
-  `design.md` (requirements, reference architecture, components, CAF alignment, WAF review
-  per pillar with trade-offs, cost table, Mermaid diagram, open questions) and `design.yaml`
-- [ ] `opsagent design` (CLI and chat): runs the architect, `opa eval` on `design.yaml`,
-  opens a design PR that changes only `workloads/<name>/design/`, labelled `design`, never
-  auto-merged (CODEOWNERS on `workloads/*/design/`)
+- [x] `design.yaml` shape (documented with a full example in the `design-workload` skill;
+  the build in slice 2 reads it): workload, environments with budgets, components (Azure
+  resource type, AVM module, SKU and monthly cost per environment, optional fewer
+  environments, auth, public or not, diagnostics, alerts, dependencies), requirements and
+  assumptions, reference architecture, WAF decisions per pillar, recommendations not
+  followed, open questions
+- [x] `opsagent.design` Rego with tests: allowed region and resource types (vending cost
+  guard), budgets inside the vending envelope across every landing zone, estimate inside
+  each environment's budget, AVM modules, Entra ID or managed identity auth, diagnostics and
+  an alert per component, public data endpoints only where `exceptions.yaml` allows them,
+  all five WAF pillars, a Microsoft Learn reference architecture. `opsagent-design-check`
+  runs it in the sandbox and in CI (`scripts/check-bicep.sh`)
+- [x] Azure MCP Server 3.0.3 in the sandbox image, pinned and hash-checked like the Bicep MCP
+  server, three read-only tools only (`waf_service_guide`, `cloud_architect_design`,
+  `azure_retail_prices`), telemetry off; Microsoft Learn MCP (`learn_docs_search`,
+  `learn_docs_fetch`) from the agent's process
+- [x] `solution_architect` subagent and prompt, `design-workload` skill (steps, design.yaml
+  and design.md shapes), orchestrator design flow (at most 5 questions, no Bicep)
+- [x] `opsagent design "<request>" [--workload <name>]` (asks follow-up questions in the
+  terminal), `design_check` and `open_design_pull_request` (only
+  `workloads/<name>/design/`, label `agent-design`, never auto-merged, cost table and policy
+  warnings in the body; CODEOWNERS on `workloads/*/design/`)
+- [ ] First live design run on your PC (rebuild the sandbox image first:
+  `docker build -t opsagent-sandbox:local local/sandbox`); confirm the Azure MCP tool names
 
 Slice 2, build from the design:
 - [ ] `opsagent build <name>` (and a `design-merged` event later): lz_vendor writes the

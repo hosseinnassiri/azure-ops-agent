@@ -27,7 +27,7 @@ import re
 import shlex
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Literal
+from typing import Any, Literal
 
 from deepagents.backends.protocol import ExecuteResponse
 from langchain_core.tools import BaseTool, StructuredTool
@@ -128,6 +128,10 @@ class ChangeContext:
     """The finding issue a fix run works on (M5): the PR closes it, redeploy_stack cites it."""
     dispatched: list[str] = field(default_factory=list[str])
     """Environments redeploy_stack started a redeploy for."""
+    design: bool = False
+    """A design run (M6): the design tools instead of the change tools."""
+    design_checks: dict[str, Any] = field(default_factory=dict[str, Any])
+    """design.yaml path -> its latest passing design_check result (removed when one fails)."""
 
 
 def preview_only_change(changed: list[str]) -> bool:
@@ -158,11 +162,11 @@ def teardown_sandbox(execute: Exec, ctx: ChangeContext) -> list[str]:
     return notes
 
 
-def _q(path: str) -> str:
+def quote_path(path: str) -> str:
     return shlex.quote(path.removeprefix("/workspace/"))
 
 
-def _result(resp: ExecuteResponse) -> str:
+def script_result(resp: ExecuteResponse) -> str:
     """The script's JSON summary, compacted; anything else is wrapped with the exit code."""
     text = resp.output.strip()
     start = text.find("{")
@@ -211,15 +215,15 @@ def make_change_tools(execute: Exec, ctx: ChangeContext) -> list[BaseTool]:
         .bicepparam next to it and reports PSRule findings (report only). Returns JSON with
         ``passed``, ``failed_step`` and per-step detail.
         """
-        return _result(execute(f"opsagent-validate {_q(path)}", VALIDATE_TIMEOUT))
+        return script_result(execute(f"opsagent-validate {quote_path(path)}", VALIDATE_TIMEOUT))
 
     def whatif(template: str, parameters: str) -> str:
         """What-if of the change against the sandbox resource group, using the target
         environment's parameter file (e.g. ``workloads/pilot/dev.bicepparam``), then the OPA
         change rules on the result. Returns change counts, the changed resources, any Delete
         (high risk) and policy denies; the full JSON stays in /scratch."""
-        cmd = f"opsagent-whatif {_q(template)} {_q(parameters)}"
-        out = _result(execute(cmd, WHATIF_TIMEOUT))
+        cmd = f"opsagent-whatif {quote_path(template)} {quote_path(parameters)}"
+        out = script_result(execute(cmd, WHATIF_TIMEOUT))
         if json.loads(out).get("passed") is True:
             ctx.whatif_passed.append(parameters.removeprefix("/workspace/"))
         return out
@@ -253,9 +257,9 @@ def make_change_tools(execute: Exec, ctx: ChangeContext) -> list[BaseTool]:
             )
         ttl = max(1, min(ttl_hours, 4))
         env = "INCLUDE_DATABASE=1 " if include_database else ""
-        cmd = f"{env}opsagent-deploy {_q(template)} {_q(parameters)} {ttl}"
+        cmd = f"{env}opsagent-deploy {quote_path(template)} {quote_path(parameters)} {ttl}"
         ctx.sandbox_stacks.append(f"stk-sbx-{ctx.run_id}")
-        out = _result(execute(cmd, DEPLOY_TIMEOUT))
+        out = script_result(execute(cmd, DEPLOY_TIMEOUT))
         if json.loads(out).get("passed") is True:
             ctx.sandbox_passed.append(params)
         return out

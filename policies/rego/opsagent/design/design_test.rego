@@ -1,0 +1,228 @@
+package opsagent.design_test
+
+import rego.v1
+
+import data.opsagent.design
+
+good := {
+	"schema_version": 1,
+	"workload": "shop",
+	"title": "Order API",
+	"location": "canadacentral",
+	"reference_architecture": {
+		"name": "Basic web application",
+		"url": "https://learn.microsoft.com/azure/architecture/web-apps/app-service/architectures/basic-web-app",
+	},
+	"requirements": {"availability_target": 99.9, "rto_hours": 24, "rpo_hours": 24},
+	"environments": [
+		{"name": "dev", "budget": 3},
+		{"name": "test", "budget": 2},
+		{"name": "prd", "budget": 2},
+	],
+	"components": [
+		{
+			"name": "api",
+			"type": "Microsoft.App/containerApps",
+			"module": "br/public:avm/res/app/container-app",
+			"sku": {"dev": "consumption", "test": "consumption", "prd": "consumption"},
+			"auth": "entra",
+			"public": true,
+			"diagnostics": true,
+			"alerts": ["HTTP 5xx above 5 in 5 minutes"],
+			"depends_on": ["kv"],
+			"monthly_cost": {"dev": 0, "test": 0, "prd": 0.5},
+		},
+		{
+			"name": "kv",
+			"type": "microsoft.keyvault/vaults",
+			"module": "br/public:avm/res/key-vault/vault",
+			"sku": {"dev": "standard", "test": "standard", "prd": "standard"},
+			"auth": "managed-identity",
+			"public": true,
+			"diagnostics": true,
+			"alerts": ["availability below 99.9%"],
+			"monthly_cost": {"dev": 0.1, "test": 0.1, "prd": 0.1},
+		},
+	],
+	"app_roles": ["Key Vault Secrets User"],
+	"waf": {
+		"reliability": [{"decision": "zone redundancy off", "tradeoff": "cost"}],
+		"security": [{"decision": "Entra ID only"}],
+		"cost_optimization": [{"decision": "scale to zero"}],
+		"operational_excellence": [{"decision": "alerts per component"}],
+		"performance_efficiency": [{"decision": "autoscale on HTTP"}],
+	},
+}
+
+path := "workloads/shop/design/design.yaml"
+
+lzs := {"pilot": {"workloadName": "pilot", "environments": [{"name": "dev", "budget": 20}, {"name": "test", "budget": 3}, {"name": "prd", "budget": 3}]}}
+
+denies(d) := x if {
+	x := design.deny with input as {"path": path, "design": d} with data.opsagent_landing_zones as lzs
+}
+
+test_good_design_passes if {
+	count(denies(good)) == 0
+}
+
+test_estimate_per_environment if {
+	e := design.estimate with input as {"path": path, "design": good}
+	e.dev == 0.1
+	e.prd == 0.6
+}
+
+test_wrong_path if {
+	some msg in design.deny with input as {"path": "workloads/other/design/design.yaml", "design": good}
+	contains(msg, "belongs in workloads/shop/design/design.yaml")
+}
+
+test_reserved_name if {
+	some msg in denies(object.union(good, {"workload": "vend"})) with input.path as "workloads/vend/design/design.yaml"
+	contains(msg, "reserved")
+}
+
+test_region if {
+	some msg in denies(object.union(good, {"location": "eastus"}))
+	contains(msg, "not an allowed region")
+}
+
+test_reference_architecture_must_be_learn if {
+	some msg in denies(object.union(good, {"reference_architecture": {"url": "https://example.com/x"}}))
+	contains(msg, "Microsoft Learn")
+}
+
+test_all_waf_pillars if {
+	d := json.remove(good, ["waf/security"])
+	some msg in denies(d)
+	contains(msg, "waf.security")
+}
+
+test_budget_envelope if {
+	# pilot uses 26 of 40; 3 x 5 = 15 more is over.
+	d := object.union(good, {"environments": [{"name": "dev", "budget": 5}, {"name": "test", "budget": 5}, {"name": "prd", "budget": 5}]})
+	some msg in denies(d)
+	contains(msg, "over the envelope of 40")
+}
+
+test_own_landing_zone_not_counted_twice if {
+	own := object.union(lzs, {"shop": {"workloadName": "shop", "environments": [{"name": "dev", "budget": 14}]}})
+	count(design.deny) == 0 with input as {"path": path, "design": good} with data.opsagent_landing_zones as own
+}
+
+test_estimate_over_budget if {
+	d := json.patch(good, [{"op": "replace", "path": "/components/0/monthly_cost/dev", "value": 5}])
+	some msg in denies(d)
+	contains(msg, "dev estimate 5.1 a month is over its budget of 3")
+}
+
+test_missing_cost if {
+	d := json.remove(good, ["components/0/monthly_cost/test"])
+	some msg in denies(d)
+	contains(msg, "no monthly_cost for test")
+}
+
+test_missing_sku if {
+	d := json.remove(good, ["components/1/sku/prd"])
+	some msg in denies(d)
+	contains(msg, "'kv' has no sku for prd")
+}
+
+test_denied_type if {
+	d := json.patch(good, [{"op": "replace", "path": "/components/0/type", "value": "Microsoft.Compute/virtualMachines"}])
+	some msg in denies(d)
+	contains(msg, "cost guard denies")
+}
+
+test_avm_required if {
+	d := json.patch(good, [{"op": "replace", "path": "/components/0/module", "value": "raw"}])
+	some msg in denies(d)
+	contains(msg, "Azure Verified Module")
+}
+
+test_raw_allowed_by_exception if {
+	d := json.patch(good, [
+		{"op": "replace", "path": "/components/0/type", "value": "microsoft.authorization/roledefinitions"},
+		{"op": "replace", "path": "/components/0/module", "value": "raw"},
+	])
+	every msg in denies(d) {
+		not contains(msg, "Azure Verified Module")
+	}
+}
+
+test_data_service_needs_identity_auth if {
+	d := json.patch(good, [{"op": "replace", "path": "/components/1/auth", "value": "none"}])
+	some msg in denies(d)
+	contains(msg, "data service")
+}
+
+test_keys_not_allowed if {
+	d := json.patch(good, [{"op": "replace", "path": "/components/0/auth", "value": "keys"}])
+	some msg in denies(d)
+	contains(msg, "no keys")
+}
+
+test_public_data_endpoint_needs_exception if {
+	d := json.patch(good, [{"op": "replace", "path": "/components/1/type", "value": "microsoft.storage/storageaccounts"}])
+	some msg in denies(d)
+	contains(msg, "public microsoft.storage/storageaccounts in rg-shop-dev")
+}
+
+test_public_key_vault_is_excepted_in_poc if {
+	every msg in denies(good) {
+		not contains(msg, "exceptions.yaml")
+	}
+}
+
+test_diagnostics_required if {
+	d := json.patch(good, [{"op": "replace", "path": "/components/0/diagnostics", "value": false}])
+	some msg in denies(d)
+	contains(msg, "diagnostics")
+}
+
+test_alerts_required_unless_reason if {
+	d := json.patch(good, [{"op": "replace", "path": "/components/0/alerts", "value": []}])
+	some msg in denies(d)
+	contains(msg, "at least one alert")
+	d2 := json.patch(d, [{"op": "add", "path": "/components/0/no_alerts_reason", "value": "covered by the app's own probe"}])
+	every m in denies(d2) {
+		not contains(m, "at least one alert")
+	}
+}
+
+test_unknown_dependency if {
+	d := json.patch(good, [{"op": "replace", "path": "/components/0/depends_on", "value": ["db"]}])
+	some msg in denies(d)
+	contains(msg, "depends on 'db'")
+}
+
+test_app_roles if {
+	some msg in denies(object.union(good, {"app_roles": ["Owner"]}))
+	contains(msg, "not on the vending list")
+}
+
+test_open_questions_warn if {
+	w := design.warn with input as {"path": path, "design": object.union(good, {"open_questions": ["Is a CDN needed?"]})}
+	w == {"open question: Is a CDN needed?"}
+}
+
+test_component_in_some_environments_only if {
+	db := {
+		"name": "db", "type": "microsoft.dbforpostgresql/flexibleservers",
+		"module": "br/public:avm/res/db-for-postgre-sql/flexible-server",
+		"environments": ["dev"], "sku": {"dev": "Standard_B1ms"}, "auth": "entra",
+		"public": true, "diagnostics": true, "alerts": ["cpu above 80%"],
+		"monthly_cost": {"dev": 2, "prd": 99},
+	}
+	d := json.patch(good, [{"op": "add", "path": "/components/-", "value": db}])
+	count(denies(d)) == 0
+	e := design.estimate with input as {"path": path, "design": d}
+	e.dev == 2.1
+	e.prd == 0.6
+}
+
+test_component_environment_must_exist if {
+	d := json.patch(good, [{"op": "add", "path": "/components/0/environments", "value": ["qa"]}])
+	some msg in denies(d)
+	contains(msg, "lists environment 'qa'")
+}

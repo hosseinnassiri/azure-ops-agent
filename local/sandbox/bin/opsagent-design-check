@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# Workload design check (M6): runs the opsagent.design rules on workloads/<name>/design/design.yaml,
+# with every landing zone in the repo as data (budget envelope). Used by design_check in the
+# agent's sandbox and by CI (scripts/check-bicep.sh). Run from the repo root. Prints one JSON
+# object with the denies, the warnings and the cost estimate per environment; exit 0 when
+# there are no denies.
+# Usage: opsagent-design-check <workloads/<name>/design/design.yaml>
+# Env: OPSAGENT_POLICIES (default /opt/opsagent/policies; CI passes ./policies)
+set -uo pipefail
+design=${1:?usage: opsagent-design-check <workloads/<name>/design/design.yaml>}
+design=${design#./}
+design=${design#/workspace/}
+policies=${OPSAGENT_POLICIES:-/opt/opsagent/policies}
+out=$(mktemp -d)
+trap 'rm -rf "$out"' EXIT
+
+fail() { # step, message
+  jq -n --arg p "$design" --arg s "$1" --arg e "$2" '{passed: false, path: $p, failed_step: $s, error: $e[0:4000]}'
+  exit 1
+}
+
+[[ -f "$design" ]] || fail read "no such file: $design"
+# OPA reads YAML input; print it back as JSON to wrap it.
+cp "$design" "$out/design.yaml"
+if ! opa eval --format raw -i "$out/design.yaml" 'json.marshal(input)' > "$out/design.json" 2>"$out/err" \
+  || ! jq -e 'type == "object"' "$out/design.json" >/dev/null 2>&1; then
+  fail parse "$(cat "$out/err") (design.yaml must be a YAML mapping)"
+fi
+
+echo '{}' > "$out/all.json"
+for f in workloads/*/landing-zone.bicepparam; do
+  [[ -e "$f" ]] || continue
+  if v=$(bicep build-params "$f" --stdout 2>/dev/null | jq '.parametersJson | fromjson | .parameters | map_values(.value)'); then
+    jq --argjson v "$v" '. + {($v.workloadName): $v}' "$out/all.json" > "$out/all.tmp" && mv "$out/all.tmp" "$out/all.json"
+  fi
+done
+jq '{opsagent_landing_zones: .}' "$out/all.json" > "$out/data.json"
+jq --arg p "$design" '{path: $p, design: .}' "$out/design.json" > "$out/input.json"
+
+q() { opa eval --format raw -d "$policies/rego" -d "$policies/data" -d "$out/data.json" -i "$out/input.json" "$1"; }
+if ! result=$(q 'json.marshal({"deny": sort([m | some m in data.opsagent.design.deny]), "warn": sort([m | some m in data.opsagent.design.warn]), "estimate": data.opsagent.design.estimate, "total_budget": data.opsagent.design.total_budget})' 2>"$out/err"); then
+  fail policy "$(cat "$out/err")"
+fi
+jq -n --arg p "$design" --argjson r "$result" --argjson d "$(cat "$out/design.json")" '{
+  passed: ($r.deny | length == 0),
+  path: $p,
+  workload: $d.workload,
+  monthly_estimate: $r.estimate,
+  budgets: [($d.environments // [])[] | {name, budget}],
+  budget_total_all_landing_zones: $r.total_budget,
+  denies: $r.deny,
+  warnings: $r.warn
+}'
+[[ $(jq -r '.deny | length' <<<"$result") == 0 ]]

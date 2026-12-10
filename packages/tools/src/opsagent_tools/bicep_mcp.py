@@ -34,6 +34,7 @@ from typing import IO, Any, TextIO, cast
 from langchain_core.tools import BaseTool, StructuredTool, ToolException
 from mcp import ClientSession, StdioServerParameters, types
 from mcp.client.stdio import stdio_client
+from mcp.client.streamable_http import streamable_http_client
 
 log = logging.getLogger(__name__)
 
@@ -96,6 +97,7 @@ class McpStdioClient:
     that), and calls are submitted to that loop from the caller's thread."""
 
     command: str
+    """The server's executable, or its https URL for a remote server (streamable HTTP)."""
     args: Sequence[str] = ()
     env: Mapping[str, str] | None = None
     start_timeout: float = START_TIMEOUT
@@ -127,16 +129,25 @@ class McpStdioClient:
             self.stop()
             raise McpError(f"MCP server '{self.command}' did not start: {exc}") from exc
 
-    async def _main(self, ready: Future[None]) -> None:
+    @property
+    def remote(self) -> bool:
+        return self.command.startswith("https://")
+
+    def _transport(self) -> Any:
+        if self.remote:
+            return streamable_http_client(self.command)
         params = StdioServerParameters(
             command=self.command,
             args=list(self.args),
             env={**os.environ, **self.env} if self.env is not None else None,
         )
+        return stdio_client(params, errlog=cast(TextIO, self._errlog))
+
+    async def _main(self, ready: Future[None]) -> None:
         try:
             async with (
-                stdio_client(params, errlog=cast(TextIO, self._errlog)) as (read, write),
-                ClientSession(read, write) as session,
+                self._transport() as streams,
+                ClientSession(streams[0], streams[1]) as session,
             ):
                 init = await session.initialize()
                 self.instructions = init.instructions
@@ -204,18 +215,25 @@ def sandbox_bicep_mcp(container: str, docker: str = "docker") -> McpStdioClient:
     )
 
 
-def make_bicep_mcp_tools(
-    client: McpStdioClient, allowed: frozenset[str] = BICEP_MCP_TOOLS
+def make_mcp_tools(
+    client: McpStdioClient,
+    allowed: Mapping[str, str],
+    *,
+    server: str,
+    path_args: Sequence[str] = (),
+    max_chars: int | None = None,
 ) -> list[BaseTool]:
-    """LangChain tools for the allowed tools the server lists. Server errors and bad paths
-    come back to the model as the tool's error text."""
+    """LangChain tools for the allowed tools the server lists. ``allowed`` maps the server's
+    tool name to the name the agent sees (and OPA authorizes). Server errors and bad paths
+    come back to the model as the tool's error text. ``max_chars`` cuts long results (docs
+    pages) so one call cannot fill the context."""
 
-    def make(spec: types.Tool) -> BaseTool:
+    def make(spec: types.Tool, exposed: str) -> BaseTool:
         name = spec.name
 
         def run(**kwargs: Any) -> str:
             args = {k: v for k, v in kwargs.items() if v is not None}
-            for key in PATH_ARGS:
+            for key in path_args:
                 if isinstance(args.get(key), str):
                     args[key] = workspace_path(args[key])
             try:
@@ -224,19 +242,30 @@ def make_bicep_mcp_tools(
                 raise ToolException(str(exc)) from exc
             text = render_result(result)
             if result.isError:
-                raise ToolException(text or f"{name} failed")
+                raise ToolException(text or f"{exposed} failed")
+            if max_chars is not None and len(text) > max_chars:
+                text = text[:max_chars] + f"\n[cut at {max_chars} characters]"
             return text
 
         return StructuredTool(
-            name=name,
-            description=(spec.description or name).strip(),
+            name=exposed,
+            description=(spec.description or exposed).strip(),
             args_schema=dict(spec.inputSchema),
             func=run,
             handle_tool_error=True,
         )
 
-    listed = {t.name for t in client.tools}
-    missing = sorted(allowed - listed)
+    tools = [make(t, allowed[t.name]) for t in client.tools if t.name in allowed]
+    missing = sorted(set(allowed.values()) - {t.name for t in tools})
     if missing:
-        log.warning("Bicep MCP server does not list: %s", ", ".join(missing))
-    return [make(t) for t in client.tools if t.name in allowed]
+        log.warning("%s does not list: %s", server, ", ".join(missing))
+    return tools
+
+
+def make_bicep_mcp_tools(
+    client: McpStdioClient, allowed: frozenset[str] = BICEP_MCP_TOOLS
+) -> list[BaseTool]:
+    """The Bicep MCP server's allowed tools, under their own names."""
+    return make_mcp_tools(
+        client, {t: t for t in allowed}, server="Bicep MCP server", path_args=PATH_ARGS
+    )

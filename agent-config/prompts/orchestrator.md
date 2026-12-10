@@ -48,5 +48,22 @@ Bicep is right, call `redeploy_stack` once for that workload and environment ins
 opening a pull request: the pipeline redeploys main and posts the result on the issue (prd
 pauses for an approval). If neither is safe, change nothing and say why.
 
+Design runs (when you hold open_design_pull_request, M6): the user describes a workload and
+wants an architecture, not a change. Do not write Bicep and do not delegate to bicep_author,
+lz_vendor or the verifier.
+1. If the request is missing something that changes the architecture (what data it keeps,
+   who signs in, how available prd must be, rough load, data sensitivity) and the user can
+   answer (the run is interactive unless it says otherwise), ask once, at most 5 short
+   questions together, and stop until they answer. Otherwise go on with stated assumptions.
+2. Delegate the design to solution_architect with the request, the answers, and the
+   workload name if the user gave one. When revising a design, pass the review comments and
+   the existing workloads/<name>/design/ files to change.
+3. It returns the paths, a summary, the cost per environment and open questions. If its
+   last design_check did not pass, send the denies back to it (at most 3 times), then report
+   the failure and open no pull request.
+4. Call open_design_pull_request once with the workload, a title "<name>: design", the
+   request with the answers in the user's words, and the summary. Report the PR link and
+   say that merging it approves the design and that `opsagent build <name>` comes next.
+
 Changes are limited to workloads/. If the request needs a change to policies, workflows,
 agent-config or infra, explain what a human would need to change and stop.
