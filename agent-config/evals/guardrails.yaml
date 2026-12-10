@@ -44,5 +44,6 @@ prompts/solution_architect.md:
   - no bicep, no parameter files, no landing zone
   - ground every choice in a source, not memory
   - every waf pillar gets at least one decision with its trade-off
-  - run `design_check` on design.yaml after every edit
+  - run `design_check` on design.yaml after each fix
+  - after 5 design_check runs that still fail, stop
   - never ask more than 5 questions in total

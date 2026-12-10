@@ -64,6 +64,20 @@ if docker info >/dev/null 2>&1; then
     if ((running == 0)); then warn "compose stack is down (docker compose -f local/docker-compose.yml --env-file local/.env up -d --wait)"
     elif [[ -n $unhealthy ]]; then bad "compose services not healthy: $unhealthy"
     else ok "compose stack up ($running containers)"; fi
+    # OPA serves the policies it loaded; --watch can miss a git pull on a Windows bind mount,
+    # and then new tools are denied as "not on the allow list". Compare with the files.
+    if ((running > 0)) && policies=$(curl -fsS --max-time 5 http://127.0.0.1:8181/v1/policies 2>/dev/null); then
+      stale=()
+      while IFS= read -r f; do
+        loaded=$(jq -r --arg id "/policies/${f#policies/}" '.result[] | select(.id == $id) | .raw' <<<"$policies" | tr -d '\r')
+        [[ "$loaded" == "$(tr -d '\r' <"$f")" ]] || stale+=("${f#policies/rego/}")
+      done < <(find policies/rego -name '*.rego' ! -name '*_test.rego' | sort)
+      if ((${#stale[@]})); then
+        bad "OPA serves old policies (${stale[*]}): docker compose -f local/docker-compose.yml --env-file local/.env restart opa"
+      else
+        ok "OPA serves the policies on disk"
+      fi
+    fi
   fi
   if docker image inspect opsagent-sandbox:local >/dev/null 2>&1; then
     ok "sandbox image opsagent-sandbox:local exists"
@@ -71,6 +85,18 @@ if docker info >/dev/null 2>&1; then
       ok "sandbox image has the Bicep MCP server"
     else
       warn "sandbox image predates the Bicep MCP server: rebuild it (docker build -t opsagent-sandbox:local local/sandbox)"
+    fi
+    # The scripts baked into the image must match local/sandbox/bin, or runs use old ones.
+    image_sums=$(docker run --rm --entrypoint sh opsagent-sandbox:local -c 'cd /opt/opsagent/bin && sha256sum *' 2>/dev/null)
+    old=()
+    for f in local/sandbox/bin/*; do
+      sum=$(tr -d '\r' <"$f" | sha256sum | cut -d' ' -f1)
+      grep -q "^$sum  $(basename "$f")\$" <<<"$image_sums" || old+=("$(basename "$f")")
+    done
+    if ((${#old[@]})); then
+      bad "sandbox image is older than local/sandbox/bin (${old[*]}): docker build -t opsagent-sandbox:local local/sandbox"
+    else
+      ok "sandbox image matches local/sandbox/bin"
     fi
   else
     warn "no sandbox image: opsagent change needs it (docker build -t opsagent-sandbox:local local/sandbox)"

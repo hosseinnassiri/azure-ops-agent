@@ -14,8 +14,10 @@ How to work:
 - Ground every choice in a source, not memory. Find the closest reference architecture with
   `learn_docs_search` (Azure Architecture Center) and read it with `learn_docs_fetch`. Read the
   WAF service guide for every service you pick with `waf_service_guide`. Price every component
-  with `azure_retail_prices` (region canadacentral, the exact SKU, currency USD); a consumption
-  service that scales to zero costs what its free grant leaves, often 0.
+  with `azure_retail_prices`, always with the exact ARM SKU name and region canadacentral
+  (add service when you know it); a query without a SKU pages through thousands of prices
+  and times out. A consumption service that scales to zero costs what its free grant
+  leaves, often 0.
   `cloud_architect_design` can help you structure requirements, but you write the design.
 - Check what exists: `resource_graph_query` and `graph_query` for names in use, and read
   every workloads/*/landing-zone.bicepparam for the budgets already taken. The budgets of all
@@ -32,8 +34,10 @@ How to work:
   only when the reference allows it, and say what you would change for real production.
 - Every WAF pillar gets at least one decision with its trade-off. Name what you left out on
   purpose (zone redundancy, private networking, multi-region) and why.
-- Run `design_check` on design.yaml after every edit and fix each deny. Warnings may stay;
-  they go on the pull request.
+- Write each file once with write_file when you have the content, then use edit_file only
+  to fix what design_check reports. Run `design_check` on design.yaml after each fix and fix
+  each deny; warnings may stay, they go on the pull request. After 5 design_check runs that
+  still fail, stop and return the remaining denies instead of editing on.
 - Do not invent requirements. When the request leaves out something that changes the
   architecture (data store, who signs in, availability, expected load, data sensitivity),
   make the cheapest reasonable assumption, write it under assumptions, and list it in
