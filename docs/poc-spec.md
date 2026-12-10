@@ -287,7 +287,7 @@ The web chat (Agent Chat UI) talks to the same API, using the LangGraph streamin
 
 ## Implementation plan
 
-| Milestone | Weeks (estimate) | Status (2026-12-07) |
+| Milestone | Weeks (estimate) | Status (2026-12-10) |
 | --- | --- | --- |
 | M0 Foundations | 1 to 2 | Done (PSRule baseline still advisory) |
 | M1 Estate graph | 2 to 4 | Done, except schedules and diagnostic-settings edges |
@@ -296,7 +296,8 @@ The web chat (Agent Chat UI) talks to the same API, using the LangGraph streamin
 | M3 Changes in dev | 6 to 8 | Built; first agent change PR auto-merged and deployed to dev and test |
 | M4 Landing zone vending | 8 to 10 | Built; pilot re-vended through the module; first live vend of a new workload open |
 | Gate 2: dev changes shipped and a landing zone vended | 10 | Partly met |
-| M5 Promotion, feedback loop and review | 10 to 12 | Started: nightly drift and compliance scan, alert triage, finding issues and fix runs built |
+| M5 Promotion, feedback loop and review | 10 to 12 | Feedback loop live: scan, alert triage, fix runs; all 3 live e2e scenarios pass (2026-12-10). Rollback, prd approval in chat, issue commands, reflection open |
+| M6 Architecture to deployment | after M5 | Planned |
 
 The plan is 12 weeks for 2 to 3 engineers. The first gate (week 6) proves the agent understands the subscription before it gets any write path. The second gate (week 10) proves it can ship a change to dev and vend a landing zone. The review (week 12) checks promotion to prd and the feedback loop against the success criteria. Week numbers are estimates.
 
@@ -325,7 +326,17 @@ the platform landing zone phase.
 - Private endpoints and the chat UI behind Entra ID sign-in
 - Expect this to cost more than the 50 credit, mostly for the always-on Neo4j replica, so plan for a paid subscription or a schedule
 
-### M6 Health models (optional, after the pilot runs)
+### M6 Architecture to deployment
+
+The end goal of the project, after the POC milestones: a plain-language workload request
+becomes a CAF and WAF design that a human approves once, then a vended landing zone, Bicep and
+a deployment through dev, test and prd. Tasks, slices and the done criteria are in
+[backlog.md](backlog.md#m6-architecture-to-deployment-next). New pieces: the
+`solution_architect` subagent, `design.yaml` with the `opsagent.design` policy, the Azure MCP
+Server's WAF, Cloud Architect and pricing tools in the sandbox, `opsagent design` and
+`opsagent build`, and a design conformance check.
+
+### M7 Health models (optional, after the pilot runs)
 
 - Health model for `pilot` in Bicep: Resource Health signals plus 3 to 5 key metrics
 - `health_state` tool, wired into incident triage and post-deploy checks
