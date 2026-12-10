@@ -42,10 +42,17 @@ LEARN_MAX_CHARS = 30_000
 AZURE_MAX_CHARS = 40_000
 
 
+# A retail price query with loose filters can page through thousands of meters; the first
+# live run waited the full 180 s on one. Fail fast so the model narrows the filter instead.
+AZURE_MCP_CALL_TIMEOUT = 60
+
+
 def sandbox_azure_mcp(container: str, docker: str = "docker") -> McpStdioClient:
     """The Azure MCP Server (design tools only) inside a run's sandbox container."""
     return McpStdioClient(
-        command=docker, args=["exec", "-i", "--workdir", WORKSPACE, container, AZURE_MCP_SERVER]
+        command=docker,
+        args=["exec", "-i", "--workdir", WORKSPACE, container, AZURE_MCP_SERVER],
+        call_timeout=AZURE_MCP_CALL_TIMEOUT,
     )
 
 

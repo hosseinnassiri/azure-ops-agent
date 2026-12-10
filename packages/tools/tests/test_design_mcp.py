@@ -45,5 +45,6 @@ def test_server_errors_reach_the_model(client: McpStdioClient):
 def test_clients():
     sbx = sandbox_azure_mcp("opsagent-sbx-1")
     assert sbx.args[-1] == AZURE_MCP_SERVER
+    assert sbx.call_timeout == 60
     assert not sbx.remote
     assert learn_mcp().remote
