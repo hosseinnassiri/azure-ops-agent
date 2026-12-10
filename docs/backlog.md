@@ -121,6 +121,64 @@ and one PR per milestone (or per two or three tasks), each PR green on CI before
 - [ ] Reflection: Episodes and Lessons, weekly skill proposals (FR-10, FR-28)
 - [ ] Seeded-fault runs and eval sets against the success criteria; audit; demo
 
+## M6 Architecture to deployment (next)
+The end goal: you describe a workload in plain words, the agent proposes an architecture that
+follows the Cloud Adoption Framework (CAF) and the Azure Well-Architected Framework (WAF),
+you approve it once, and the agent vends the landing zone, writes the Bicep and deploys it
+through dev, test and prd. M3 to M5 built the parts it reuses (change flow, vending,
+verifier, pipelines, feedback loop); M6 adds the design step in front and makes the build
+follow the approved design.
+
+Flow: `opsagent design "<request>"` -> design PR (`workloads/<name>/design/`) -> you merge it
+(the architecture sign-off) -> `opsagent build <name>` -> landing zone PR (vend approval) ->
+workload PR -> dev and test on their own, prd after one approval.
+
+Slice 1, design:
+- [ ] `design.yaml` schema (`packages/core`): workload, environments, components (Azure
+  resource type, AVM module, SKU per environment, auth, network exposure, data
+  classification), dependencies, availability target, RTO and RPO, alerts, monthly cost
+  estimate per environment, accepted WAF trade-offs and POC exceptions
+- [ ] `opsagent.design` Rego with tests: allowed region and resource types (vending cost
+  guard), SKUs within the POC limits, estimate inside the vending budget envelope, Entra ID
+  auth and managed identities, diagnostics to Log Analytics, an alert per component, public
+  data endpoints only as an exception a human must add
+- [ ] Azure MCP Server in the sandbox image, pinned and hash-checked like the Bicep MCP
+  server, read-only tools only: `wellarchitectedframework` (WAF service guides),
+  `cloudarchitect` (requirement questions), `pricing` (retail prices). Plus Microsoft Learn
+  docs search for Architecture Center reference architectures
+- [ ] `solution_architect` subagent and prompt: asks at most 5 questions when the request is
+  unclear (users, data, availability, budget, integrations), starts from an Architecture
+  Center reference architecture, reviews each component against its WAF service guide,
+  checks the estate graph for names, free address ranges and budget left, and writes
+  `design.md` (requirements, reference architecture, components, CAF alignment, WAF review
+  per pillar with trade-offs, cost table, Mermaid diagram, open questions) and `design.yaml`
+- [ ] `opsagent design` (CLI and chat): runs the architect, `opa eval` on `design.yaml`,
+  opens a design PR that changes only `workloads/<name>/design/`, labelled `design`, never
+  auto-merged (CODEOWNERS on `workloads/*/design/`)
+
+Slice 2, build from the design:
+- [ ] `opsagent build <name>` (and a `design-merged` event later): lz_vendor writes the
+  landing zone from `design.yaml` (environments, budgets, VNet, app roles), then bicep_author
+  writes `main.bicep` and the environment parameters from the components, with the alert
+  rules and diagnostics the design lists
+- [ ] Design conformance check in the verifier and CI: the deployment snapshot of each
+  environment against `design.yaml` (no missing or extra resource types, SKUs match); a
+  change PR that departs from the design must update the design in the same PR
+- [ ] Back-fill `workloads/pilot/design/` so the pilot is held to a design too
+
+Slice 3, prove it:
+- [ ] Design eval set (`agent-config/evals/designs.yaml`): 6 requests (web app with API and
+  database, event-driven ingestion, internal API, scheduled batch job, chat app on Foundry,
+  one over budget that must be scaled down or refused), scored by OPA, budget fit, WAF
+  coverage and an LLM judge
+- [ ] Live end to end on a new workload from one plain-language request: design PR, vend,
+  workload PR, dev, test, prd; then the nightly scan covers it like the pilot
+- [ ] After 7 days, compare the actual cost (Cost Management) with the design's estimate
+
+Done when: one plain-language request gives a design PR that passes `opsagent.design` in under
+15 minutes; after the design merge the workload reaches dev with no manual Bicep edits in under
+60 minutes, not counting approvals; the conformance check passes; 5 of the 6 design evals pass.
+
 ## Later: agent in Azure (after the POC)
 Moves the jobs off the PC without changing what they do.
 - [ ] One Azure Container Apps job per cron in `agent-config/jobs.yaml` (schedule trigger,
