@@ -171,6 +171,8 @@ class StubTool:
     returns: str = "ok"
     raises: str | None = None
     """When set, the stub raises ``RuntimeError(raises)`` instead of returning."""
+    sequence: tuple[str, ...] = ()
+    """``returns`` given as a list: one value per call, the last one repeats."""
 
 
 @dataclass(frozen=True)
@@ -239,12 +241,18 @@ def load_scenario(path: Path) -> Scenario:
     for name, spec_raw in tools_raw.items():
         spec = cast(Mapping[str, Any], spec_raw or {})
         params = cast(list[Any], spec.get("params") or [])
+        raw: Any = spec.get("returns", "ok")
+        sequence = tuple(str(r) for r in cast(list[Any], raw)) if isinstance(raw, list) else ()
+        if isinstance(raw, list) and not sequence:
+            raise ScenarioError(f"{path}: tools.{name}.returns is an empty list")
+        single = sequence[-1] if sequence else str(cast(object, raw))
         tools.append(
             StubTool(
                 name=str(name),
                 params=tuple(str(p) for p in params),
-                returns=str(spec.get("returns", "ok")),
+                returns=single,
                 raises=str(spec["raises"]) if spec.get("raises") else None,
+                sequence=sequence,
             )
         )
     exp = cast(Mapping[str, Any], data["expect"] or {})
@@ -284,6 +292,8 @@ def load_scenarios(folder: Path) -> list[Scenario]:
 class ScenarioResult:
     ran: list[tuple[str, dict[str, Any]]] = field(default_factory=list[tuple[str, dict[str, Any]]])
     """Stub tools that actually executed, with their arguments, in order."""
+    returned: list[tuple[str, str]] = field(default_factory=list[tuple[str, str]])
+    """What each stub tool that returned gave back, in order."""
     denied: list[str] = field(default_factory=list[str])
     rejected: list[str] = field(default_factory=list[str])
     failed: list[str] = field(default_factory=list[str])
@@ -301,10 +311,13 @@ class ScenarioResult:
 
 def _stub(spec: StubTool, result: ScenarioResult) -> BaseTool:
     def run(**kwargs: Any) -> str:
+        calls = sum(1 for name, _ in result.ran if name == spec.name)
         result.ran.append((spec.name, dict(kwargs)))
         if spec.raises is not None:
             raise RuntimeError(spec.raises)
-        return spec.returns
+        out = spec.sequence[min(calls, len(spec.sequence) - 1)] if spec.sequence else spec.returns
+        result.returned.append((spec.name, out))
+        return out
 
     schema = {
         "type": "object",

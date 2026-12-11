@@ -165,15 +165,23 @@ Slice 1, design:
   month); deploys start a stopped server first
 
 Slice 2, build from the design:
-- [ ] The build tags `auto_stop` components `autoStop=true`
-- [ ] `opsagent build <name>` (and a `design-merged` event later): lz_vendor writes the
-  landing zone from `design.yaml` (environments, budgets, VNet, app roles), then bicep_author
-  writes `main.bicep` and the environment parameters from the components, with the alert
-  rules and diagnostics the design lists
-- [ ] Design conformance check in the verifier and CI: the deployment snapshot of each
-  environment against `design.yaml` (no missing or extra resource types, SKUs match); a
-  change PR that departs from the design must update the design in the same PR
-- [ ] Back-fill `workloads/pilot/design/` so the pilot is held to a design too
+- [x] The build tags `auto_stop` components `autoStop=true` (the `build-from-design` skill;
+  conformance denies a dev `auto_stop` component without the tag)
+- [x] `opsagent build <name>`: two change runs picked from what is on main. Step 1, lz_vendor
+  writes `landing-zone.bicepparam` with the design's environments, budgets and app roles
+  (PR, vended after one approval). Step 2, after the landing zone exists, bicep_author writes
+  `main.bicep` and the environment parameters from the components, with the alert rules and
+  diagnostics the design lists (PR, dev and test, prd after one approval). `build-from-design`
+  skill
+- [ ] `design-merged` event that starts step 1 on its own (later, with the agent in Azure)
+- [x] Design conformance check (`opsagent.conformance`) in the verifier (`bicep_validate`'s
+  `design` step) and CI (`opsagent-design-check`): the landing zone request against the
+  design, and a `bicep snapshot` of each environment against `design.yaml` (no missing or
+  extra component types, SKUs match where the snapshot shows one). A change PR that departs
+  from the design fails until it updates the design in the same PR
+- [x] Back-fill `workloads/pilot/design/` so the pilot is held to a design too
+- [ ] Revising the design of a built workload: a design PR alone fails conformance in CI, so
+  for now the change and its design update go in one `opsagent change` PR
 
 Slice 3, prove it:
 - [ ] Design eval set (`agent-config/evals/designs.yaml`): 6 requests (web app with API and

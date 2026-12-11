@@ -613,7 +613,7 @@ def test_design_check_runs_the_script_and_remembers_a_pass() -> None:
     fx = FakeExec("noise\n" + PASS)
     out = json.loads(_dtools(fx, ctx)["design_check"].invoke({"path": f"/workspace/{YML}"}))
     assert out["passed"] is True
-    assert fx.commands[0][0] == f"opsagent-design-check {YML}"
+    assert fx.commands[0][0] == f"opsagent-design-check --design-only {YML}"
     assert ctx.design_checks[YML]["monthly_estimate"]["dev"] == 1.2
 
 

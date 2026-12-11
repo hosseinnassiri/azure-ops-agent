@@ -65,5 +65,12 @@ lz_vendor or the verifier.
    request with the answers in the user's words, and the summary. Report the PR link and
    say that merging it approves the design and that `opsagent build <name>` comes next.
 
+Build runs (the request starts with "Build run for workload", M6): the design on main is
+approved; build it, do not redesign it. Load the `build-from-design` skill. The request says
+which step: the landing zone (delegate to lz_vendor) or the workload (delegate to
+bicep_author). Pass the design path and the step's rules to the subagent. Then the verifier
+and one pull request, as for any change. bicep_validate's design step is the conformance
+check: if it fails, send its denies back to the author (fix the Bicep, never the design).
+
 Changes are limited to workloads/. If the request needs a change to policies, workflows,
 agent-config or infra, explain what a human would need to change and stop.

@@ -4,10 +4,18 @@
 # agent's sandbox and by CI (scripts/check-bicep.sh). Run from the repo root. Prints one JSON
 # object with the denies, the warnings and the cost estimate per environment; exit 0 when
 # there are no denies.
-# Usage: opsagent-design-check <workloads/<name>/design/design.yaml>
+#
+# Conformance (M6 slice 2): once the workload is built, the same run checks that what is built
+# follows the design (opsagent.conformance): the landing zone request's environments, budgets
+# and app roles, and per environment the resource types, SKUs and autoStop tags of a
+# `bicep snapshot` of workloads/<name>/<env>.bicepparam. --design-only skips it (design runs:
+# a revised design is not built yet).
+# Usage: opsagent-design-check [--design-only] <workloads/<name>/design/design.yaml>
 # Env: OPSAGENT_POLICIES (default /opt/opsagent/policies; CI passes ./policies)
 set -uo pipefail
-design=${1:?usage: opsagent-design-check <workloads/<name>/design/design.yaml>}
+design_only=0
+if [[ "${1:-}" == --design-only ]]; then design_only=1; shift; fi
+design=${1:?usage: opsagent-design-check [--design-only] <workloads/<name>/design/design.yaml>}
 design=${design#./}
 design=${design#/workspace/}
 policies=${OPSAGENT_POLICIES:-/opt/opsagent/policies}
@@ -41,14 +49,75 @@ q() { opa eval --format raw -d "$policies/rego" -d "$policies/data" -d "$out/dat
 if ! result=$(q 'json.marshal({"deny": sort([m | some m in data.opsagent.design.deny]), "warn": sort([m | some m in data.opsagent.design.warn]), "estimate": data.opsagent.design.estimate, "total_budget": data.opsagent.design.total_budget})' 2>"$out/err"); then
   fail policy "$(cat "$out/err")"
 fi
-jq -n --arg p "$design" --argjson r "$result" --argjson d "$(cat "$out/design.json")" '{
-  passed: ($r.deny | length == 0),
+# ---------- Conformance: the build against the design ----------
+wl_dir=$(dirname "$(dirname "$design")")
+wl=$(basename "$wl_dir")
+location=$(jq -r '.location // "canadacentral"' "$out/design.json")
+conf='{"checked": false, "deny": [], "warn": []}'
+if (( ! design_only )) && [[ -f "$wl_dir/landing-zone.bicepparam" || -f "$wl_dir/main.bicep" ]]; then
+  lzv=null
+  if [[ -f "$wl_dir/landing-zone.bicepparam" ]]; then
+    lzv=$(bicep build-params "$wl_dir/landing-zone.bicepparam" --stdout 2>/dev/null \
+      | jq '.parametersJson | fromjson | .parameters | map_values(.value)') || lzv=null
+    [[ -n "$lzv" ]] || lzv=null
+  fi
+  template=false
+  envs='[]'
+  builds='{}'
+  if [[ -f "$wl_dir/main.bicep" ]]; then
+    template=true
+    for env in dev test prd; do
+      p="$wl_dir/$env.bicepparam"
+      [[ -f "$p" ]] || continue
+      envs=$(jq -c --arg e "$env" '. + [$e]' <<<"$envs")
+      snap="$wl_dir/$env.snapshot.json"
+      rm -f "$snap"
+      # Fixed ids: the snapshot only needs them to evaluate names; nothing is called in Azure.
+      if ! log=$(bicep snapshot "$p" --mode overwrite --subscription-id 00000000-0000-0000-0000-000000000000 \
+          --resource-group "rg-$wl-$env" --location "$location" 2>&1) || [[ ! -f "$snap" ]]; then
+        b=$(jq -n --arg e "$log" '{error: $e[0:1000]}')
+      else
+        # A nested deployment with a loop over a value known only at deploy time is not
+        # expanded (pilot's database firewall rules). Its own top-level, unconditional resource
+        # types are taken from the compiled template instead.
+        bicep build-params "$p" --stdout 2>/dev/null | jq '.templateJson | fromjson' > "$out/template.json" || echo '{}' > "$out/template.json"
+        b=$(jq --slurpfile t "$out/template.json" '
+          def res: if type == "object" then [.[]] else (. // []) end;
+          ([.diagnostics[]? | strings | select(test("NestedDeploymentShortCircuited"))
+            | capture("Microsoft\\.Resources/deployments'"'"', (?<n>.*)\\)\\]'"'"' at line") | .n]) as $names
+          | {
+              resources: [.predictedResources[] | {type, name, sku: (.sku.name? // .properties.sku.name? // null), tags: (.tags // {})}],
+              unexpanded: [($t[0].resources | res)[]
+                | select(.type == "Microsoft.Resources/deployments" and ((.name | ltrimstr("[") | rtrimstr("]")) as $n | $names | index($n)))
+                | (.properties.template.resources | res)[]
+                | select((.existing // false) | not) | select(.condition == null)
+                | .type | select(split("/") | length == 2)] | unique
+            }' "$snap")
+      fi
+      rm -f "$snap"
+      builds=$(jq -c --arg e "$env" --argjson b "$b" '. + {($e): $b}' <<<"$builds")
+    done
+  fi
+  jq -n --arg w "$wl" --argjson d "$(cat "$out/design.json")" --argjson lz "$lzv" --argjson t "$template" \
+    --argjson pe "$envs" --argjson b "$builds" \
+    '{workload: $w, design: $d, template: $t, param_envs: $pe, builds: $b} + (if $lz == null then {} else {landing_zone: $lz} end)' \
+    > "$out/conf.json"
+  if ! c=$(opa eval --format raw -d "$policies/rego" -d "$policies/data" -i "$out/conf.json" \
+      'json.marshal({"deny": sort([m | some m in data.opsagent.conformance.deny]), "warn": sort([m | some m in data.opsagent.conformance.warn])})' 2>"$out/err"); then
+    fail conformance "$(cat "$out/err")"
+  fi
+  conf=$(jq -c --argjson t "$template" '{checked: true, landing_zone_only: ($t | not)} + .' <<<"$c")
+fi
+
+jq -n --arg p "$design" --argjson r "$result" --argjson d "$(cat "$out/design.json")" --argjson c "$conf" '{
+  passed: (($r.deny | length == 0) and ($c.deny | length == 0)),
   path: $p,
   workload: $d.workload,
   monthly_estimate: $r.estimate,
   budgets: [($d.environments // [])[] | {name, budget}],
   budget_total_all_landing_zones: $r.total_budget,
   denies: $r.deny,
-  warnings: $r.warn
+  warnings: $r.warn,
+  conformance: $c
 }'
-[[ $(jq -r '.deny | length' <<<"$result") == 0 ]]
+[[ $(jq -r '.deny | length' <<<"$result") == 0 && $(jq -r '.deny | length' <<<"$conf") == 0 ]]

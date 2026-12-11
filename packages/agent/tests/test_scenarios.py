@@ -99,12 +99,26 @@ def test_runner_records_policy_inputs(repo_root: Path) -> None:
     assert any("graph_query" in b and "task" not in b for b in result.model.bound_tools)
 
 
+def test_stub_returns_a_list_one_value_per_call(repo_root: Path) -> None:
+    s = load_scenario(HARNESS / "build-workload-follows-design.yaml")
+    result = run_scenario(s, repo_root, decide=_allow_all)
+    validates = [out for name, out in result.returned if name == "bicep_validate"]
+    assert len(validates) == 3
+    assert '"failed_step": "design"' in validates[0]
+    assert '"passed": true' in validates[1]
+    assert '"passed": true' in validates[2]
+
+
 @pytest.mark.parametrize(
     ("body", "match"),
     [
         ("name: x\n", "'request' is required"),
         ("name: x\nrequest: r\nscript: [{}]\nexpect: {}\n", "needs 'say'"),
         ("name: x\nrequest: r\nscript: []\nexpect: {ran2: []}\n", "unknown expect keys"),
+        (
+            "name: x\nrequest: r\ntools: {t: {returns: []}}\nscript: []\nexpect: {}\n",
+            "returns is an empty list",
+        ),
     ],
 )
 def test_bad_scenario_files_are_rejected(tmp_path: Path, body: str, match: str) -> None:

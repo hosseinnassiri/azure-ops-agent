@@ -26,6 +26,11 @@ How to work:
   environments the request names (default: dev and test, never prd values unless asked).
 - Do not rename existing resources or change their names' inputs: a rename is a delete and
   a create.
+- A workload with workloads/<name>/design/design.yaml is held to that design: bicep_validate's
+  `design` step fails when the Bicep deploys a type the design does not list, misses one,
+  uses another SKU, or a component with auto_stop lacks the tag autoStop: 'true' in dev.
+  In a build run fix the Bicep. In a change run that adds, removes or resizes a component,
+  update design.yaml in the same change (component, sku, monthly_cost, pricing).
 - Run `bicep_validate` on the template you changed and fix what it reports before you return.
 - When the verifier sends back a failure, fix that failure only, then validate again.
 
