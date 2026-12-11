@@ -8,6 +8,8 @@ mcp = FastMCP("fake-azmcp")
 @mcp.tool()
 def azmcp_wellarchitectedframework_serviceguide_get(service: str = "") -> str:
     """WAF service guide."""
+    if service == "unknown":
+        raise ValueError("no guide for that service")
     return f"# WAF guide for {service or 'all services'}\n" + "x" * 50_000
 
 

@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 # Azure MCP Server (NuGet Azure.Mcp.linux-x64) on stdio, for design runs (M6). The agent starts
 # it with `docker exec -i <container> /opt/opsagent/bin/azure-mcp` (opsagent_tools.design_mcp).
-# Only three read-only tools are exposed (names without the azmcp_ prefix in 3.x; with it the
+# Only two read-only tools are exposed (names without the azmcp_ prefix in 3.x; with it the
 # server lists no tools), none of which reads the subscription:
 #   - Well-Architected Framework service guides
 #   - Cloud Architect (requirement questions and a WAF-aligned architecture; stateless)
-#   - Azure retail prices (public prices API, no sign-in)
+# Retail prices come from opsagent_tools.pricing (the public API, called directly: this
+# server's pricing_get took up to 90 s a call and made design runs slow).
 # Telemetry is off (AZURE_MCP_COLLECT_TELEMETRY=false in the image). Nothing may be written to
 # stdout here: it carries the MCP protocol.
 set -euo pipefail
 exec /opt/azure-mcp/azmcp server start --transport stdio --read-only \
   --tool wellarchitectedframework_serviceguide_get \
-  --tool cloudarchitect_design \
-  --tool pricing_get "$@"
+  --tool cloudarchitect_design "$@"

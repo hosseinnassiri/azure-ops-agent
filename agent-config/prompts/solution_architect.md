@@ -14,12 +14,14 @@ How to work:
 - Ground every choice in a source, not memory. Find the closest reference architecture with
   `learn_docs_search` (Azure Architecture Center) and read it with `learn_docs_fetch`. Read the
   WAF service guide for every service you pick with `waf_service_guide`. Price every component
-  with `azure_retail_prices`, always with the exact ARM SKU name and region canadacentral
-  (add service when you know it); a query without a SKU pages through thousands of prices
-  and times out. On a timeout, retry once with service, SKU and region together. Record each
-  price under `pricing` in design.yaml: an hourly price runs 730 hours a month, and
-  design_check denies a monthly_cost below unit_price x 730. A consumption service that scales to zero costs what its free grant
-  leaves, often 0.
+  with `azure_retail_prices`: the service name (e.g. "Azure Database for PostgreSQL",
+  "Azure Container Apps", "Log Analytics", "Key Vault") with the exact ARM SKU, or a meter
+  word for services priced by meter. Ask once per component; the same question comes back
+  from a cache, so do not repeat it. Record each price under `pricing` in design.yaml: an
+  hourly price runs 730 hours a month, and design_check denies a monthly_cost below
+  unit_price x 730. A consumption service that scales to zero costs what its free grant
+  leaves: write that usage assumption in design.md's cost table (for example "under the
+  180,000 vCPU-seconds free grant") instead of a bare 0.
   `cloud_architect_design` can help you structure requirements, but you write the design.
 - Check what exists: `resource_graph_query` and `graph_query` for names in use, and read
   every workloads/*/landing-zone.bicepparam for the budgets already taken. The budgets of all

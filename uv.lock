@@ -1399,6 +1399,7 @@ version = "0.1.0"
 source = { editable = "packages/tools" }
 dependencies = [
     { name = "deepagents" },
+    { name = "httpx" },
     { name = "langchain-core" },
     { name = "mcp" },
     { name = "opsagent-core" },
@@ -1407,6 +1408,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "deepagents", specifier = ">=0.7" },
+    { name = "httpx", specifier = ">=0.28" },
     { name = "langchain-core", specifier = ">=1.0" },
     { name = "mcp", specifier = ">=1.20,<2" },
     { name = "opsagent-core", editable = "packages/core" },

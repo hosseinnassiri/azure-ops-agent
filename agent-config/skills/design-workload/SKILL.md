@@ -50,7 +50,8 @@ Merging the design PR is the sign-off. Nothing is deployed until then.
    (`environments: [dev]`), with `auto_stop: true` and `hours: 290`: db-schedule stops it
    nights and weekends (decided 2026-12-10). test and prd have no database; say what the
    app does there (for example in-memory or read-only) and list it under not_followed. Consumption tiers that scale to zero cost
-   what is left after the free grant; use 0 and say so. Budgets: dev 3, test 2, prd 2 by
+   what is left after the free grant; use 0 and write the usage it assumes in design.md
+   (requests, vCPU-seconds, GB a day). One `azure_retail_prices` call per component. Budgets: dev 3, test 2, prd 2 by
    default, raised only as far as the estimate needs plus about 30% headroom, each at most 25,
    and every landing zone together within 40 (read `workloads/*/landing-zone.bicepparam`).
    A component may run in fewer environments (`environments: [dev]`), as pilot's database

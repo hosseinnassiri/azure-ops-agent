@@ -19,6 +19,7 @@ from typing import Any, cast
 from langchain_core.tools import BaseTool, StructuredTool
 
 from opsagent_tools.change import ChangeContext, Exec, quote_path, script_result
+from opsagent_tools.pricing import make_pricing_tool
 from opsagent_tools.workspace import WorkspaceError
 
 DESIGN_CHECK_TIMEOUT = 300
@@ -179,4 +180,5 @@ def make_design_tools(execute: Exec, ctx: ChangeContext) -> list[BaseTool]:
     return [
         StructuredTool.from_function(design_check),
         StructuredTool.from_function(open_design_pull_request),
+        make_pricing_tool(),
     ]

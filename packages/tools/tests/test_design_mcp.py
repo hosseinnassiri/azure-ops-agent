@@ -25,8 +25,9 @@ def client() -> Iterator[McpStdioClient]:
 
 def test_stable_names_and_no_writes(client: McpStdioClient):
     tools = {t.name: t for t in make_azure_mcp_tools(client)}
-    # cloud_architect_design is missing from the fake: logged, not fatal.
-    assert set(tools) == {"waf_service_guide", "azure_retail_prices"}
+    # cloud_architect_design is missing from the fake: logged, not fatal. The server's pricing
+    # tool is not exposed (opsagent_tools.pricing replaces it).
+    assert set(tools) == {"waf_service_guide"}
     assert set(tools) <= DESIGN_MCP_TOOL_NAMES
 
 
@@ -39,7 +40,7 @@ def test_long_results_are_cut(client: McpStdioClient):
 
 def test_server_errors_reach_the_model(client: McpStdioClient):
     tools = {t.name: t for t in make_azure_mcp_tools(client)}
-    assert "at least one filter" in tools["azure_retail_prices"].invoke({})
+    assert "no guide" in tools["waf_service_guide"].invoke({"service": "unknown"})
 
 
 def test_clients():
