@@ -32,9 +32,9 @@ good := {
 			"depends_on": ["kv"],
 			"monthly_cost": {"dev": 0, "test": 0, "prd": 0.5},
 			"pricing": {
-				"dev": {"unit_price": 0, "unit": "consumption"},
-				"test": {"unit_price": 0, "unit": "consumption"},
-				"prd": {"unit_price": 0.000024, "unit": "consumption"},
+				"dev": {"unit_price": 0.000024, "unit": "consumption", "usage": 0},
+				"test": {"unit_price": 0.000024, "unit": "consumption", "usage": 0},
+				"prd": {"unit_price": 0.000024, "unit": "consumption", "usage": 20000},
 			},
 		},
 		{
@@ -269,4 +269,15 @@ test_fewer_hours_need_the_dev_stop_schedule if {
 	d := json.patch(good, [{"op": "replace", "path": "/components/1/pricing/dev", "value": {"unit_price": 0.1, "unit": "hour", "hours": 1}}])
 	some msg in denies(d)
 	contains(msg, "'kv' dev is priced for 1 hours, but only a PostgreSQL server in dev")
+}
+
+test_consumption_needs_usage if {
+	d := json.patch(good, [{"op": "remove", "path": "/components/0/pricing/prd/usage"}])
+	some m in denies(d)
+	startswith(m, "component 'api' needs pricing.prd")
+}
+
+test_consumption_cost_follows_price_times_usage if {
+	d := json.patch(good, [{"op": "replace", "path": "/components/0/pricing/prd/usage", "value": 100000}])
+	"component 'api' prd monthly_cost 0.5 is below its retail price: 2.4e-05 a consumption gives 2.4 a month" in denies(d)
 }

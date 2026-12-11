@@ -238,8 +238,10 @@ deny contains msg if {
 
 # The estimate must follow from the retail price the architect looked up (pricing.<env>):
 # unit "hour" (monthly = unit_price x hours, 730 unless the component runs fewer, x quantity),
-# "month" (unit_price x quantity) or "consumption" (pay per use or a free grant: the estimate is
-# the architect's, shown on the PR). The first live run put a 0.0185 an hour database at 0.5 a
+# "month" (unit_price x quantity) or "consumption" (unit_price x usage, the billed units a
+# month after any free grant, so a 0 says "within the free grant" in numbers). The design
+# evals showed costs the judge could not trace to a price and a usage; this makes them
+# arithmetic the policy checks. The first live run put a 0.0185 an hour database at 0.5 a
 # month; this catches that kind of slip.
 pricing_units := {"hour", "month", "consumption"}
 
@@ -250,7 +252,7 @@ deny contains msg if {
 	some e in comp_envs(c)
 	p := price(c, e)
 	not valid_price(p)
-	msg := sprintf("component '%s' needs pricing.%s: {unit_price: <retail>, unit: hour|month|consumption} from azure_retail_prices", [c.name, e])
+	msg := sprintf("component '%s' needs pricing.%s: {unit_price: <retail>, unit: hour|month|consumption} from azure_retail_prices (consumption also needs usage: billed units a month after the free grant)", [c.name, e])
 }
 
 valid_price(p) if {
@@ -258,11 +260,22 @@ valid_price(p) if {
 	p.unit in pricing_units
 	is_number(p.unit_price)
 	p.unit_price >= 0
+	valid_usage(p)
+}
+
+valid_usage(p) if p.unit != "consumption"
+
+valid_usage(p) if {
+	p.unit == "consumption"
+	is_number(p.usage)
+	p.usage >= 0
 }
 
 expected_cost(p) := (p.unit_price * object.get(p, "hours", 730)) * object.get(p, "quantity", 1) if p.unit == "hour"
 
 expected_cost(p) := p.unit_price * object.get(p, "quantity", 1) if p.unit == "month"
+
+expected_cost(p) := p.unit_price * p.usage if p.unit == "consumption"
 
 deny contains msg if {
 	some c in components

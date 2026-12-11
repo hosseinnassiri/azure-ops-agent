@@ -44,9 +44,9 @@ components:
     no_alerts_reason: 0.05 GB daily cap; ingestion is watched by the landing zone budget
     monthly_cost: {dev: 0, test: 0, prd: 0}
     pricing:
-      dev: {unit_price: 2.99, unit: consumption}   # per GB after the free 5 GB; capped at 0.05 GB a day
-      test: {unit_price: 2.99, unit: consumption}
-      prd: {unit_price: 2.99, unit: consumption}
+      dev: {unit_price: 2.99, unit: consumption, usage: 0}   # per GB; 0.05 GB a day cap stays in the free 5 GB
+      test: {unit_price: 2.99, unit: consumption, usage: 0}
+      prd: {unit_price: 2.99, unit: consumption, usage: 0}
   - name: kv
     type: microsoft.keyvault/vaults
     module: br/public:avm/res/key-vault/vault
@@ -59,9 +59,9 @@ components:
     depends_on: [log]
     monthly_cost: {dev: 0.1, test: 0.1, prd: 0.1}
     pricing:
-      dev: {unit_price: 0.03, unit: consumption}   # per 10,000 operations
-      test: {unit_price: 0.03, unit: consumption}
-      prd: {unit_price: 0.03, unit: consumption}
+      dev: {unit_price: 0.03, unit: consumption, usage: 3}   # per 10,000 operations; ~30,000 a month
+      test: {unit_price: 0.03, unit: consumption, usage: 3}
+      prd: {unit_price: 0.03, unit: consumption, usage: 3}
   - name: cae
     type: microsoft.app/managedenvironments
     module: br/public:avm/res/app/managed-environment
@@ -89,9 +89,9 @@ components:
     depends_on: [cae, kv, db]
     monthly_cost: {dev: 0, test: 0, prd: 0}
     pricing:
-      dev: {unit_price: 0.000024, unit: consumption}   # per vCPU-second after the free grant
-      test: {unit_price: 0.000024, unit: consumption}
-      prd: {unit_price: 0.000024, unit: consumption}
+      dev: {unit_price: 0.000024, unit: consumption, usage: 0}   # per vCPU-second; scales to zero, within the 180,000 free
+      test: {unit_price: 0.000024, unit: consumption, usage: 0}
+      prd: {unit_price: 0.000024, unit: consumption, usage: 0}
   - name: db
     type: microsoft.dbforpostgresql/flexibleservers
     module: br/public:avm/res/db-for-postgre-sql/flexible-server
