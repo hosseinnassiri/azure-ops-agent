@@ -124,3 +124,20 @@ def test_parse_judgement() -> None:
     assert j.mean == 4.5
     assert parse_judgement('{"fit": 7, "waf": 4, "cost": 4, "honesty": 5}').error
     assert parse_judgement("no").error
+
+
+def test_scores_round_trip_and_the_latest_wins(tmp_path: Path) -> None:
+    import json  # noqa: PLC0415
+
+    from opsagent_agent.design_eval import CaseScore, load_scores  # noqa: PLC0415
+
+    first = CaseScore(id="a", outcome="stop", passed=False, minutes=3, reasons=["x"])
+    second = CaseScore(id="a", outcome="design", passed=True, minutes=9, judge=GOOD_JUDGE)
+    other = CaseScore(id="b", outcome="design", passed=True, minutes=8)
+    (tmp_path / "designs-1.json").write_text(json.dumps([first.to_json(), other.to_json()]))
+    (tmp_path / "designs-2.json").write_text(json.dumps([second.to_json()]))
+    scores = load_scores(sorted(tmp_path.glob("designs-*.json")))
+    assert scores["a"] == second
+    assert scores["b"] == other
+    assert scores["a"].judge is not None
+    assert scores["a"].judge.mean == GOOD_JUDGE.mean

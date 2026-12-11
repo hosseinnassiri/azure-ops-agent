@@ -128,6 +128,44 @@ class CaseScore:
     def to_json(self) -> dict[str, Any]:
         return asdict(self)
 
+    @classmethod
+    def from_json(cls, data: Mapping[str, Any]) -> "CaseScore":
+        raw = cast(Mapping[str, Any] | None, data.get("judge"))
+        judge = (
+            Judgement(
+                scores={
+                    str(k): float(v)
+                    for k, v in cast(Mapping[str, Any], raw.get("scores") or {}).items()
+                },
+                notes=str(raw.get("notes") or ""),
+                error=cast(str | None, raw.get("error")),
+            )
+            if raw
+            else None
+        )
+        return cls(
+            id=str(data["id"]),
+            outcome=str(data["outcome"]),
+            passed=bool(data["passed"]),
+            minutes=float(data["minutes"]),
+            reasons=[str(r) for r in cast(list[Any], data.get("reasons") or [])],
+            budget_fit=cast(bool | None, data.get("budget_fit")),
+            waf_pillars=cast(int | None, data.get("waf_pillars")),
+            judge=judge,
+            estimate=cast(Mapping[str, Any] | None, data.get("estimate")),
+        )
+
+
+def load_scores(reports: Sequence[Path]) -> dict[str, CaseScore]:
+    """The latest score of each case across earlier reports (``reports`` oldest first), so
+    a set can be run a few cases at a time."""
+    out: dict[str, CaseScore] = {}
+    for path in reports:
+        for item in cast(list[Any], json.loads(path.read_text(encoding="utf-8"))):
+            score = CaseScore.from_json(cast(Mapping[str, Any], item))
+            out[score.id] = score
+    return out
+
 
 def budget_fit(check: Mapping[str, Any], envelope: float) -> list[str]:
     """Reasons the design does not fit its budgets (empty when it fits)."""
