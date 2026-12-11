@@ -2,6 +2,7 @@
 # sandbox_deploy (FR-12 steps 6-7, FR-13): deploys the change as Deployment Stack
 # stk-sbx-<runId> in rg-sandbox, tagged expiresAt (sandbox-cleanup deletes it with deleteAll),
 # then smoke-tests the healthUrl output (else apiUrl) when the template has one. Prints a summary object.
+# 2xx/3xx pass; 401/403 also pass (the app answered, Entra ID sign-in blocks anonymous calls).
 # Usage: opsagent-deploy <template.bicep> <params.bicepparam> [ttl_hours]
 set -uo pipefail
 tpl=${1:?template}; params=${2:?params}; ttl=${3:-1}
@@ -29,8 +30,9 @@ smoke="skipped (no apiUrl output)"; smoke_ok=true
 if [[ -n "$url" ]]; then
   # Scale-to-zero apps need a cold start; retry for up to 2 minutes.
   if code=$(curl --silent --show-error --retry 12 --retry-delay 10 --retry-all-errors \
-      -o /dev/null -w '%{http_code}' "$url" 2>&1) && [[ "$code" =~ ^[23] ]]; then
+      -o /dev/null -w '%{http_code}' "$url" 2>&1) && [[ "$code" =~ ^([23]|40[13]$) ]]; then
     smoke="GET $url -> $code"
+    [[ "$code" =~ ^40[13]$ ]] && smoke+=" (app is up; sign-in required)"
   else
     smoke="GET $url failed: $code"; smoke_ok=false
   fi

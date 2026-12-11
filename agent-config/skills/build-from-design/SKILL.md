@@ -59,7 +59,9 @@ Copy the structure of `workloads/pilot/main.bicep`, which is held to its own des
 - A Container App with no app code yet runs the placeholder image
   `mcr.microsoft.com/k8se/quickstart:latest` on port 80 (a parameter, so a later change
   sets the real image). Output `healthUrl` (`https://<fqdn>/`) for the post-deploy smoke
-  test.
+  test: the placeholder serves only `/`, so never `/health` or `/healthz` until the real
+  image has that path. With Entra ID sign-in on the app, use `unauthenticatedClientAction:
+  'Return401'`; the smoke test counts 401/403 as up.
 
 Then `bicep format` each file, `get_deployment_snapshot` on each `<env>.bicepparam`,
 `bicep_validate` on `workloads/<name>/main.bicep` (its design step must pass), and hand over
