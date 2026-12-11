@@ -227,3 +227,19 @@ def test_eval_designs_picks_the_checked_design() -> None:
     result = runner.invoke(main.app, ["eval", "designs", "--help"])
     assert result.exit_code == 0
     assert "design eval set" in result.output
+
+
+def test_eval_design_run_survives_a_model_error(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from opsagent_agent.design_eval import DesignCase  # noqa: PLC0415
+    from opsagent_cli import evals  # noqa: PLC0415
+
+    def rate_limited(*args: Any, **kwargs: Any) -> agent.ChangeOutcome:
+        del args, kwargs
+        raise RuntimeError("Error code: 429 - exceeded token rate limit")
+
+    monkeypatch.setattr(evals, "run_change", rate_limited)
+    run, ok = evals._design_run(tmp_path, DesignCase(id="c", request="r"))  # pyright: ignore[reportPrivateUsage]
+    assert not ok
+    assert "429" in run.answer

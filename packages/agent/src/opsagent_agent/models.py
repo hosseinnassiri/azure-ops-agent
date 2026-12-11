@@ -46,6 +46,7 @@ def chat_model(spec: str, settings: Settings) -> BaseChatModel:
             azure_deployment=spec.removeprefix(FOUNDRY_PREFIX),
             api_version=settings.foundry_api_version,
             azure_ad_token_provider=_token_provider(),
+            max_retries=settings.model_max_retries,
         )
     return init_chat_model(spec)
 
@@ -75,6 +76,7 @@ class FoundryEmbedder:
             azure_deployment=spec.removeprefix(FOUNDRY_PREFIX),
             api_version=settings.foundry_api_version,
             azure_ad_token_provider=_token_provider(),
+            max_retries=settings.model_max_retries,
         )
 
     def embed(self, text: str) -> list[float]:

@@ -76,7 +76,9 @@ def _judge_model(root: Path) -> Any:
 
 
 def _design_run(root: Path, case: Any) -> tuple[Any, bool]:
-    """One non-interactive design run with no PR; False when the run itself failed."""
+    """One non-interactive design run with no PR; False when the run itself failed (a setup
+    error, or a model error such as a 429 that outlasted the retries): the case is shown as
+    failed, not saved, and the next case runs."""
     from opsagent_agent.design_eval import DesignRun  # noqa: PLC0415
 
     start = time.monotonic()
@@ -88,10 +90,8 @@ def _design_run(root: Path, case: Any) -> tuple[Any, bool]:
             no_pr=True,
             design=True,
         )
-    except Exception as exc:
-        if not change_failed(exc):
-            raise
-        typer.secho(f"run failed: {exc}", fg=typer.colors.RED, err=True)
+    except Exception as exc:  # one case failing must not end the set
+        typer.secho(f"run failed: {type(exc).__name__}: {exc}", fg=typer.colors.RED, err=True)
         return DesignRun(
             answer=f"run failed: {exc}", minutes=(time.monotonic() - start) / 60
         ), False

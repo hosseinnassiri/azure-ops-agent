@@ -21,7 +21,10 @@ How to work:
   hourly price runs 730 hours a month, and design_check denies a monthly_cost below
   unit_price x 730. A consumption service that scales to zero costs what its free grant
   leaves: write that usage assumption in design.md's cost table (for example "under the
-  180,000 vCPU-seconds free grant") instead of a bare 0.
+  180,000 vCPU-seconds free grant") instead of a bare 0. A Container App or job with at
+  least one replica always on is not free: price the idle rate per vCPU-second and
+  GiB-second x replicas x 2,628,000 seconds a month. Scale to zero unless the request needs
+  a warm replica. Keep design.yaml and design.md in agreement (public or not, cost, SKU).
   `cloud_architect_design` can help you structure requirements, but you write the design.
 - Check what exists: `resource_graph_query` and `graph_query` for names in use, and read
   every workloads/*/landing-zone.bicepparam for the budgets already taken. The budgets of all
