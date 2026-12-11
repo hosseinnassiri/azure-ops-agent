@@ -184,10 +184,11 @@ Slice 2, build from the design:
   for now the change and its design update go in one `opsagent change` PR
 
 Slice 3, prove it:
-- [ ] Design eval set (`agent-config/evals/designs.yaml`): 6 requests (web app with API and
+- [x] Design eval set (`agent-config/evals/designs.yaml`): 6 requests (web app with API and
   database, event-driven ingestion, internal API, scheduled batch job, chat app on Foundry,
-  one over budget that must be scaled down or refused), scored by OPA, budget fit, WAF
-  coverage and an LLM judge
+  one over budget that must be scaled down or refused), scored by `opsagent eval designs`:
+  design policy, budget fit, WAF coverage, expected types, an LLM judge and time
+- [ ] First live run of the design evals on the PC (5 of 6 must pass)
 - [ ] Live end to end on a new workload from one plain-language request: design PR, vend,
   workload PR, dev, test, prd; then the nightly scan covers it like the pilot
 - [ ] After 7 days, compare the actual cost (Cost Management) with the design's estimate

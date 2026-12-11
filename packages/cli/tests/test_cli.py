@@ -211,3 +211,19 @@ def test_build_without_a_design_is_one_line(
     result = runner.invoke(main.app, ["build", "shop"])
     assert result.exit_code == 1
     assert "opsagent design" in result.output
+
+
+def test_eval_designs_picks_the_checked_design() -> None:
+    from opsagent_cli import evals  # noqa: PLC0415
+
+    out = agent.ChangeOutcome(run_id="r", answer="a")
+    assert evals.picked_run(out) == (None, None, None)
+    out.design_checks = {"workloads/shop/design/design.yaml": {"passed": True}}
+    out.design_files = {
+        "workloads/shop/design/design.yaml": "workload: shop",
+        "workloads/shop/design/design.md": "# shop",
+    }
+    assert evals.picked_run(out) == ({"passed": True}, "workload: shop", "# shop")
+    result = runner.invoke(main.app, ["eval", "designs", "--help"])
+    assert result.exit_code == 0
+    assert "design eval set" in result.output

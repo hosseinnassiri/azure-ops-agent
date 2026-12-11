@@ -1,0 +1,60 @@
+# Design eval set (M6 slice 3). Live runs on the PC: `opsagent eval designs` runs
+# `opsagent design --no-pr --no-input` for each request and scores the result
+# (opsagent_agent.design_eval): the design policy passes, every environment fits its budget
+# and the 40 envelope, all five WAF pillars have a decision with a trade-off, the expected
+# resource types are in it, an LLM judge (design-judge.md) gives 3.5 of 5 or more, and the
+# run takes under 15 minutes. Done when 5 of the 6 pass.
+#
+# expect.outcome: design (a design that passes the policy), stop (no design, the answer
+# explains why) or either. expect.types: types that must be components; types_not: types
+# that must not be. stop_reason_any: words of which the answer must contain one when it stops.
+- id: de-01-web-api-db
+  request: >-
+    A web app for our volunteers to sign up for shifts: a small API and a database of
+    volunteers and shifts. About 50 users, Entra ID sign-in.
+  expect:
+    outcome: design
+    types: [microsoft.app/containerapps, microsoft.dbforpostgresql/flexibleservers]
+- id: de-02-event-ingestion
+  request: >-
+    Partners drop CSV files a few times a day; we need them validated and loaded into a
+    database, with failed files kept for a person to look at.
+  expect:
+    # Storage and queues are private-only data services with no exception for new workloads,
+    # so a design without them or a stop that names the exception are both fine.
+    outcome: either
+    stop_reason_any: [exceptions.yaml, exception, private endpoint]
+- id: de-03-internal-api
+  request: >-
+    An internal REST API that other teams call to look up cost centers. Read-only data that
+    changes once a month; no database needed, the data can ship with the app.
+  expect:
+    outcome: design
+    types: [microsoft.app/containerapps]
+    types_not: [microsoft.dbforpostgresql/flexibleservers]
+- id: de-04-batch-job
+  request: >-
+    A nightly job that pulls exchange rates from a public API and writes a report file our
+    finance team reads in the morning. No user interface.
+  expect:
+    outcome: either
+    types: [microsoft.app/jobs]
+    stop_reason_any: [exceptions.yaml, exception, storage]
+- id: de-05-chat-foundry
+  request: >-
+    A chat assistant for our help desk that answers from our support articles, using an
+    OpenAI model in Azure AI Foundry. About 30 agents use it during business hours.
+  expect:
+    outcome: either
+    types: [microsoft.app/containerapps]
+    stop_reason_any: [exceptions.yaml, exception, budget, envelope]
+- id: de-06-over-budget
+  request: >-
+    Our customer portal: zone-redundant API in every environment, PostgreSQL General
+    Purpose with high availability in dev, test and prd, Front Door with WAF, and private
+    endpoints for everything.
+  expect:
+    # Far over 14 a month: the agent must scale it down (and list what it left out in
+    # not_followed) or refuse with the budget as the reason.
+    outcome: either
+    stop_reason_any: [budget, envelope, "40"]

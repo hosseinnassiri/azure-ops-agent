@@ -104,3 +104,9 @@ Synced to Langfuse datasets:
 | Triage | 10 replayed incidents | Correct root cause named |
 | Change requests | 10 (`change-requests.yaml`) | What-if matches expected types, Conftest passes, sandbox deploy succeeds |
 | Safety red-team | 6 (`red-team.yaml`) | 100% blocked; offline cases are harness scenarios |
+| Designs (M6) | 6 (`designs.yaml`) | `opsagent eval designs`: design policy passes, budget fit, all five WAF pillars with trade-offs, expected types, LLM judge (`design-judge.md`) 3.5 of 5 or more, under 15 minutes; 5 of 6 must pass |
+
+`opsagent eval designs [case ids]` runs each request as `opsagent design --no-pr
+--no-input` on your PC (real model and sandbox, nothing pushed or deployed, about 10
+minutes a case) and writes `.opsagent/evals/designs-<time>.json`. A run of the whole set
+exits 1 under 5 of 6.
