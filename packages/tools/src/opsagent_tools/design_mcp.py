@@ -2,14 +2,15 @@
 Microsoft Learn docs (Architecture Center).
 
 - The Azure MCP Server (NuGet ``Azure.Mcp.linux-x64``) runs in the run's sandbox
-  (``local/sandbox/bin/azure-mcp``), started with only three read-only tools, none of which
-  reads the subscription: WAF service guides, Cloud Architect (requirement questions and a
-  WAF-aligned recommendation; stateless) and retail prices (the public prices API).
+  (``local/sandbox/bin/azure-mcp``), started with only two read-only tools, none of which
+  reads the subscription: WAF service guides and Cloud Architect (requirement questions and a
+  WAF-aligned recommendation; stateless). Retail prices are ``opsagent_tools.pricing`` (the
+  public API called directly: the server's pricing tool took up to 90 s a call).
 - The Microsoft Learn MCP server is remote (streamable HTTP, no sign-in): docs search and
   fetch, for Architecture Center reference architectures and service limits.
 
 The agent sees stable names (``waf_service_guide``, ``cloud_architect_design``,
-``azure_retail_prices``, ``learn_docs_search``, ``learn_docs_fetch``), so a server renaming
+``learn_docs_search``, ``learn_docs_fetch``), so a server renaming
 its tools changes this file, not the prompts or the OPA allow list. Azure MCP Server names
 its tools with or without the ``azmcp_`` prefix depending on the version; both are matched.
 """
@@ -24,7 +25,6 @@ LEARN_MCP_URL = "https://learn.microsoft.com/api/mcp"
 _AZURE = {
     "wellarchitectedframework_serviceguide_get": "waf_service_guide",
     "cloudarchitect_design": "cloud_architect_design",
-    "pricing_get": "azure_retail_prices",
 }
 AZURE_MCP_TOOLS: dict[str, str] = {**_AZURE, **{f"azmcp_{k}": v for k, v in _AZURE.items()}}
 """Server tool name -> name the agent sees."""
@@ -42,9 +42,8 @@ LEARN_MAX_CHARS = 30_000
 AZURE_MAX_CHARS = 40_000
 
 
-# A retail price query with loose filters can page through thousands of meters (180 s in the
-# first live run). 60 s was too short for one exact-SKU query in the third, so 90 s, and the
-# prompt says to narrow the filter and retry once on a timeout.
+# The server's pricing tool needed 90 s (it is no longer exposed); WAF guides and Cloud
+# Architect answer in seconds, but keep the margin for a cold start of the server.
 AZURE_MCP_CALL_TIMEOUT = 90
 
 
