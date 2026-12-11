@@ -226,6 +226,18 @@ class ChangeOutcome:
     dry_run_body: str | None = None
     dispatched: list[str] = field(default_factory=list[str])
     teardown: list[str] = field(default_factory=list[str])
+    design_checks: dict[str, Any] = field(default_factory=dict[str, Any])
+    """Design runs: design.yaml path -> its latest passing design_check result."""
+    design_files: dict[str, str] = field(default_factory=dict[str, str])
+    """Design runs: workloads/<name>/design/* as the run left them (repo-relative path)."""
+
+
+def _design_files(worktree: Path) -> dict[str, str]:
+    return {
+        p.relative_to(worktree).as_posix(): p.read_text(encoding="utf-8")
+        for p in sorted(worktree.glob("workloads/*/design/*"))
+        if p.is_file() and p.suffix in {".yaml", ".md"}
+    }
 
 
 def run_change(
@@ -273,6 +285,9 @@ def run_change(
         outcome.opened = list(session.ctx.opened)
         outcome.dry_run_body = session.ctx.dry_run_body
         outcome.dispatched = list(session.ctx.dispatched)
+        if design:
+            outcome.design_checks = dict(session.ctx.design_checks)
+            outcome.design_files = _design_files(session.ctx.workspace.path)
     return outcome
 
 
@@ -327,6 +342,15 @@ def _reply(answer: str) -> str | None:
     return text or None
 
 
+def design_request(request: str, workload: str | None, *, no_input: bool) -> str:
+    text = request.strip()
+    if workload:
+        text = f"Workload name: {workload.strip().lower()}. {text}"
+    if no_input:
+        text += "\n\nThis run is not interactive: make assumptions instead of asking."
+    return text
+
+
 def design(  # noqa: PLR0917 - typer command options
     request: Annotated[str, typer.Argument(help="The workload you need, in plain words.")],
     workload: WorkloadOpt = None,
@@ -340,11 +364,7 @@ def design(  # noqa: PLR0917 - typer command options
     against the landing zone budgets, and opens a design pull request
     (workloads/<name>/design/). Merging it approves the design; nothing is deployed."""
     root = Path(os.getcwd())
-    text = request.strip()
-    if workload:
-        text = f"Workload name: {workload.strip().lower()}. {text}"
-    if no_input:
-        text += "\n\nThis run is not interactive: make assumptions instead of asking."
+    text = design_request(request, workload, no_input=no_input)
     try:
         out = run_change(
             root,

@@ -10,7 +10,7 @@ from typing import Annotated
 import httpx
 import typer
 
-from opsagent_cli import agent, build, e2e, feedback, graph
+from opsagent_cli import agent, build, e2e, evals, feedback, graph
 
 app = typer.Typer(help="Ops Agent command line.", no_args_is_help=True)
 app.add_typer(graph.app, name="graph")
@@ -23,6 +23,7 @@ app.command()(feedback.scan)
 app.command()(feedback.fix)
 app.add_typer(feedback.jobs_app, name="jobs")
 app.add_typer(e2e.app, name="e2e")
+app.add_typer(evals.app, name="eval")
 
 ApiUrl = Annotated[str, typer.Option(envvar="OPSAGENT_API_URL", help="Agent API base URL.")]
 
