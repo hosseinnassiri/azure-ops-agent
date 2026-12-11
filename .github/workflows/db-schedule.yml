@@ -1,0 +1,90 @@
+name: db-schedule
+
+# Stops dev databases at night and on weekends, and starts them on weekday mornings
+# (decided 2026-12-10: new workloads keep PostgreSQL in dev only, stopped at night, to fit the
+# 40 a month landing zone envelope). Acts only on PostgreSQL Flexible Servers tagged
+# autoStop=true in rg-<workload>-dev, as that environment's deploy identity (Contributor on
+# its resource group). A stopped server still pays for storage; Azure starts a server again
+# after 7 days stopped, and the next stop run stops it.
+#
+# Times are UTC: stop 01:00 Tue-Sat (20:00 Eastern on weekdays), start 12:00 Mon-Fri
+# (07:00 Eastern). About 280 running hours a month; designs price these servers with
+# `hours: 290`. deploy-rg-stack starts a stopped server before it deploys.
+
+on:
+  schedule:
+    - cron: '0 1 * * 2-6'   # stop
+    - cron: '0 12 * * 1-5'  # start
+  workflow_dispatch:
+    inputs:
+      action:
+        type: choice
+        options: [stop, start]
+        required: true
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: db-schedule
+  cancel-in-progress: false
+
+jobs:
+  detect:
+    if: vars.AZURE_SUBSCRIPTION_ID != ''
+    runs-on: ubuntu-latest
+    outputs:
+      workloads: ${{ steps.w.outputs.workloads }}
+      action: ${{ steps.w.outputs.action }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: w
+        env:
+          INPUT: ${{ inputs.action }}
+          CRON: ${{ github.event.schedule }}
+        run: |
+          case "$INPUT:$CRON" in
+            stop:*|":0 1 * * 2-6") action=stop ;;
+            start:*|":0 12 * * 1-5") action=start ;;
+            *) echo "unknown trigger '$INPUT' '$CRON'"; exit 1 ;;
+          esac
+          # Every vended workload with a dev environment.
+          list=$(for f in workloads/*/landing-zone.bicepparam; do
+            [[ -e "$f" ]] || continue
+            grep -qE "name: *'dev'" "$f" && basename "$(dirname "$f")"
+          done | jq -R . | jq -sc .)
+          echo "action=$action" | tee -a "$GITHUB_OUTPUT"
+          echo "workloads=$list" | tee -a "$GITHUB_OUTPUT"
+
+  dev:
+    needs: detect
+    if: needs.detect.outputs.workloads != '[]'
+    runs-on: ubuntu-latest
+    environment: ${{ matrix.workload }}-dev
+    strategy:
+      fail-fast: false
+      matrix:
+        workload: ${{ fromJSON(needs.detect.outputs.workloads) }}
+    steps:
+      - uses: azure/login@v3
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: ${{ needs.detect.outputs.action }} tagged PostgreSQL servers
+        env:
+          ACTION: ${{ needs.detect.outputs.action }}
+          RG: rg-${{ matrix.workload }}-dev
+        run: |
+          mapfile -t servers < <(az postgres flexible-server list --resource-group "$RG" \
+            --query "[?tags.autoStop=='true'].name" -o tsv)
+          if ((${#servers[@]} == 0)); then echo "no autoStop servers in $RG"; exit 0; fi
+          for s in "${servers[@]}"; do
+            state=$(az postgres flexible-server show -g "$RG" -n "$s" --query state -o tsv)
+            want=$([[ $ACTION == stop ]] && echo Stopped || echo Ready)
+            if [[ $state == "$want" ]]; then echo "$s already $state"; continue; fi
+            echo "$ACTION $s ($state)"
+            az postgres flexible-server "$ACTION" -g "$RG" -n "$s" --no-wait
+          done
+          echo "$ACTION: ${servers[*]} in $RG" >> "$GITHUB_STEP_SUMMARY"

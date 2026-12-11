@@ -223,6 +223,7 @@ class ChangeOutcome:
     run_id: str
     answer: str
     opened: list[str] = field(default_factory=list[str])
+    dry_run_body: str | None = None
     dispatched: list[str] = field(default_factory=list[str])
     teardown: list[str] = field(default_factory=list[str])
 
@@ -270,6 +271,7 @@ def run_change(
                 break
             text = follow_up(outcome.answer)
         outcome.opened = list(session.ctx.opened)
+        outcome.dry_run_body = session.ctx.dry_run_body
         outcome.dispatched = list(session.ctx.dispatched)
     return outcome
 
@@ -299,6 +301,9 @@ def change(
             fail(exc)
         raise
     typer.echo(out.answer)
+    if out.dry_run_body:
+        typer.secho("\n--- pull request (dry run, not opened) ---", fg=typer.colors.GREEN)
+        typer.echo(out.dry_run_body)
     for url in out.opened:
         typer.secho(f"pull request: {url}", fg=typer.colors.GREEN, err=True)
     for note in out.teardown:
@@ -357,6 +362,9 @@ def design(  # noqa: PLR0917 - typer command options
         raise
     if out.opened or no_input:
         typer.echo(out.answer)
+    if out.dry_run_body:
+        typer.secho("\n--- design pull request (dry run, not opened) ---", fg=typer.colors.GREEN)
+        typer.echo(out.dry_run_body)
     for url in out.opened:
         typer.secho(f"design pull request: {url}", fg=typer.colors.GREEN, err=True)
     typer.secho(f"run: {out.run_id}", fg=typer.colors.BRIGHT_BLACK, err=True)

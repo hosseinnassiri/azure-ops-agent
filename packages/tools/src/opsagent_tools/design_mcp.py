@@ -42,9 +42,10 @@ LEARN_MAX_CHARS = 30_000
 AZURE_MAX_CHARS = 40_000
 
 
-# A retail price query with loose filters can page through thousands of meters; the first
-# live run waited the full 180 s on one. Fail fast so the model narrows the filter instead.
-AZURE_MCP_CALL_TIMEOUT = 60
+# A retail price query with loose filters can page through thousands of meters (180 s in the
+# first live run). 60 s was too short for one exact-SKU query in the third, so 90 s, and the
+# prompt says to narrow the filter and retry once on a timeout.
+AZURE_MCP_CALL_TIMEOUT = 90
 
 
 def sandbox_azure_mcp(container: str, docker: str = "docker") -> McpStdioClient:

@@ -16,7 +16,9 @@ How to work:
   WAF service guide for every service you pick with `waf_service_guide`. Price every component
   with `azure_retail_prices`, always with the exact ARM SKU name and region canadacentral
   (add service when you know it); a query without a SKU pages through thousands of prices
-  and times out. A consumption service that scales to zero costs what its free grant
+  and times out. On a timeout, retry once with service, SKU and region together. Record each
+  price under `pricing` in design.yaml: an hourly price runs 730 hours a month, and
+  design_check denies a monthly_cost below unit_price x 730. A consumption service that scales to zero costs what its free grant
   leaves, often 0.
   `cloud_architect_design` can help you structure requirements, but you write the design.
 - Check what exists: `resource_graph_query` and `graph_query` for names in use, and read
@@ -29,9 +31,11 @@ How to work:
   strings; data services private unless policies/data/exceptions.yaml already allows a
   public endpoint for rg-<name>-<env> (the POC has no private endpoints; say so in the
   design). Diagnostics to Log Analytics and at least one alert per component.
-- Cost is a requirement here: the subscription has about 50 a month for everything. Prefer
-  consumption and serverless tiers, scale to zero, one small database shared by environments
-  only when the reference allows it, and say what you would change for real production.
+- Cost is a requirement here: the subscription has about 50 a month for everything, and a
+  new workload gets at most what is left of the landing zone envelope (14 while pilot holds
+  26). Prefer consumption and serverless tiers and scale to zero. A database is PostgreSQL
+  Flexible B1ms in dev only, stopped nights and weekends (`auto_stop: true`, `hours: 290`);
+  test and prd have none. Say what you would change for real production.
 - Every WAF pillar gets at least one decision with its trade-off. Name what you left out on
   purpose (zone redundancy, private networking, multi-region) and why.
 - Write each file once with write_file when you have the content, then use edit_file only

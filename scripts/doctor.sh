@@ -69,7 +69,8 @@ if docker info >/dev/null 2>&1; then
     if ((running > 0)) && policies=$(curl -fsS --max-time 5 http://127.0.0.1:8181/v1/policies 2>/dev/null); then
       stale=()
       while IFS= read -r f; do
-        loaded=$(jq -r --arg id "/policies/${f#policies/}" '.result[] | select(.id == $id) | .raw' <<<"$policies" | tr -d '\r')
+        # Ids are the paths OPA was given, with or without the leading slash by version.
+        loaded=$(jq -r --arg id "policies/${f#policies/}" '.result[] | select(.id == $id or .id == "/" + $id) | .raw' <<<"$policies" | tr -d '\r')
         [[ "$loaded" == "$(tr -d '\r' <"$f")" ]] || stale+=("${f#policies/rego/}")
       done < <(find policies/rego -name '*.rego' ! -name '*_test.rego' | sort)
       if ((${#stale[@]})); then

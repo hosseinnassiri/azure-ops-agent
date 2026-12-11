@@ -156,6 +156,7 @@ def make_design_tools(execute: Exec, ctx: ChangeContext) -> list[BaseTool]:
         )
         if ctx.dry_run:
             ctx.opened.append("(dry run)")
+            ctx.dry_run_body = f"# {title}\n\n{body}"
             return json.dumps({"dry_run": True, "title": title, "paths": actual, "body": body})
         try:
             ws.gh(

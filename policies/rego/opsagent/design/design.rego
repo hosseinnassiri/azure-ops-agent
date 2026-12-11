@@ -236,6 +236,73 @@ deny contains msg if {
 	msg := sprintf("%s estimate %v a month is over its budget of %v", [e.name, est, e.budget])
 }
 
+# The estimate must follow from the retail price the architect looked up (pricing.<env>):
+# unit "hour" (monthly = unit_price x hours, 730 unless the component runs fewer, x quantity),
+# "month" (unit_price x quantity) or "consumption" (pay per use or a free grant: the estimate is
+# the architect's, shown on the PR). The first live run put a 0.0185 an hour database at 0.5 a
+# month; this catches that kind of slip.
+pricing_units := {"hour", "month", "consumption"}
+
+price(c, e) := object.get(object.get(c, "pricing", {}), e, null)
+
+deny contains msg if {
+	some c in components
+	some e in comp_envs(c)
+	p := price(c, e)
+	not valid_price(p)
+	msg := sprintf("component '%s' needs pricing.%s: {unit_price: <retail>, unit: hour|month|consumption} from azure_retail_prices", [c.name, e])
+}
+
+valid_price(p) if {
+	is_object(p)
+	p.unit in pricing_units
+	is_number(p.unit_price)
+	p.unit_price >= 0
+}
+
+expected_cost(p) := (p.unit_price * object.get(p, "hours", 730)) * object.get(p, "quantity", 1) if p.unit == "hour"
+
+expected_cost(p) := p.unit_price * object.get(p, "quantity", 1) if p.unit == "month"
+
+deny contains msg if {
+	some c in components
+	some e in comp_envs(c)
+	p := price(c, e)
+	valid_price(p)
+	want := expected_cost(p)
+	v := cost(c, e)
+	is_number(v)
+	v < want * 0.9
+	msg := sprintf(
+		"component '%s' %s monthly_cost %v is below its retail price: %v a %s gives %v a month",
+		[c.name, e, v, p.unit_price, p.unit, round(want * 100) / 100],
+	)
+}
+
+# Fewer than 730 hours a month only for a server that db-schedule really stops: PostgreSQL
+# Flexible Server, in dev, with auto_stop (the build tags it autoStop=true). Decided
+# 2026-12-10: new workloads keep PostgreSQL in dev only, stopped at night.
+stoppable_types := {"microsoft.dbforpostgresql/flexibleservers"}
+
+deny contains msg if {
+	some c in components
+	some e in comp_envs(c)
+	p := price(c, e)
+	valid_price(p)
+	object.get(p, "hours", 730) < 730
+	not stopped_by_schedule(c, e)
+	msg := sprintf(
+		"component '%s' %s is priced for %v hours, but only a PostgreSQL server in dev with auto_stop: true is stopped (db-schedule)",
+		[c.name, e, p.hours],
+	)
+}
+
+stopped_by_schedule(c, e) if {
+	ctype(c) in stoppable_types
+	e == "dev"
+	object.get(c, "auto_stop", false) == true
+}
+
 # ---------- Security and operations ----------
 
 private_only := {lower(t) | some t in cfg.private_only_types}

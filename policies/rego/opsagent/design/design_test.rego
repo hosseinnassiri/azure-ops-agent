@@ -31,6 +31,11 @@ good := {
 			"alerts": ["HTTP 5xx above 5 in 5 minutes"],
 			"depends_on": ["kv"],
 			"monthly_cost": {"dev": 0, "test": 0, "prd": 0.5},
+			"pricing": {
+				"dev": {"unit_price": 0, "unit": "consumption"},
+				"test": {"unit_price": 0, "unit": "consumption"},
+				"prd": {"unit_price": 0.000024, "unit": "consumption"},
+			},
 		},
 		{
 			"name": "kv",
@@ -42,6 +47,11 @@ good := {
 			"diagnostics": true,
 			"alerts": ["availability below 99.9%"],
 			"monthly_cost": {"dev": 0.1, "test": 0.1, "prd": 0.1},
+			"pricing": {
+				"dev": {"unit_price": 0.1, "unit": "month"},
+				"test": {"unit_price": 0.1, "unit": "month"},
+				"prd": {"unit_price": 0.1, "unit": "month"},
+			},
 		},
 	],
 	"app_roles": ["Key Vault Secrets User"],
@@ -213,6 +223,8 @@ test_component_in_some_environments_only if {
 		"environments": ["dev"], "sku": {"dev": "Standard_B1ms"}, "auth": "entra",
 		"public": true, "diagnostics": true, "alerts": ["cpu above 80%"],
 		"monthly_cost": {"dev": 2, "prd": 99},
+		"pricing": {"dev": {"unit_price": 0.0185, "unit": "hour", "hours": 100}},
+		"auto_stop": true,
 	}
 	d := json.patch(good, [{"op": "add", "path": "/components/-", "value": db}])
 	count(denies(d)) == 0
@@ -225,4 +237,36 @@ test_component_environment_must_exist if {
 	d := json.patch(good, [{"op": "add", "path": "/components/0/environments", "value": ["qa"]}])
 	some msg in denies(d)
 	contains(msg, "lists environment 'qa'")
+}
+
+test_pricing_required if {
+	d := json.remove(good, ["components/0/pricing/test"])
+	some msg in denies(d)
+	contains(msg, "needs pricing.test")
+}
+
+test_hourly_price_must_reach_the_estimate if {
+	db := {
+		"name": "db", "type": "microsoft.dbforpostgresql/flexibleservers",
+		"module": "br/public:avm/res/db-for-postgre-sql/flexible-server",
+		"environments": ["dev"], "sku": {"dev": "Standard_B1ms"}, "auth": "entra",
+		"public": true, "diagnostics": true, "alerts": ["cpu above 80%"],
+		"monthly_cost": {"dev": 0.5},
+		"pricing": {"dev": {"unit_price": 0.0185, "unit": "hour"}},
+	}
+	d := json.patch(good, [{"op": "add", "path": "/components/-", "value": db}])
+	some msg in denies(d)
+	msg == "component 'db' dev monthly_cost 0.5 is below its retail price: 0.0185 a hour gives 13.51 a month"
+}
+
+test_monthly_price_times_quantity if {
+	d := json.patch(good, [{"op": "replace", "path": "/components/1/pricing/dev", "value": {"unit_price": 0.1, "unit": "month", "quantity": 5}}])
+	some msg in denies(d)
+	contains(msg, "'kv' dev monthly_cost 0.1 is below")
+}
+
+test_fewer_hours_need_the_dev_stop_schedule if {
+	d := json.patch(good, [{"op": "replace", "path": "/components/1/pricing/dev", "value": {"unit_price": 0.1, "unit": "hour", "hours": 1}}])
+	some msg in denies(d)
+	contains(msg, "'kv' dev is priced for 1 hours, but only a PostgreSQL server in dev")
 }
