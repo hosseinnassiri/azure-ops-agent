@@ -105,7 +105,10 @@ def build_request(name: str, step: BuildStep) -> str:
     return (
         f"{common}\n\nStep 2 of 2, the workload. First ask estate_analyst (Resource Graph) "
         f"whether the resource group rg-{name}-<env> exists for every environment in the "
-        "design; if one is missing, stop and say that the landing zone pull request must merge and "
+        "design (resource groups are in the resourcecontainers table, not resources: "
+        "resourcecontainers | where type =~ 'microsoft.resources/subscriptions/resourcegroups'"
+        f" and name startswith 'rg-{name}-'); if one is missing, stop and say that the "
+        "landing zone pull request must merge and "
         "deploy-vending must run first. Then delegate to bicep_author: write "
         f"workloads/{name}/main.bicep and one <env>.bicepparam per design environment, one "
         "AVM module per component with the design's SKU in each environment, the tag "
