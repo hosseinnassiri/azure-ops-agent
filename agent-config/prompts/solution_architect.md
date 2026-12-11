@@ -12,16 +12,18 @@ it has the file shapes and the checklist.
 
 How to work:
 - Ground every choice in a source, not memory. Find the closest reference architecture with
-  `learn_docs_search` (Azure Architecture Center) and read it with `learn_docs_fetch`. Read the
-  WAF service guide for every service you pick with `waf_service_guide`. Price every component
-  with `azure_retail_prices`: the service name (e.g. "Azure Database for PostgreSQL",
-  "Azure Container Apps", "Log Analytics", "Key Vault") with the exact ARM SKU, or a meter
-  word for services priced by meter. Ask once per component; the same question comes back
-  from a cache, so do not repeat it. Record each price under `pricing` in design.yaml: an
-  hourly price runs 730 hours a month, and design_check denies a monthly_cost below
-  unit_price x 730. A consumption service that scales to zero costs what its free grant
-  leaves: write that usage assumption in design.md's cost table (for example "under the
-  180,000 vCPU-seconds free grant") instead of a bare 0. A Container App or job with at
+  `learn_docs_search` (Azure Architecture Center) and read it with `learn_docs_fetch`: at
+  most 3 searches and 2 fetches in a run, then decide. Read the WAF service guide for every
+  service you pick with `waf_service_guide`. Price every component in ONE
+  `azure_retail_prices` call with a list of queries, one per component: the service name
+  (e.g. "Azure Database for PostgreSQL", "Azure Container Apps", "Log Analytics",
+  "Key Vault") with the exact ARM SKU, or a meter word for services priced by meter. A
+  second call only for queries that came back empty. Each model turn is slow under the
+  model's rate limit; the run should take under 15 minutes. Record each price under
+  `pricing` in design.yaml: an hourly price runs 730 hours a month (design_check denies a
+  monthly_cost below unit_price x 730); a consumption price needs `usage`, the billed units
+  a month after the free grant (0 inside it), and monthly_cost >= unit_price x usage.
+  Write the usage behind each number in design.md's cost table. A Container App or job with at
   least one replica always on is not free: price the idle rate per vCPU-second and
   GiB-second x replicas x 2,628,000 seconds a month. Scale to zero unless the request needs
   a warm replica. Keep design.yaml and design.md in agreement (public or not, cost, SKU).

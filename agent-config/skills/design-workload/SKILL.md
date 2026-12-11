@@ -50,8 +50,10 @@ Merging the design PR is the sign-off. Nothing is deployed until then.
    (`environments: [dev]`), with `auto_stop: true` and `hours: 290`: db-schedule stops it
    nights and weekends (decided 2026-12-10). test and prd have no database; say what the
    app does there (for example in-memory or read-only) and list it under not_followed. Consumption tiers that scale to zero cost
-   what is left after the free grant; use 0 and write the usage it assumes in design.md
-   (requests, vCPU-seconds, GB a day). One `azure_retail_prices` call per component. Budgets: dev 3, test 2, prd 2 by
+   what is left after the free grant: `pricing.<env>.usage` is the billed units a month after
+   the grant (0 when it stays inside it) and design_check checks monthly_cost >= unit_price
+   x usage; write the usage behind it in design.md (requests, vCPU-seconds, GB a day). Price
+   every component in one `azure_retail_prices` call (a list of queries). Budgets: dev 3, test 2, prd 2 by
    default, raised only as far as the estimate needs plus about 30% headroom, each at most 25,
    and every landing zone together within 40 (read `workloads/*/landing-zone.bicepparam`).
    A component may run in fewer environments (`environments: [dev]`), as pilot's database
@@ -98,9 +100,9 @@ components:
     no_alerts_reason: Daily cap; ingestion is watched by the subscription budget
     monthly_cost: {dev: 0, test: 0, prd: 0.5}
     pricing:                       # the retail price behind each monthly_cost
-      dev: {unit_price: 2.99, unit: consumption}   # per GB after the free 5 GB
-      test: {unit_price: 2.99, unit: consumption}
-      prd: {unit_price: 2.99, unit: consumption}
+      dev: {unit_price: 2.99, unit: consumption, usage: 0}      # per GB; within the free 5 GB
+      test: {unit_price: 2.99, unit: consumption, usage: 0}
+      prd: {unit_price: 2.99, unit: consumption, usage: 0.15}  # GB billed after the free 5 GB
   - name: api
     type: microsoft.app/containerapps
     module: br/public:avm/res/app/container-app
@@ -113,9 +115,9 @@ components:
     depends_on: [log, db]
     monthly_cost: {dev: 0, test: 0, prd: 1.5}
     pricing:
-      dev: {unit_price: 0.000024, unit: consumption}   # per vCPU-second after the free grant
-      test: {unit_price: 0.000024, unit: consumption}
-      prd: {unit_price: 0.000024, unit: consumption}
+      dev: {unit_price: 0.000024, unit: consumption, usage: 0}      # vCPU-seconds billed after the free 180,000
+      test: {unit_price: 0.000024, unit: consumption, usage: 0}
+      prd: {unit_price: 0.000024, unit: consumption, usage: 60000}  # 0.5 vCPU, 1 replica warm in business hours
   - name: db
     type: microsoft.dbforpostgresql/flexibleservers
     module: br/public:avm/res/db-for-postgre-sql/flexible-server
@@ -158,7 +160,8 @@ open_questions:                    # shown as warnings on the PR
 region not allowed, a reference that is not on learn.microsoft.com, a missing WAF pillar,
 budgets over the limits (also across all landing zones), an estimate over an environment's
 budget, a missing SKU, cost or `pricing` for an environment, a `monthly_cost` below its
-retail price (`hour`: unit_price x 730, or x `hours` when it runs fewer; `month`: unit_price x
+retail price (`consumption`: unit_price x `usage`, the billed units a month after the free grant;
+`hour`: unit_price x 730, or x `hours` when it runs fewer; `month`: unit_price x
 `quantity`; `consumption` is not recomputed), a resource type the cost guard denies, a
 module that is not AVM (unless `exceptions.yaml` allows that raw type), keys auth, a data
 service without Entra or managed identity, a public data service without an exception for

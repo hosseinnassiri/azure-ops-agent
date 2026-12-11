@@ -13,7 +13,7 @@ You get the user's request, design.yaml and design.md. Score each criterion from
   big was added that it did not ask for.
 - waf: the Well-Architected decisions are specific to this workload and each names a real
   trade-off; generic text scores low.
-- cost: each monthly cost follows from the retail unit price recorded under `pricing` and
+- cost: each monthly cost follows from the retail unit price and usage recorded under `pricing` and
   the usage the design states (hours, replicas, GB, requests), with the arithmetic right; a
   policy has already checked the unit prices against the Azure price list, so judge the
   usage assumptions and the arithmetic, not your memory of prices. 0 for a consumption

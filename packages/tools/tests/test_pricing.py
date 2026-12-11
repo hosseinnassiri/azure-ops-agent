@@ -37,8 +37,12 @@ def test_prices_are_compact_and_cached():
         return {"Items": [ITEM] * 30, "NextPageLink": None}
 
     tool = make_pricing_tool(get)
-    args = {"service_name": "Azure Database for PostgreSQL", "sku_name": "Standard_B1ms"}
-    out = json.loads(tool.invoke(args))
+    q = {"service_name": "Azure Database for PostgreSQL", "sku_name": "Standard_B1ms"}
+    args = {"queries": [q, {"service_name": "Key Vault"}]}
+    both = json.loads(tool.invoke(args))
+    assert len(both) == 2
+    assert len(calls) == 2
+    out = both[0]
     assert out["count"] == 30
     assert out["truncated"] is True
     assert len(out["prices"]) == 25
@@ -51,8 +55,8 @@ def test_prices_are_compact_and_cached():
         "unit": "1 Hour",
         "tier_min": 0.0,
     }
-    tool.invoke(args)
-    assert len(calls) == 1
+    tool.invoke({"queries": [q]})
+    assert len(calls) == 2
     assert calls[0][0] == PRICES_URL
     assert calls[0][1]["currencyCode"] == "USD"
 
@@ -61,8 +65,11 @@ def test_errors_and_empty_answers_reach_the_model():
     def down(url: str, params: Mapping[str, str]) -> Mapping[str, Any]:
         raise httpx.ConnectTimeout("timed out", request=httpx.Request("GET", url))
 
-    out = json.loads(make_pricing_tool(down).invoke({"service_name": "Key Vault"}))
-    assert "retail prices API" in out["error"]
+    out = json.loads(make_pricing_tool(down).invoke({"queries": [{"service_name": "Key Vault"}]}))
+    assert "retail prices API" in out[0]["error"]
 
     empty = make_pricing_tool(lambda url, params: {"Items": []})
-    assert "check service_name" in json.loads(empty.invoke({"service_name": "Nope"}))["hint"]
+    out = json.loads(empty.invoke({"queries": [{"service_name": "Nope"}]}))
+    assert "check service_name" in out[0]["hint"]
+    many = json.loads(empty.invoke({"queries": [{"service_name": "x"}] * 13}))
+    assert "at most 12" in many["error"]
