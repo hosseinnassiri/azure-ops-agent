@@ -55,7 +55,15 @@ Copy the structure of `workloads/pilot/main.bicep`, which is held to its own des
 - `diagnostics: true`: `diagnosticSettings: [{ workspaceResourceId: <log>.outputs.resourceId }]`
   where the module has it (a Container Apps environment uses `appLogsConfiguration`).
 - `alerts`: one `br/public:avm/res/insights/metric-alert` per entry, off in the sandbox,
-  no action group (the agent polls fired alerts), as pilot's `apiErrors`.
+  no action group (the agent polls fired alerts), as pilot's `apiErrors`. Because alerts are
+  off in the sandbox, a wrong `metricName` only fails in dev: use the "Name in REST API"
+  from Learn's "Supported metrics for <type>" page, never the portal display name. Known
+  good: Container Apps `Requests` (dimension `statusCodeCategory`), `RestartCount`,
+  `Replicas`, `CpuPercentage`, `MemoryPercentage`; PostgreSQL flexible `cpu_percent`,
+  `memory_percent`, `storage_percent`, `is_db_alive`. Some types have no metric for a
+  wished-for signal (Log Analytics daily cap use, Container Apps environment failures):
+  leave the alert out and say so in the pull request; the design's `no_alerts_reason`
+  covers that component.
 - A Container App with no app code yet runs the placeholder image
   `mcr.microsoft.com/k8se/quickstart:latest` on port 80 (a parameter, so a later change
   sets the real image). Output `healthUrl` (`https://<fqdn>/`) for the post-deploy smoke
