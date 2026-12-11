@@ -1,0 +1,134 @@
+# Back-filled design (M6 slice 2): written from main.bicep as it runs on 2026-12-11, so the
+# pilot is held to a design like every new workload. CI checks that the Bicep conforms to it
+# (opsagent.conformance); a change that departs from it updates this file in the same PR.
+schema_version: 1
+workload: pilot
+title: Reference workload, an internal HTTP API
+request: >-
+  A small but realistic app-team workload for the POC: an internal HTTP API with a database
+  and a key vault, deployed through dev, test and prd, that the agent can learn, watch for
+  drift and change.
+location: canadacentral
+reference_architecture:
+  name: Deploy microservices with Azure Container Apps
+  url: https://learn.microsoft.com/azure/architecture/example-scenario/serverless/microservices-with-container-apps
+  departures:
+    - One API container instead of several microservices
+    - No VNet, private endpoints or Front Door (POC credit); public endpoints with Entra ID auth
+    - PostgreSQL in dev only
+requirements:
+  users: The POC team, internal only
+  availability_target: 99.0        # percent; prd is a rehearsal stage, not production
+  rto_hours: 24
+  rpo_hours: 24
+  data_classification: internal
+  load: a few requests a minute (smoke tests and the e2e scenarios)
+assumptions:
+  - prd is a rehearsal stage on the Visual Studio subscription, not a production workload
+  - Scale to zero is acceptable everywhere (cold start of a few seconds)
+environments:
+  - {name: dev, budget: 20}        # the database runs here, full time (~17.6 a month)
+  - {name: test, budget: 3}
+  - {name: prd, budget: 3}
+app_roles: [Key Vault Secrets User]
+components:
+  - name: log
+    type: microsoft.operationalinsights/workspaces
+    module: br/public:avm/res/operational-insights/workspace
+    purpose: Logs of the Container Apps environment and Key Vault diagnostics
+    sku: {dev: PerGB2018, test: PerGB2018, prd: PerGB2018}
+    auth: entra
+    public: false
+    diagnostics: false
+    no_diagnostics_reason: It is the workspace the other components send their logs to
+    no_alerts_reason: 0.05 GB daily cap; ingestion is watched by the landing zone budget
+    monthly_cost: {dev: 0, test: 0, prd: 0}
+    pricing:
+      dev: {unit_price: 2.99, unit: consumption}   # per GB after the free 5 GB; capped at 0.05 GB a day
+      test: {unit_price: 2.99, unit: consumption}
+      prd: {unit_price: 2.99, unit: consumption}
+  - name: kv
+    type: microsoft.keyvault/vaults
+    module: br/public:avm/res/key-vault/vault
+    purpose: App secrets, read by the app identity (Key Vault Secrets User, granted by vending)
+    sku: {dev: standard, test: standard, prd: standard}
+    auth: entra                    # RBAC authorization
+    public: true                   # exceptions.yaml public_endpoints (POC, no private endpoints)
+    diagnostics: true
+    no_alerts_reason: The API's /readyz reads it, so a Key Vault outage shows in the API 5xx alert
+    depends_on: [log]
+    monthly_cost: {dev: 0.1, test: 0.1, prd: 0.1}
+    pricing:
+      dev: {unit_price: 0.03, unit: consumption}   # per 10,000 operations
+      test: {unit_price: 0.03, unit: consumption}
+      prd: {unit_price: 0.03, unit: consumption}
+  - name: cae
+    type: microsoft.app/managedenvironments
+    module: br/public:avm/res/app/managed-environment
+    purpose: Container Apps environment (Consumption workload profile)
+    sku: {dev: Consumption, test: Consumption, prd: Consumption}
+    auth: none                     # hosts the app; no data or management endpoint of its own
+    public: true
+    diagnostics: true              # app logs to log
+    no_alerts_reason: The API's 5xx alert covers the environment
+    depends_on: [log]
+    monthly_cost: {dev: 0, test: 0, prd: 0}
+    pricing:
+      dev: {unit_price: 0, unit: month}
+      test: {unit_price: 0, unit: month}
+      prd: {unit_price: 0, unit: month}
+  - name: api
+    type: microsoft.app/containerapps
+    module: br/public:avm/res/app/container-app
+    purpose: The pilot API (workloads/pilot/app), HTTPS ingress, /healthz and /readyz
+    sku: {dev: "consumption 0.25 vCPU, 0-3 replicas", test: "consumption 0.25 vCPU, 0-3 replicas", prd: "consumption 0.25 vCPU, 0-3 replicas"}
+    auth: managed-identity         # id-pilot-<env> to Key Vault and PostgreSQL; no secrets
+    public: true
+    diagnostics: true              # console and system logs through cae
+    alerts: ["HTTP 5xx above the threshold in 5 minutes (alert-pilot-<env>-api-5xx)"]
+    depends_on: [cae, kv, db]
+    monthly_cost: {dev: 0, test: 0, prd: 0}
+    pricing:
+      dev: {unit_price: 0.000024, unit: consumption}   # per vCPU-second after the free grant
+      test: {unit_price: 0.000024, unit: consumption}
+      prd: {unit_price: 0.000024, unit: consumption}
+  - name: db
+    type: microsoft.dbforpostgresql/flexibleservers
+    module: br/public:avm/res/db-for-postgre-sql/flexible-server
+    purpose: The API's database (PostgreSQL 16, database app)
+    environments: [dev]            # databaseEnabled = false in test and prd
+    sku: {dev: Standard_B1ms}
+    auth: entra                    # Entra ID only, the app identity is the admin
+    public: true                   # firewall open only to the app's outbound IPs (exception)
+    diagnostics: false
+    no_diagnostics_reason: Not wired yet; the e2e alert scenario reads /readyz instead
+    no_alerts_reason: A database outage shows in the API 5xx alert (/readyz)
+    monthly_cost: {dev: 17.6}      # 0.0185 an hour x 730 = 13.5, plus 32 GB storage 4.1
+    pricing:
+      dev: {unit_price: 0.0185, unit: hour}
+waf:
+  reliability:
+    - decision: Single region, no zone redundancy, PostgreSQL without HA, 7-day backups
+      tradeoff: An outage of the region or zone takes the API down; fine for a POC
+  security:
+    - decision: Managed identity from the app to Key Vault and PostgreSQL, Entra ID auth only, no secrets
+      tradeoff: Operators need Entra accounts to reach the data
+    - decision: Public endpoints by exception, the database firewall open only to the app's outbound IPs
+      tradeoff: Consumption egress IPs can change; the 5xx alert catches it and a redeploy fixes it
+  cost_optimization:
+    - decision: Scale to zero, the database in dev only, a 0.05 GB daily log cap
+      tradeoff: Cold starts, and test and prd have no database (/readyz is not ready there)
+  operational_excellence:
+    - decision: Bicep with AVM, one Deployment Stack per environment, deployed through PRs with what-if and a post-deploy smoke test
+      tradeoff: Portal changes are drift; the nightly scan files them and fix runs revert them
+  performance_efficiency:
+    - decision: HTTP autoscale from 0 to 3 replicas of 0.25 vCPU
+      tradeoff: Bursts above 3 replicas queue
+not_followed:
+  - recommendation: Private endpoints and a VNet for Key Vault and PostgreSQL
+    reason: POC credit (no NAT Gateway or private endpoints); exception in exceptions.yaml until 2027-03-31
+  - recommendation: A database in test and prd, zone-redundant in prd
+    reason: POC envelope of 40 a month
+  - recommendation: Diagnostic settings on PostgreSQL
+    reason: Not wired yet; a candidate change for the agent
+open_questions: []

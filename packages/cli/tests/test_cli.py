@@ -162,3 +162,52 @@ def test_event_router_debounces_changes_and_requests_alert_triage(tmp_path: Path
     router.flush(t0 + timedelta(minutes=4))
     assert sched.requested[-1] == ("drift-check", ("--target", "pilot/dev"))
     assert any("ignored" in line for line in lines)
+
+
+def test_build_steps_follow_what_is_on_main() -> None:
+    from opsagent_cli.build import BuildStep, build_request, build_step  # noqa: PLC0415
+
+    have: set[str] = set()
+
+    def exists(path: str) -> bool:
+        return path in have
+
+    with pytest.raises(agent.SetupError, match="design the workload first"):
+        build_step("shop", exists)
+    with pytest.raises(agent.SetupError, match="2 to 8"):
+        build_step("Shop-API", exists)
+    have.add("workloads/shop/design/design.yaml")
+    assert build_step("shop", exists) is BuildStep.LANDING_ZONE
+    have.add("workloads/shop/landing-zone.bicepparam")
+    assert build_step("shop", exists) is BuildStep.WORKLOAD
+    have.add("workloads/shop/main.bicep")
+    assert build_step("shop", exists) is BuildStep.BUILT
+
+    lz = build_request("shop", BuildStep.LANDING_ZONE)
+    assert "lz_vendor" in lz
+    assert "Do not write main.bicep" in lz
+    wl = build_request("shop", BuildStep.WORKLOAD)
+    assert "rg-shop-<env>" in wl
+    assert "autoStop" in wl
+    assert "build-from-design" in wl
+
+
+def test_build_without_a_design_is_one_line(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from opsagent_cli import build  # noqa: PLC0415
+
+    monkeypatch.chdir(tmp_path)
+
+    class NothingOnMain:
+        def __init__(self, root: Path, base: str) -> None:
+            del root, base
+
+        def __call__(self, path: str) -> bool:
+            del path
+            return False
+
+    monkeypatch.setattr(build, "PathCheck", NothingOnMain)
+    result = runner.invoke(main.app, ["build", "shop"])
+    assert result.exit_code == 1
+    assert "opsagent design" in result.output

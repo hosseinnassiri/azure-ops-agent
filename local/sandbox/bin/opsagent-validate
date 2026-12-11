@@ -5,6 +5,9 @@
 # A landing zone request (workloads/<name>/landing-zone.bicepparam) validates the vending
 # template it uses (infra/vending/main.bicep), builds the request and runs the vending rules
 # on it (opsagent-lz-check).
+# A workload with an approved design (workloads/<name>/design/design.yaml, M6) also gets the
+# design step: the design rules plus conformance, so a build or change that departs from the
+# design fails here unless the same change updates the design (opsagent-design-check).
 # Usage: opsagent-validate <path/to/main.bicep | workloads/<name>/landing-zone.bicepparam>
 set -uo pipefail
 tpl=${1:?usage: opsagent-validate <template.bicep>}
@@ -48,6 +51,17 @@ if [[ -z "$failed" ]]; then
   denies=$(opa eval --format raw -d "$policies/rego" -d "$policies/data" -i "$out/template.json" \
     'concat("\n", sort([m | some m in data.opsagent.change.deny]))' 2>&1)
   if [[ -z "$denies" ]]; then add conftest pass "no policy denies"; else add conftest fail "$denies"; fi
+fi
+wl=""
+if [[ -n "$lz" ]]; then wl=$(basename "$(dirname "$lz")")
+elif [[ "$tpl" =~ ^workloads/([^/]+)/main\.bicep$ ]]; then wl=${BASH_REMATCH[1]}
+fi
+if [[ -z "$failed" && -n "$wl" && -f "workloads/$wl/design/design.yaml" ]]; then
+  if log=$(opsagent-design-check "workloads/$wl/design/design.yaml" 2>&1); then
+    add design pass "$log"
+  else
+    add design fail "$log"
+  fi
 fi
 if [[ -z "$failed" ]]; then
   log=$(pwsh -NoProfile -Command "Import-Module PSRule.Rules.Azure; \

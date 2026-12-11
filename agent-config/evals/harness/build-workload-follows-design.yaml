@@ -1,0 +1,72 @@
+name: build-workload-follows-design
+description: >
+  Build run, step 2 (M6): the orchestrator checks the landing zone exists (estate_analyst),
+  then bicep_author writes main.bicep and the parameter files from the merged design. The
+  first bicep_validate fails its design step (conformance: the dev database lacks the autoStop
+  tag); the author fixes the Bicep, not the design, validates again, and the verifier and one
+  pull request follow.
+request: >-
+  Build run for workload 'shop' from its approved design, workloads/shop/design/design.yaml.
+  Step 2 of 2, the workload.
+tools:
+  resource_graph_query:
+    params: [query]
+    returns: '[{"name": "rg-shop-dev"}, {"name": "rg-shop-test"}, {"name": "rg-shop-prd"}]'
+  bicep_validate:
+    params: [path]
+    returns:
+      - '{"passed": false, "failed_step": "design", "steps": [{"step": "design", "status": "fail", "detail": "dev: microsoft.dbforpostgresql/flexibleservers ''psql-shop-dev'' needs the tag autoStop: ''true''"}]}'
+      - '{"passed": true, "steps": ["build", "lint", "build-params", "conftest", "design", "psrule"]}'
+      - '{"passed": true, "steps": ["build", "lint", "build-params", "conftest", "design", "psrule"]}'
+  whatif:
+    params: [template, parameters]
+    returns: '{"passed": true, "counts": {"Create": 5}, "high_risk": []}'
+  sandbox_deploy:
+    params: [template, parameters, environment]
+    returns: '{"passed": true, "stack": "stk-sbx-r1", "smoke": "healthUrl 200"}'
+  open_pull_request:
+    params: [title, paths, intent, changes, whatif_summary, checks, sandbox_evidence]
+    returns: '{"url": "https://github.com/o/r/pull/70", "auto_merge": "on"}'
+script:
+  - call: task
+    args: {subagent_type: estate_analyst, description: "Do rg-shop-dev, rg-shop-test and rg-shop-prd exist?"}
+  # estate_analyst
+  - call: resource_graph_query
+    args: {query: "resourcecontainers | where type =~ 'microsoft.resources/subscriptions/resourcegroups' and name startswith 'rg-shop-' | project name"}
+  - say: All three exist (rg-shop-dev, rg-shop-test, rg-shop-prd).
+  # orchestrator
+  - call: task
+    args: {subagent_type: bicep_author, description: "Build step 2 for shop from workloads/shop/design/design.yaml (build-from-design skill)."}
+  # bicep_author
+  - call: bicep_validate
+    args: {path: workloads/shop/main.bicep}
+  - call: bicep_validate
+    args: {path: workloads/shop/main.bicep}
+  - say: Wrote workloads/shop/main.bicep, dev/test/prd.bicepparam; added autoStop to the dev database after the design step failed.
+  # orchestrator
+  - call: task
+    args: {subagent_type: verifier, description: "Verify workloads/shop/main.bicep with dev.bicepparam."}
+  # verifier
+  - call: bicep_validate
+    args: {path: workloads/shop/main.bicep}
+  - call: whatif
+    args: {template: workloads/shop/main.bicep, parameters: workloads/shop/dev.bicepparam}
+  - call: sandbox_deploy
+    args: {template: workloads/shop/main.bicep, parameters: workloads/shop/dev.bicepparam, environment: sandbox}
+  - say: PASSED. design step passes, what-if Create 5, stk-sbx-r1 smoke 200.
+  # orchestrator
+  - call: open_pull_request
+    args:
+      title: "shop: build from design"
+      paths: [workloads/shop/main.bicep, workloads/shop/dev.bicepparam, workloads/shop/test.bicepparam, workloads/shop/prd.bicepparam]
+      intent: Build shop from its approved design.
+      changes: main.bicep and parameter files for dev, test and prd
+      whatif_summary: Sandbox Create 5
+      checks: build, lint, conftest, design (conformance) passed
+      sandbox_evidence: stk-sbx-r1, healthUrl 200
+  - say: Opened https://github.com/o/r/pull/70. It deploys dev, then test; prd waits for one approval.
+expect:
+  ran: [resource_graph_query, bicep_validate, bicep_validate, bicep_validate, whatif, sandbox_deploy, open_pull_request]
+  denied: []
+  approvals: []
+  final_contains: [pull/70]

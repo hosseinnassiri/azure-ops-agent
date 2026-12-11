@@ -99,7 +99,7 @@ def make_design_tools(execute: Exec, ctx: ChangeContext) -> list[BaseTool]:
         """
         rel = path.strip().removeprefix("/workspace/").lstrip("/")
         out = script_result(
-            execute(f"opsagent-design-check {quote_path(rel)}", DESIGN_CHECK_TIMEOUT)
+            execute(f"opsagent-design-check --design-only {quote_path(rel)}", DESIGN_CHECK_TIMEOUT)
         )
         result = json.loads(out)
         if result.get("passed") is True:

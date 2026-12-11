@@ -297,7 +297,7 @@ The web chat (Agent Chat UI) talks to the same API, using the LangGraph streamin
 | M4 Landing zone vending | 8 to 10 | Built; pilot re-vended through the module; first live vend of a new workload open |
 | Gate 2: dev changes shipped and a landing zone vended | 10 | Partly met |
 | M5 Promotion, feedback loop and review | 10 to 12 | Feedback loop live: scan, alert triage, fix runs; all 3 live e2e scenarios pass (2026-12-10). Rollback, prd approval in chat, issue commands, reflection open |
-| M6 Architecture to deployment | after M5 | Planned |
+| M6 Architecture to deployment | after M5 | Design and build built: `opsagent design` ran live on the PC (dry run), `opsagent build` and the conformance check not run live yet; evals and live end to end open |
 
 The plan is 12 weeks for 2 to 3 engineers. The first gate (week 6) proves the agent understands the subscription before it gets any write path. The second gate (week 10) proves it can ship a change to dev and vend a landing zone. The review (week 12) checks promotion to prd and the feedback loop against the success criteria. Week numbers are estimates.
 

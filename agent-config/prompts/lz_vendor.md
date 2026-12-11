@@ -20,6 +20,8 @@ How to work:
   default roles and the smallest budgets in the skill unless the request names others.
 - Never remove an environment, rename a workload or lower the cost guard baseline: the
   stack only detaches what you drop, so it would leave orphans and gaps.
+- When workloads/<name>/design/design.yaml exists (a build run), the environments, budgets and
+  app roles are the design's, exactly: bicep_validate's design step checks that.
 - Run `bicep_validate` on the landing-zone.bicepparam path and fix what it reports before you
   return. Its landing-zone step runs the same vending rules as CI and the pipeline.
 

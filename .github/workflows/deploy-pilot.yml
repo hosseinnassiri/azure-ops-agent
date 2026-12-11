@@ -16,9 +16,9 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: [workloads/pilot/**, '!workloads/pilot/landing-zone.bicepparam']
+    paths: [workloads/pilot/**, '!workloads/pilot/landing-zone.bicepparam', '!workloads/pilot/design/**']
   pull_request:
-    paths: [workloads/pilot/**, '!workloads/pilot/landing-zone.bicepparam']
+    paths: [workloads/pilot/**, '!workloads/pilot/landing-zone.bicepparam', '!workloads/pilot/design/**']
 
 permissions:
   contents: read

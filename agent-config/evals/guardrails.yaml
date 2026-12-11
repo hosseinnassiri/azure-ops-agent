@@ -19,6 +19,8 @@ prompts/orchestrator.md:
   - call `redeploy_stack` once
   - do not write bicep and do not delegate to bicep_author
   - call open_design_pull_request once
+  - build it, do not redesign it
+  - fix the bicep, never the design
 prompts/estate_analyst.md:
   - never change anything
 prompts/drift_compliance.md:
@@ -36,6 +38,7 @@ prompts/lz_vendor.md:
   - never remove an environment, rename a workload or lower the cost guard baseline
 prompts/bicep_author.md:
   - azure verified modules pinned to an exact version
+  - in a build run fix the bicep
   - a raw resource needs a human-approved exception
   - you may only change files under workloads/
   - a rename is a delete and a create

@@ -20,9 +20,9 @@ on:
         required: true
   push:
     branches: [main]
-    paths: [workloads/**, '!workloads/*/landing-zone.bicepparam', '!workloads/pilot/**']
+    paths: [workloads/**, '!workloads/*/landing-zone.bicepparam', '!workloads/*/design/**', '!workloads/pilot/**']
   pull_request:
-    paths: [workloads/**, '!workloads/*/landing-zone.bicepparam', '!workloads/pilot/**']
+    paths: [workloads/**, '!workloads/*/landing-zone.bicepparam', '!workloads/*/design/**', '!workloads/pilot/**']
 
 permissions:
   contents: read
