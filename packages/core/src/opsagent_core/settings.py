@@ -89,6 +89,10 @@ class Settings(BaseSettings):
     learn_mcp_url: str = "https://learn.microsoft.com/api/mcp"
     foundry_endpoint: HttpUrl | None = None
     foundry_api_version: str = "2025-04-01-preview"
+    model_max_retries: int = 8
+    """Retries per model call on 429 and 5xx (the client backs off and honors retry-after).
+    The design evals hit gpt-5.4's tokens-per-minute limit in every case; the default 2
+    retries let one 429 end a 25-minute run."""
     servicebus_namespace: str | None = None
     servicebus_queue: str = "agent-triggers"
     keyvault_uri: HttpUrl | None = None
