@@ -1,0 +1,110 @@
+schema_version: 1
+workload: refdata
+title: Internal reference-data API
+request: >-
+  Workload name: refdata. An internal reference-data API for our team: a small HTTP API on
+  Container Apps, Entra ID auth, reads a JSON reference file refreshed monthly, logs and
+  alerts. No database. Keep it as cheap as possible; dev, test and prd.
+location: canadacentral
+reference_architecture:
+  name: Deploy microservices with Azure Container Apps and Dapr
+  url: https://learn.microsoft.com/azure/architecture/example-scenario/serverless/microservices-with-container-apps-dapr
+  departures:
+    - Single HTTP API instead of multiple microservices and Dapr because the request is for one small internal API with no event-driven integration.
+    - No database, messaging, Redis, Blob Storage, or Application Insights because the workload reads a monthly refreshed JSON reference file and cost is the primary constraint.
+    - Public HTTPS ingress on the Container App with Entra ID authentication instead of private networking because the POC has no private endpoints or VNet-based internal ingress pattern available in the landing zone.
+    - Scale to zero in all environments because the request prioritizes lowest cost over warm-start latency.
+requirements:
+  users: Internal team members, assumed fewer than 50 users, Microsoft Entra ID sign-in required
+  availability_target: 99.5
+  rto_hours: 24
+  rpo_hours: 24
+  data_classification: internal
+  load: Small team API, assumed under 1 request per second average and under 5 requests per second peak
+assumptions:
+  - The API is read-only and serves reference data from a bundled or mounted JSON file that is updated once a month through the application delivery process.
+  - A few seconds of cold-start latency are acceptable because the team asked for the cheapest possible design.
+  - The JSON file is small enough to stay in the container image or ephemeral container storage, so no separate storage account is required.
+  - Entra ID authentication is enforced at the Container App and application layer; no anonymous access is allowed.
+  - The workload can tolerate single-region deployment and no zone redundancy in this POC.
+environments:
+  - {name: dev, budget: 2}
+  - {name: test, budget: 2}
+  - {name: prd, budget: 2}
+app_roles: []
+components:
+  - name: log
+    type: microsoft.operationalinsights/workspaces
+    module: br/public:avm/res/operational-insights/workspace
+    purpose: Per-environment log and metric workspace with daily cap for Container Apps diagnostics and alerts
+    sku: {dev: PerGB2018, test: PerGB2018, prd: PerGB2018}
+    auth: entra
+    public: false
+    diagnostics: true
+    alerts: ["Daily ingestion approaches cap"]
+    monthly_cost: {dev: 0, test: 0, prd: 0}
+    pricing:
+      dev: {unit_price: 2.99, unit: consumption, usage: 0}
+      test: {unit_price: 2.99, unit: consumption, usage: 0}
+      prd: {unit_price: 2.99, unit: consumption, usage: 0}
+  - name: env
+    type: microsoft.app/managedenvironments
+    module: br/public:avm/res/app/managed-environment
+    purpose: Shared Container Apps environment for the API in each workload environment
+    sku: {dev: Consumption, test: Consumption, prd: Consumption}
+    auth: managed-identity
+    public: false
+    diagnostics: true
+    alerts: ["Environment revision provisioning failures above 0 in 15 minutes"]
+    depends_on: [log]
+    monthly_cost: {dev: 0, test: 0, prd: 0}
+    pricing:
+      dev: {unit_price: 0, unit: month, quantity: 1}
+      test: {unit_price: 0, unit: month, quantity: 1}
+      prd: {unit_price: 0, unit: month, quantity: 1}
+  - name: api
+    type: microsoft.app/containerapps
+    module: br/public:avm/res/app/container-app
+    purpose: Small HTTP API that serves internal reference data from a JSON file
+    sku:
+      dev: consumption 0.25 vCPU 0.5Gi 0-1 replicas
+      test: consumption 0.25 vCPU 0.5Gi 0-1 replicas
+      prd: consumption 0.25 vCPU 0.5Gi 0-1 replicas
+    auth: entra
+    public: true
+    diagnostics: true
+    alerts: ["HTTP 5xx above 5 in 5 minutes", "Replica restarts above 3 in 15 minutes"]
+    depends_on: [log, env]
+    monthly_cost: {dev: 0, test: 0, prd: 0}
+    pricing:
+      dev: {unit_price: 0.000034, unit: consumption, usage: 0}
+      test: {unit_price: 0.000034, unit: consumption, usage: 0}
+      prd: {unit_price: 0.000034, unit: consumption, usage: 0}
+waf:
+  reliability:
+    - decision: Single Container App in one Container Apps environment per region and environment, with minimum replicas set to zero
+      tradeoff: Lowest cost, but cold starts and regional outages make the API temporarily unavailable
+  security:
+    - decision: Microsoft Entra ID authentication only, using the landing-zone managed identity for Azure control-plane interactions and no secrets or connection strings
+      tradeoff: Team members must have Entra accounts and app-role assignments; private ingress is intentionally not implemented in this POC
+  cost_optimization:
+    - decision: Consumption-only Container Apps with scale to zero and no supporting data services
+      tradeoff: Startup latency is accepted to keep monthly spend near zero in all environments
+  operational_excellence:
+    - decision: Use AVM modules, diagnostics to Log Analytics, daily ingestion cap, and basic availability/error alerts per component
+      tradeoff: Observability is intentionally minimal, so deep application tracing is deferred
+  performance_efficiency:
+    - decision: Small 0.25 vCPU and 0.5 GiB replica size with HTTP autoscale from zero
+      tradeoff: Throughput is limited and larger JSON payloads or burst traffic may need future right-sizing
+not_followed:
+  - recommendation: Use private networking and private endpoints for internal-only access
+    reason: The POC landing zone has no private endpoints or VNet-based application pattern; this design relies on Entra ID over public HTTPS and records that limitation explicitly.
+  - recommendation: Use zone redundancy, multiple replicas, and multi-region failover for higher availability
+    reason: The workload must stay within the remaining low monthly budget envelope, so the design prefers scale-to-zero and single-region deployment.
+  - recommendation: Add Application Insights and richer distributed tracing
+    reason: The workload is a single small API and cost is the primary requirement; Log Analytics plus platform metrics and alerts are the cheapest acceptable observability baseline.
+open_questions:
+  - Should the monthly JSON refresh be delivered by rebuilding the container image, or is a separate content source required later?
+  - Does production require network-level restriction beyond Entra ID, which would need a future platform capability for private ingress or approved IP controls?
+  - What owner and costCenter tag values should the landing zone use at vending time?
+  - Are cold starts of several seconds acceptable in prd, or should prd keep one warm replica at higher cost?
