@@ -44,7 +44,12 @@ Merging the design PR is the sign-off. Nothing is deployed until then.
    (workload, environment, owner, costCenter, managedBy), region canadacentral, governance
    (Azure Policy at subscription scope, cost guard, budgets).
 7. **Cost.** `azure_retail_prices` per component and environment (region canadacentral,
-   the exact SKU, USD, monthly = hourly x 730). Consumption tiers that scale to zero cost
+   the exact SKU, USD) and record what it returned under `pricing`: an hourly price is
+   x 730 a month (a B1ms database at 0.0185 an hour is 13.5, not 0.5). Under the 40
+   envelope (pilot takes 26, a new workload gets at most 14) PostgreSQL runs in dev only
+   (`environments: [dev]`), with `auto_stop: true` and `hours: 290`: db-schedule stops it
+   nights and weekends (decided 2026-12-10). test and prd have no database; say what the
+   app does there (for example in-memory or read-only) and list it under not_followed. Consumption tiers that scale to zero cost
    what is left after the free grant; use 0 and say so. Budgets: dev 3, test 2, prd 2 by
    default, raised only as far as the estimate needs plus about 30% headroom, each at most 25,
    and every landing zone together within 40 (read `workloads/*/landing-zone.bicepparam`).
@@ -76,7 +81,7 @@ requirements:
 assumptions:
   - No traffic outside business hours, so scale to zero is acceptable
 environments:                      # each becomes rg-shop-<env> with this monthly budget
-  - {name: dev, budget: 3}
+  - {name: dev, budget: 10}        # all landing zones together stay within 40 (pilot has 26)
   - {name: test, budget: 2}
   - {name: prd, budget: 2}
 app_roles: []                      # roles the app identity gets (vending list only)
@@ -91,6 +96,10 @@ components:
     diagnostics: true
     no_alerts_reason: Daily cap; ingestion is watched by the subscription budget
     monthly_cost: {dev: 0, test: 0, prd: 0.5}
+    pricing:                       # the retail price behind each monthly_cost
+      dev: {unit_price: 2.99, unit: consumption}   # per GB after the free 5 GB
+      test: {unit_price: 2.99, unit: consumption}
+      prd: {unit_price: 2.99, unit: consumption}
   - name: api
     type: microsoft.app/containerapps
     module: br/public:avm/res/app/container-app
@@ -102,16 +111,23 @@ components:
     alerts: ["HTTP 5xx above 5 in 5 minutes", "replica restarts above 3 in 15 minutes"]
     depends_on: [log, db]
     monthly_cost: {dev: 0, test: 0, prd: 1.5}
+    pricing:
+      dev: {unit_price: 0.000024, unit: consumption}   # per vCPU-second after the free grant
+      test: {unit_price: 0.000024, unit: consumption}
+      prd: {unit_price: 0.000024, unit: consumption}
   - name: db
     type: microsoft.dbforpostgresql/flexibleservers
     module: br/public:avm/res/db-for-postgre-sql/flexible-server
     environments: [dev]            # optional: fewer environments than the design
+    auto_stop: true                # stopped nights and weekends by db-schedule (tag autoStop)
     sku: {dev: Standard_B1ms}
     auth: entra
     public: true                   # only where exceptions.yaml allows it
     diagnostics: true
     alerts: ["CPU above 80% for 15 minutes"]
-    monthly_cost: {dev: 2.5}
+    monthly_cost: {dev: 9.5}       # 0.0185 an hour x 290 hours = 5.4, plus 32 GB storage 4.1
+    pricing:
+      dev: {unit_price: 0.0185, unit: hour, hours: 290}   # policy: monthly_cost >= unit_price x hours
 waf:                               # every pillar needs at least one entry
   reliability:
     - decision: Single region, no zone redundancy
@@ -129,6 +145,8 @@ waf:                               # every pillar needs at least one entry
     - decision: HTTP autoscale rule, 1 to 3 replicas in prd
       tradeoff: Burst above 3 replicas queues
 not_followed:                      # WAF recommendations left out on purpose
+  - recommendation: A database in test and prd, zone-redundant in prd
+    reason: POC envelope of 40 a month; PostgreSQL in dev only, stopped at night
   - recommendation: Private endpoints for Key Vault and PostgreSQL
     reason: POC credit; public endpoints with Entra ID auth by exception (exceptions.yaml)
 open_questions:                    # shown as warnings on the PR
@@ -138,7 +156,9 @@ open_questions:                    # shown as warnings on the PR
 `design_check` denies: a bad or reserved name, a file outside `workloads/<name>/design/`, a
 region not allowed, a reference that is not on learn.microsoft.com, a missing WAF pillar,
 budgets over the limits (also across all landing zones), an estimate over an environment's
-budget, a missing SKU or cost for an environment, a resource type the cost guard denies, a
+budget, a missing SKU, cost or `pricing` for an environment, a `monthly_cost` below its
+retail price (`hour`: unit_price x 730, or x `hours` when it runs fewer; `month`: unit_price x
+`quantity`; `consumption` is not recomputed), a resource type the cost guard denies, a
 module that is not AVM (unless `exceptions.yaml` allows that raw type), keys auth, a data
 service without Entra or managed identity, a public data service without an exception for
 `rg-<name>-<env>`, a component without diagnostics (or `no_diagnostics_reason`) or without an

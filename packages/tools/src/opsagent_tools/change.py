@@ -130,6 +130,8 @@ class ChangeContext:
     """Environments redeploy_stack started a redeploy for."""
     design: bool = False
     """A design run (M6): the design tools instead of the change tools."""
+    dry_run_body: str | None = None
+    """The pull request body a dry run rendered instead of opening it (printed by the CLI)."""
     design_checks: dict[str, Any] = field(default_factory=dict[str, Any])
     """design.yaml path -> its latest passing design_check result (removed when one fails)."""
 
@@ -340,6 +342,7 @@ def make_change_tools(execute: Exec, ctx: ChangeContext) -> list[BaseTool]:
         )
         if ctx.dry_run:
             ctx.opened.append("(dry run)")
+            ctx.dry_run_body = f"# {title}\n\n{body}"
             return json.dumps({"dry_run": True, "title": title, "paths": actual, "body": body})
         try:
             sha = ws.commit_and_push(title)

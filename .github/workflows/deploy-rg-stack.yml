@@ -65,6 +65,17 @@ jobs:
           client-id: ${{ vars.AZURE_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Start databases stopped by db-schedule
+        # A stopped PostgreSQL server (autoStop=true, stopped at night by db-schedule) can't be
+        # updated and fails the smoke check; start it first. The next stop run stops it again.
+        env:
+          RG: ${{ inputs.resource-group }}
+        run: |
+          for s in $(az postgres flexible-server list -g "$RG" \
+              --query "[?tags.autoStop=='true' && state=='Stopped'].name" -o tsv 2>/dev/null); do
+            echo "starting $s"
+            az postgres flexible-server start -g "$RG" -n "$s"
+          done
       - name: What-if
         run: |
           az deployment group what-if --resource-group "${{ inputs.resource-group }}" \

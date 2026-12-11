@@ -682,6 +682,7 @@ def test_design_pr_is_labelled_and_never_auto_merged(repo: Path) -> None:
     out = json.loads(_dtools(FakeExec("{}"), ctx)["open_design_pull_request"].invoke(ARGS))
     assert out["number"] == 7
     assert out["auto_merge"] == "off"
+    assert ctx.dry_run_body is None
     create = next(c for c in gh.calls if c[1:3] == ["pr", "create"])
     assert create[create.index("--label") + 1] == "agent-design"
     body = create[-1]
@@ -700,3 +701,16 @@ def test_bad_workload_name() -> None:
         )
     )
     assert "not a workload name" in out["error"]
+
+
+@needs_git
+def test_design_dry_run_keeps_the_body_for_the_cli(repo: Path) -> None:
+    ws = ChangeWorkspace(repo, "r1", runner=FakeGh())
+    ws.create()
+    _write_design(ws)
+    ctx = _dctx(ws, dry_run=True)
+    ctx.design_checks[YML] = json.loads(PASS)
+    out = json.loads(_dtools(FakeExec("{}"), ctx)["open_design_pull_request"].invoke(ARGS))
+    assert out["dry_run"] is True
+    assert ctx.dry_run_body is not None
+    assert ctx.dry_run_body.startswith("# shop: design\n\n## Request")

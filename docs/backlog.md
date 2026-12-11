@@ -156,10 +156,16 @@ Slice 1, design:
   terminal), `design_check` and `open_design_pull_request` (only
   `workloads/<name>/design/`, label `agent-design`, never auto-merged, cost table and policy
   warnings in the body; CODEOWNERS on `workloads/*/design/`)
-- [ ] First live design run on your PC (rebuild the sandbox image first:
-  `docker build -t opsagent-sandbox:local local/sandbox`); confirm the Azure MCP tool names
+- [x] Live design runs on your PC (2026-12-10): Azure MCP tool names fixed (PR 60); the
+  clean run designed `shopapi` in 10 minutes and reached the design PR (dry run)
+- [x] Cost from retail prices: `pricing` per component and environment, the policy
+  recomputes hourly x 730 (the clean run priced a B1ms at 0.5 instead of 13.5)
+- [x] Data store under the 40 envelope (decided 2026-12-10): PostgreSQL in dev only,
+  stopped nights and weekends by `db-schedule` (tag `autoStop=true`, about 280 hours a
+  month); deploys start a stopped server first
 
 Slice 2, build from the design:
+- [ ] The build tags `auto_stop` components `autoStop=true`
 - [ ] `opsagent build <name>` (and a `design-merged` event later): lz_vendor writes the
   landing zone from `design.yaml` (environments, budgets, VNet, app roles), then bicep_author
   writes `main.bicep` and the environment parameters from the components, with the alert
