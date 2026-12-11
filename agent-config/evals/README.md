@@ -108,5 +108,7 @@ Synced to Langfuse datasets:
 
 `opsagent eval designs [case ids]` runs each request as `opsagent design --no-pr
 --no-input` on your PC (real model and sandbox, nothing pushed or deployed, about 10
-minutes a case) and writes `.opsagent/evals/designs-<time>.json`. A run of the whole set
-exits 1 under 5 of 6.
+minutes a case) and writes `.opsagent/evals/designs-<time>.json` after every case. With
+`--resume` it skips the cases earlier reports already scored and counts their scores, so the
+set can run a case or two at a time on a PC that sleeps; a case whose run crashed is not
+saved and runs again. Once all six have a score, it exits 1 under 5 of 6.
