@@ -81,8 +81,10 @@ var vendDelegableRoles = [
   role.blobDataContributor
 ]
 
-// Roles the agent may hand out inside rg-sandbox, so a test app can read its own secrets.
+// Roles the agent may hand out inside rg-sandbox, so a test app can read its own secrets and
+// a test health model (M7) can read the metrics of the resources it watches.
 var sandboxDelegableRoles = [
+  role.reader
   role.kvSecretsUser
   role.acrPull
   role.blobDataContributor

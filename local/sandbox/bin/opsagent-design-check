@@ -90,7 +90,11 @@ if (( ! design_only )) && [[ -f "$wl_dir/landing-zone.bicepparam" || -f "$wl_dir
           ([.diagnostics[]? | strings | select(test("NestedDeploymentShortCircuited"))
             | capture("Microsoft\\.Resources/deployments'"'"', (?<n>.*)\\)\\]'"'"' at line") | .n]) as $names
           | {
-              resources: [.predictedResources[] | {type, name, sku: (.sku.name? // .properties.sku.name? // null), tags: (.tags // {})}],
+              resources: [.predictedResources[] | {type, name, sku: (.sku.name? // .properties.sku.name? // null), tags: (.tags // {})}
+                + (if (.type | ascii_downcase) == "microsoft.cloudhealth/healthmodels/entities"
+                   then {signals: {metric: (.properties.signalGroups.azureResource.signals // [] | length),
+                                   other: (.properties.signalGroups // {} | keys - ["azureResource", "dependencies"])}}
+                   else {} end)],
               unexpanded: [($t[0].resources | res)[]
                 | select(.type == "Microsoft.Resources/deployments" and ((.name | ltrimstr("[") | rtrimstr("]")) as $n | $names | index($n)))
                 | (.properties.template.resources | res)[]

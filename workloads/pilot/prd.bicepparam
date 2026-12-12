@@ -7,6 +7,8 @@ param location = readEnvironmentVariable('OPSAGENT_LOCATION', 'canadacentral')
 param databaseEnabled = false
 param apiMinReplicas = 0
 param apiMaxReplicas = 3
+// Health model (M7): on once deploy-vending has created id-pilot-<env>-health for this environment.
+param healthModelEnabled = false
 param tags = {
   owner: readEnvironmentVariable('OPSAGENT_OWNER', 'TBD') // OPEN: POC team
   costCenter: readEnvironmentVariable('OPSAGENT_COST_CENTER', 'poc')

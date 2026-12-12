@@ -13,6 +13,7 @@ One workload landing zone per file: `workloads/<name>/landing-zone.bicepparam`, 
         │
         ├─ rg-shop-<env>             tags workload/environment/owner/costCenter/managedBy
         │   ├─ id-shop-<env>         app identity + data-plane roles on the group
+        │   ├─ id-shop-<env>-health  health model identity, Reader on the group (M7)
         │   ├─ vnet-shop-<env>       optional: /24 from 10.100.0.0/16, snet-apps /25, snet-pe /27
         │   └─ opsagent-lz-cost-guard  policy: Not allowed resource types
         ├─ id-deploy-shop-<env>      in rg-opsagent-identity, OIDC for GitHub env shop-<env>,

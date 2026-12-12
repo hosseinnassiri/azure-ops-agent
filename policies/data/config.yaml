@@ -4,6 +4,9 @@ opsagent_config:
   allowed_locations:
     - global
     - canadacentral   # decided 2026-11-30 ("Canada Central for now")
+  # Azure Monitor health models (M7): metric signals per environment (0.30 USD a month each;
+  # Resource Health signals are free). Checked by opsagent.conformance on the snapshot.
+  health_model_max_metric_signals: 4
   required_tags:
     - workload
     - environment

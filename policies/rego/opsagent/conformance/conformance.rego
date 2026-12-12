@@ -50,6 +50,8 @@ supporting_types := {
 	"microsoft.authorization/roleassignments",
 	"microsoft.authorization/locks",
 	"microsoft.resources/deployments",
+	# The workload's health model (M7) watches the components; it is not one of them.
+	"microsoft.cloudhealth/healthmodels",
 }
 
 # A top-level type (microsoft.<provider>/<type>), not a child such as .../firewallrules.
@@ -204,4 +206,30 @@ warn contains msg if {
 	some e, _ in builds
 	not e in design_envs
 	msg := sprintf("%s: not checked, the design has no such environment", [e])
+}
+
+# Health model signal budget (M7): metric signals are billed per month (Resource Health
+# signals are free), log and Prometheus signals cost more and are not used in the POC.
+max_metric_signals := object.get(data.opsagent_config, "health_model_max_metric_signals", 4)
+
+metric_signals(e) := sum([n |
+	some r in builds[e].resources
+	lower(r.type) == "microsoft.cloudhealth/healthmodels/entities"
+	n := object.get(object.get(r, "signals", {}), "metric", 0)
+])
+
+deny contains msg if {
+	some e, _ in builds
+	checked(e)
+	metric_signals(e) > max_metric_signals
+	msg := sprintf("%s: the health model has %d metric signals, more than the %d allowed (health_model_max_metric_signals); keep Resource Health and the few metrics that change a decision", [e, metric_signals(e), max_metric_signals])
+}
+
+deny contains msg if {
+	some e, _ in builds
+	checked(e)
+	some r in builds[e].resources
+	lower(r.type) == "microsoft.cloudhealth/healthmodels/entities"
+	some g in object.get(object.get(r, "signals", {}), "other", [])
+	msg := sprintf("%s: health model entity %s uses %s signals; only Resource Health and metric signals are allowed in the POC", [e, r.name, g])
 }

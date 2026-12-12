@@ -63,6 +63,12 @@ param alertsEnabled bool = true
 @minValue(1)
 param apiErrorThreshold int = 5
 
+@description('Azure Monitor health model hm-<workload>-<env> (M7). Needs the vended identity id-<workload>-<env>-health (Reader on the group); in the sandbox the run creates its own, which needs Reader on the agent\'s sandbox delegable list (bootstrap). About 0.30 USD a month per metric signal; Resource Health signals are free.')
+param healthModelEnabled bool = true
+
+@description('Deploy the health model in sandbox runs too. Off until the bootstrap that lets the agent grant Reader in rg-sandbox has run.')
+param healthModelInSandbox bool = false
+
 @description('Required tags. workload and environment are added from the parameters.')
 param tags object
 
@@ -83,6 +89,8 @@ var names = {
   db: 'app'
   cae: 'cae-${workloadName}-${envKey}'
   app: isSandbox ? 'ca-${workloadName}-${envKey}' : 'ca-${workloadName}-api'
+  hm: 'hm-${workloadName}-${envKey}'
+  healthId: 'id-${workloadName}-${envKey}-health'
 }
 
 // ---------- Identity (created by vending outside this stack; by the run in the sandbox) ----------
@@ -293,6 +301,122 @@ module apiErrors 'br/public:avm/res/insights/metric-alert:0.4.1' = if (alertsEna
   }
 }
 
+// ---------- Health model (M7) ----------
+
+var deployHealthModel = healthModelEnabled && (!isSandbox || healthModelInSandbox)
+
+resource vendedHealthId 'Microsoft.ManagedIdentity/userAssignedIdentities@2024-11-30' existing = if (deployHealthModel && !isSandbox) {
+  name: names.healthId
+}
+
+module sandboxHealthId 'br/public:avm/res/managed-identity/user-assigned-identity:0.6.0' = if (deployHealthModel && isSandbox) {
+  params: {
+    name: names.healthId
+    location: location
+    tags: allTags
+  }
+}
+
+module sandboxHealthReader 'br/public:avm/res/authorization/role-assignment/rg-scope:0.1.1' = if (deployHealthModel && isSandbox) {
+  params: {
+    principalId: sandboxHealthId!.outputs.principalId
+    principalType: 'ServicePrincipal'
+    roleDefinitionIdOrName: 'acdd72a7-3385-48ef-bd42-f606fba81ae7' // Reader
+    description: '${workloadName} sandbox health model identity'
+  }
+}
+
+// Root -> API -> Key Vault, Container Apps environment, PostgreSQL. Metric signals: 2 on the
+// API, 1 on PostgreSQL (dev only), so 3 in dev and 2 in test and prd. Key Vault and the
+// database are Limited: the API keeps serving /healthz without them, and db-schedule stops
+// the dev database every night, which must not page anyone.
+var apiSignals = [
+  {
+    name: 'api-5xx'
+    displayName: 'API 5xx responses (5 min)'
+    metricNamespace: 'Microsoft.App/containerApps'
+    metricName: 'Requests'
+    aggregationType: 'Total'
+    dimensionFilter: 'statusCodeCategory eq \'5xx\''
+    dataUnit: 'Count'
+    degraded: { operator: 'GreaterThan', threshold: 0 }
+    unhealthy: { operator: 'GreaterThan', threshold: apiErrorThreshold }
+  }
+  {
+    name: 'api-restarts'
+    displayName: 'API container restarts (5 min)'
+    metricNamespace: 'Microsoft.App/containerApps'
+    metricName: 'RestartCount'
+    aggregationType: 'Total'
+    dataUnit: 'Count'
+    degraded: { operator: 'GreaterThan', threshold: 0 }
+    unhealthy: { operator: 'GreaterThan', threshold: 2 }
+  }
+]
+// Resource IDs from names, not module outputs, so `bicep snapshot` (the conformance check's
+// signal count) can evaluate the entities.
+var healthEntities = concat(
+  [
+    {
+      name: 'api'
+      displayName: 'API (${names.app})'
+      resourceId: resourceId('Microsoft.App/containerApps', names.app)
+      signals: apiSignals
+    }
+    {
+      name: 'environment'
+      displayName: 'Container Apps environment'
+      parent: 'api'
+      resourceId: resourceId('Microsoft.App/managedEnvironments', names.cae)
+    }
+    {
+      name: 'key-vault'
+      displayName: 'Key Vault'
+      parent: 'api'
+      resourceId: resourceId('Microsoft.KeyVault/vaults', names.kv)
+      impact: 'Limited'
+    }
+  ],
+  databaseEnabled
+    ? [
+        {
+          name: 'database'
+          displayName: 'PostgreSQL'
+          parent: 'api'
+          resourceId: resourceId('Microsoft.DBforPostgreSQL/flexibleServers', names.pg)
+          impact: 'Limited'
+          signals: [
+            {
+              name: 'db-alive'
+              displayName: 'Database alive'
+              metricNamespace: 'Microsoft.DBforPostgreSQL/flexibleServers'
+              metricName: 'is_db_alive'
+              aggregationType: 'Minimum'
+              dataUnit: 'Count'
+              unhealthy: { operator: 'LessThan', threshold: 1 }
+            }
+          ]
+        }
+      ]
+    : []
+)
+
+module healthModel '../../infra/modules/health-model.bicep' = if (deployHealthModel) {
+  // After the resources it watches, so the first evaluation finds them.
+  dependsOn: [api, kv, cae, pg]
+  params: {
+    name: names.hm
+    location: location
+    tags: allTags
+    rootDisplayName: '${workloadName} ${environmentName}'
+    identityResourceId: isSandbox ? sandboxHealthId!.outputs.resourceId : vendedHealthId.id
+    entities: healthEntities
+    unhealthyAlertSeverity: isSandbox ? '' : 'Sev1'
+    // dev has no Degraded alert: the nightly database stop degrades it on purpose.
+    degradedAlertSeverity: (isSandbox || environmentName == 'dev') ? '' : 'Sev3'
+  }
+}
+
 output apiUrl string = 'https://${api.outputs.fqdn}'
 output healthUrl string = 'https://${api.outputs.fqdn}${apiHealthPath}'
 @description('Readiness (Key Vault and PostgreSQL as the app identity). The post-deploy check needs 200 here.')
@@ -300,3 +424,5 @@ output readyUrl string = 'https://${api.outputs.fqdn}/readyz'
 output keyVaultUri string = kv.outputs.uri
 output databaseFqdn string = databaseEnabled ? (pg!.outputs.?fqdn ?? '') : ''
 output appIdentityClientId string = app.clientId
+@description('Health model and root entity, read by health_state and the post-deploy check. Empty when off.')
+output healthModelName string = deployHealthModel ? names.hm : ''
