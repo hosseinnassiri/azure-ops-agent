@@ -9,13 +9,17 @@
 # follows the design (opsagent.conformance): the landing zone request's environments, budgets
 # and app roles, and per environment the resource types, SKUs and autoStop tags of a
 # `bicep snapshot` of workloads/<name>/<env>.bicepparam. --design-only skips it (design runs:
-# a revised design is not built yet).
-# Usage: opsagent-design-check [--design-only] <workloads/<name>/design/design.yaml>
+# a revised design is not built yet). --build-pending still runs it but reports its denies as
+# warnings: CI passes it when the design changed after the last build commit (a design pull
+# request for a built workload; `opsagent build` brings the build in line next).
+# Usage: opsagent-design-check [--design-only|--build-pending] <workloads/<name>/design/design.yaml>
 # Env: OPSAGENT_POLICIES (default /opt/opsagent/policies; CI passes ./policies)
 set -uo pipefail
 design_only=0
+build_pending=0
 if [[ "${1:-}" == --design-only ]]; then design_only=1; shift; fi
-design=${1:?usage: opsagent-design-check [--design-only] <workloads/<name>/design/design.yaml>}
+if [[ "${1:-}" == --build-pending ]]; then build_pending=1; shift; fi
+design=${1:?usage: opsagent-design-check [--design-only|--build-pending] <workloads/<name>/design/design.yaml>}
 design=${design#./}
 design=${design#/workspace/}
 policies=${OPSAGENT_POLICIES:-/opt/opsagent/policies}
@@ -107,6 +111,12 @@ if (( ! design_only )) && [[ -f "$wl_dir/landing-zone.bicepparam" || -f "$wl_dir
     fail conformance "$(cat "$out/err")"
   fi
   conf=$(jq -c --argjson t "$template" '{checked: true, landing_zone_only: ($t | not)} + .' <<<"$c")
+  if (( build_pending )); then
+    conf=$(jq -c 'if (.deny | length) > 0 then . + {build_pending: true, deny: [], warn: (.warn + [.deny[] | "build pending: " + .])} else . end' <<<"$conf")
+    if [[ $(jq -r '.build_pending // false' <<<"$conf") == true ]]; then
+      echo "::warning file=$design::the build does not match this design yet (build pending): run opsagent build $wl" >&2
+    fi
+  fi
 fi
 
 jq -n --arg p "$design" --argjson r "$result" --argjson d "$(cat "$out/design.json")" --argjson c "$conf" '{

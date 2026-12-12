@@ -138,7 +138,8 @@ jobs:
       - name: Post-deploy check
         id: check
         if: ${{ !inputs.plan-only }}
-        # M0: zero-change what-if (no drift right after deploy) and an optional HTTP smoke test.
+        # M0: zero-change what-if (no drift right after deploy), an optional HTTP smoke test and,
+        # when the template outputs readyUrl, a readiness check that must return 200.
         # M5 adds alerts, Resource Health and automatic rollback to the previous stack version.
         run: |
           az deployment group what-if --resource-group "${{ inputs.resource-group }}" \
@@ -164,6 +165,26 @@ jobs:
               [[ "$code" =~ ^([23]|40[13]$) ]] || { echo "smoke test failed: HTTP $code"; exit 1; }
             fi
           fi
+          # Readiness: a template with a readyUrl output (the app's /readyz, which checks its
+          # dependencies as the app identity) must answer 200, not just be up. Retried for up to
+          # 5 minutes: a cold start, a database started by the step above, a new role assignment.
+          ready=$(az stack group show --resource-group "${{ inputs.resource-group }}" --name "${{ inputs.stack }}" \
+            --query "outputs.readyUrl.value" -o tsv 2>/dev/null || true)
+          if [[ -n "$ready" && "$ready" != null ]]; then
+            echo "readiness: $ready"
+            code=000
+            for _ in $(seq 1 30); do
+              code=$(curl --silent --max-time 15 -o ready.json -w '%{http_code}' "$ready" || true)
+              [[ "$code" == 200 ]] && break
+              sleep 10
+            done
+            echo "readiness: HTTP $code"
+            if [[ "$code" != 200 ]]; then
+              echo "readiness check failed: $ready answered $code, not 200"
+              head -c 2000 ready.json 2>/dev/null; echo
+              exit 1
+            fi
+          fi
       - name: Post-deploy result on the pull request
         if: ${{ always() && inputs.comment-on-pr && !inputs.plan-only && github.event_name == 'push' }}
         env:
@@ -172,7 +193,7 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           case "$OUTCOME" in
-            success) line="passed: deployed, no changes left in what-if, smoke test answered" ;;
+            success) line="passed: deployed, no changes left in what-if, smoke test answered, readiness 200 where the template has readyUrl" ;;
             skipped) line="not run: the deploy failed or was not approved" ;;
             *) line="failed ($OUTCOME): promotion stops here" ;;
           esac

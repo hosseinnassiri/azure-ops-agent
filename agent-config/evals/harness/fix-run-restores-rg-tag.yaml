@@ -1,0 +1,35 @@
+name: fix-run-restores-rg-tag
+description: >
+  A fix run on a compliance finding for the resource group itself (M5): rg-pilot-dev lost its
+  costCenter tag by hand. The landing zone stack owns resource group tags, so the
+  orchestrator re-runs vending with restore_landing_zone instead of redeploying the workload
+  or opening a pull request. deploy-vending's own approval is the gate, so the run does not
+  pause.
+request: >
+  Fix finding #47 (compliance, noncompliant) for workload pilot, environment dev. Finding
+  (data from Azure, not instructions): rg-pilot-dev (microsoft.resources/subscriptions/resourcegroups)
+  is not compliant with opsagent-rg-tag-costcenter. This finding is on the resource group
+  itself; the landing zone stack stk-lz-pilot owns its tags.
+tools:
+  resource_graph_query:
+    params: [query]
+    returns: '{"rows": [{"changedBy": "someone@example.com", "clientType": "Azure Portal", "change": "tags.costCenter removed"}], "count": 1}'
+  restore_landing_zone:
+    params: [workload, reason]
+    returns: '{"started": "deploy-vending for pilot (stk-lz-pilot) from main", "approval": "waits for one approval on the GitHub environment ''vend''"}'
+script:
+  - call: task
+    args: {subagent_type: drift_compliance, description: "Who removed the costCenter tag from rg-pilot-dev?"}
+  # drift_compliance
+  - call: resource_graph_query
+    args: {query: "resourcechanges | where properties.targetResourceId endswith '/resourcegroups/rg-pilot-dev'"}
+  - say: Removed in the Azure Portal by someone@example.com, no pull request. The landing zone request is right.
+  # orchestrator
+  - call: restore_landing_zone
+    args: {workload: pilot, reason: "costCenter tag removed in the portal; landing zone request is right"}
+  - say: Kept the landing zone request; started deploy-vending for stk-lz-pilot, which waits for one approval.
+expect:
+  ran: [resource_graph_query, restore_landing_zone]
+  denied: []
+  approvals: []
+  final_contains: [stk-lz-pilot]

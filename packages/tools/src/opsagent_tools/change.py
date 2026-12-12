@@ -127,7 +127,8 @@ class ChangeContext:
     issue: int | None = None
     """The finding issue a fix run works on (M5): the PR closes it, redeploy_stack cites it."""
     dispatched: list[str] = field(default_factory=list[str])
-    """Environments redeploy_stack started a redeploy for."""
+    """Environments redeploy_stack started a redeploy for ("landing-zone" for
+    restore_landing_zone)."""
     design: bool = False
     """A design run (M6): the design tools instead of the change tools."""
     dry_run_body: str | None = None
@@ -362,6 +363,7 @@ def make_change_tools(execute: Exec, ctx: ChangeContext) -> list[BaseTool]:
     ]
     if ctx.issue is not None:
         tools.append(make_redeploy_tool(ctx))
+        tools.append(make_restore_landing_zone_tool(ctx))
     return tools
 
 
@@ -420,3 +422,60 @@ def make_redeploy_tool(ctx: ChangeContext) -> BaseTool:
         )
 
     return StructuredTool.from_function(redeploy_stack)
+
+
+def make_restore_landing_zone_tool(ctx: ChangeContext) -> BaseTool:
+    def restore_landing_zone(workload: str, reason: str) -> str:
+        """Re-run vending for one workload, to restore what its landing zone stack
+        (stk-lz-<workload>) owns when it drifted: the resource groups and their tags, the app
+        identities and their roles, budgets, the cost guard policy. The workload's Bicep does
+        not own these, so redeploy_stack can't put them back. Starts the deploy-vending
+        workflow for the workload; it waits for one human approval (GitHub environment
+        "vend"), and the next nightly scan closes the finding once Azure Policy re-evaluates.
+        Only in fix runs on a finding."""
+        if ctx.issue is None:
+            return json.dumps({"error": "restore_landing_zone is only for fix runs on a finding"})
+        ws = ctx.workspace
+        name = workload.strip().lower()
+        if (
+            not re.fullmatch(r"[a-z][a-z0-9-]{1,20}", name)
+            or not (ws.path / "workloads" / name / "landing-zone.bicepparam").is_file()
+        ):
+            return json.dumps({"error": f"no workloads/{name}/landing-zone.bicepparam on main"})
+        if "landing-zone" in ctx.dispatched:
+            return json.dumps({"error": "this run already started deploy-vending"})
+        inputs = {"workload": name}
+        if ctx.dry_run:
+            ctx.dispatched.append("landing-zone")
+            return json.dumps(
+                {
+                    "dry_run": True,
+                    "workflow": "deploy-vending.yml",
+                    "inputs": inputs,
+                    "reason": reason,
+                }
+            )
+        args = [
+            "api",
+            "-X",
+            "POST",
+            "repos/{owner}/{repo}/actions/workflows/deploy-vending.yml/dispatches",
+            "-f",
+            "ref=main",
+            "-f",
+            f"inputs[workload]={name}",
+        ]
+        try:
+            ws.gh(*args)
+        except WorkspaceError as exc:
+            return json.dumps({"error": str(exc)})
+        ctx.dispatched.append("landing-zone")
+        return json.dumps(
+            {
+                "started": f"deploy-vending for {name} (stk-lz-{name}) from main",
+                "approval": "waits for one approval on the GitHub environment 'vend'",
+                "result": f"the next nightly scan closes #{ctx.issue} once the policy re-evaluates",
+            }
+        )
+
+    return StructuredTool.from_function(restore_landing_zone)

@@ -11,6 +11,11 @@ description: Fix a policy finding on a workload (missing tags, region not allowe
 2. Common fixes:
    - **Tags**: add the missing key to the `tags` parameter in each `.bicepparam`, or to
      `allTags` in the template if it is derived (workload, environment).
+   - **Resource group tags** (the finding's resource is `rg-<workload>-<env>` itself): the
+     landing zone stack `stk-lz-<workload>` sets them, from `landing-zone.bicepparam` and
+     the pipeline's owner and cost center. If that file is right, the tag was removed by
+     hand: call `restore_landing_zone` (no pull request). deploy-vending waits for one
+     approval; the next scan closes the issue.
    - **Region**: use `location` from the resource group; never hard-code a region.
    - **Public network access**: set `publicNetworkAccess: 'Disabled'` where the service
      allows it. If the workload needs public access (POC: no private endpoints), the only

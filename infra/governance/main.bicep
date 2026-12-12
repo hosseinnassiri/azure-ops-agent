@@ -5,7 +5,7 @@
 targetScope = 'subscription'
 
 metadata name = 'Ops Agent governance (subscription)'
-metadata description = 'Allowed locations, required and inherited tags, sandbox cost guard, budgets, and the agent\'s event triggers.'
+metadata description = 'Allowed locations, required and inherited tags, Key Vault RBAC, sandbox cost guard, budgets, and the agent\'s event triggers.'
 
 param location string
 
@@ -49,6 +49,7 @@ var builtIn = {
   allowedRgLocations: '/providers/Microsoft.Authorization/policyDefinitions/e765b5de-1225-4ba3-bd56-1ac6695af988'
   requireRgTag: '/providers/Microsoft.Authorization/policyDefinitions/96670d01-0a4d-4649-9c89-2d3abc0a5025'
   inheritRgTag: '/providers/Microsoft.Authorization/policyDefinitions/ea3f2387-9b95-492a-a190-fcdc54f7b070'
+  keyVaultRbac: '/providers/Microsoft.Authorization/policyDefinitions/12d4fa5e-1f9f-4c21-97a9-b99b3c6611b5'
 }
 var contributorRoleId = '/providers/Microsoft.Authorization/roleDefinitions/b24988ac-6180-42a0-ab88-20f7382dd24c'
 
@@ -110,6 +111,27 @@ module inheritTag 'br/public:avm/res/authorization/policy-assignment/sub-scope:0
     }
   }
 ]
+
+// ---------- Key Vault permission model ----------
+// Turning a vault from Azure RBAC to access policies lets anyone with vaults/write grant
+// themselves data access, and the workload deploy identities (Contributor) cannot turn it
+// back: that needs unrestricted roleAssignments/write (Owner). So it is denied up front, for
+// everyone, instead of being left to the drift scan. Every vault here is AVM with
+// enableRbacAuthorization: true. Deny only acts on create and update requests; a vault
+// already on access policies shows as non-compliant and needs an Owner to switch it back.
+
+module keyVaultRbac 'br/public:avm/res/authorization/policy-assignment/sub-scope:0.1.0' = {
+  name: 'gov-keyvault-rbac'
+  params: {
+    name: 'opsagent-keyvault-rbac'
+    displayName: 'Ops Agent: Key Vault must use the Azure RBAC permission model'
+    description: 'Denies vaults that use access policies (creating one, or switching one to them).'
+    policyDefinitionId: builtIn.keyVaultRbac
+    location: location
+    parameters: { effect: { value: 'Deny' } }
+    nonComplianceMessages: [{ message: 'Key Vaults use the Azure RBAC permission model (enableRbacAuthorization: true). Change it through a pull request, not the portal.' }]
+  }
+}
 
 // ---------- Sandbox cost guard ----------
 // Backstop for the OPA sandbox cost rules (policies/rego/opsagent/change/sandbox_cost.rego),

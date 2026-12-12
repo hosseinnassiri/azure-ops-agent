@@ -70,10 +70,23 @@ Copy the structure of `workloads/pilot/main.bicep`, which is held to its own des
   test: the placeholder serves only `/`, so never `/health` or `/healthz` until the real
   image has that path. With Entra ID sign-in on the app, use `unauthenticatedClientAction:
   'Return401'`; the smoke test counts 401/403 as up.
+- Once the app has a readiness endpoint that checks its dependencies as the app identity
+  (pilot's `/readyz`), also output `readyUrl`: the post-deploy check then needs HTTP 200
+  there, not just an answer. Leave it out for the placeholder image and for apps behind
+  sign-in (their readiness path would answer 401).
 
 Then `bicep format` each file, `get_deployment_snapshot` on each `<env>.bicepparam`,
 `bicep_validate` on `workloads/<name>/main.bicep` (its design step must pass), and hand over
 to the verifier.
+
+## Update: a revised design for a built workload
+
+A design pull request can change a workload that is already built. CI then calls the build
+"pending" (the design changed after the last commit to the Bicep) and reports conformance
+differences as warnings, so the design can merge first. `opsagent build <name>` sees the same
+and runs an update: bring `landing-zone.bicepparam` and the Bicep in line with the revised
+design in one pull request, which must pass conformance like any build. A new environment
+needs its landing zone vended first (change only the landing zone request, then build again).
 
 ## Changes to a designed workload
 

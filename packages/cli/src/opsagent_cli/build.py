@@ -12,6 +12,11 @@ workload's Bicep deploys with identities that only exist after the landing zone 
 The command looks at the base branch to pick the step. In both, ``bicep_validate`` runs the
 conformance check (``opsagent.conformance``), so the PR is refused until the build matches the
 design.
+
+A built workload whose design was revised later (a design pull request merged after the last
+commit to its Bicep: CI calls that "build pending" and only warns on conformance) gets an
+update step: one change run that brings the landing zone request and the Bicep in line with
+the revised design.
 """
 
 import os
@@ -41,6 +46,7 @@ NAME = re.compile(r"^[a-z][a-z0-9]{1,7}$")
 class BuildStep(StrEnum):
     LANDING_ZONE = "landing-zone"
     WORKLOAD = "workload"
+    UPDATE = "update"
     BUILT = "built"
 
 
@@ -48,8 +54,19 @@ def design_path(name: str) -> str:
     return f"workloads/{name}/design/design.yaml"
 
 
-def build_step(name: str, exists: Callable[[str], bool]) -> BuildStep:
-    """Which build step is next for ``name``, given what exists on the base branch."""
+def build_paths(name: str) -> list[str]:
+    """The files a build writes (git pathspecs): the landing zone request, main.bicep and
+    the environment parameter files."""
+    return [f"workloads/{name}/main.bicep", f"workloads/{name}/*.bicepparam"]
+
+
+def build_step(
+    name: str,
+    exists: Callable[[str], bool],
+    design_ahead: Callable[[str], bool] = lambda _name: False,
+) -> BuildStep:
+    """Which build step is next for ``name``, given what exists on the base branch and
+    whether its design changed after the last commit to its build (``design_ahead``)."""
     if not NAME.match(name):
         raise SetupError(f"workload '{name}' must be 2 to 8 lower-case letters or digits")
     if not exists(design_path(name)):
@@ -61,6 +78,8 @@ def build_step(name: str, exists: Callable[[str], bool]) -> BuildStep:
         return BuildStep.LANDING_ZONE
     if not exists(f"workloads/{name}/main.bicep"):
         return BuildStep.WORKLOAD
+    if design_ahead(name):
+        return BuildStep.UPDATE
     return BuildStep.BUILT
 
 
@@ -84,6 +103,25 @@ class PathCheck:
     def __call__(self, path: str) -> bool:
         return self._git("cat-file", "-e", f"{self.ref}:{path}").returncode == 0
 
+    def design_ahead(self, name: str) -> bool:
+        """True when the last commit to workloads/<name>/design is newer than every commit to
+        the build files and did not touch them itself (same rule as scripts/check-bicep.sh).
+        A shallow clone can't tell: False."""
+        if self._git("rev-parse", "--is-shallow-repository").stdout.strip() != "false":
+            return False
+        last = self._git("rev-list", "-1", self.ref, "--", f"workloads/{name}/design")
+        commit = last.stdout.strip()
+        if last.returncode != 0 or not commit:
+            return False
+        paths = build_paths(name)
+        touched = self._git(
+            "diff-tree", "--no-commit-id", "--name-only", "-r", "--root", commit, "--", *paths
+        )
+        if touched.returncode != 0 or touched.stdout.strip():
+            return False
+        later = self._git("rev-list", "--count", f"{commit}..{self.ref}", "--", *paths)
+        return later.returncode == 0 and later.stdout.strip() == "0"
+
 
 def build_request(name: str, step: BuildStep) -> str:
     design = design_path(name)
@@ -94,6 +132,23 @@ def build_request(name: str, step: BuildStep) -> str:
         "(the design rules plus conformance of the build with the design): it must pass "
         "before the verifier and the pull request."
     )
+    if step is BuildStep.UPDATE:
+        return (
+            f"{common}\n\nUpdate step: {name} is built, and its design was revised after the "
+            "last change to its Bicep (the revision is signed off on main). Bring the build in "
+            "line with the revised design, in one pull request: read the design's git history "
+            f"(what changed in {design} since the build) and run bicep_validate on "
+            f"workloads/{name}/main.bicep first; its conformance lines list what differs. "
+            f"If the environments, budgets or app_roles changed, delegate to lz_vendor for "
+            f"workloads/{name}/landing-zone.bicepparam. If components, SKUs, auto_stop, "
+            f"diagnostics or alerts changed, delegate to bicep_author for main.bicep and the "
+            "<env>.bicepparam files. A new environment needs its landing zone vended before "
+            "its Bicep can deploy: then change only landing-zone.bicepparam in this run and "
+            "say that opsagent build must run again after deploy-vending. Removing a component "
+            "or an environment deletes resources: say so in the pull request. If conformance "
+            "shows no differences and the revision needs no build change (wording, "
+            "rationale, pricing notes), change nothing, open no pull request and say so."
+        )
     if step is BuildStep.LANDING_ZONE:
         return (
             f"{common}\n\nStep 1 of 2, the landing zone. Delegate to lz_vendor: write "
@@ -135,12 +190,14 @@ def build(
     root = Path(os.getcwd())
     name = workload.strip().lower()
     try:
-        step = build_step(name, PathCheck(root, base or "main"))
+        check = PathCheck(root, base or "main")
+        step = build_step(name, check, check.design_ahead)
         if step is BuildStep.BUILT:
             typer.echo(
-                f"{name} is built (landing zone and main.bicep are on the base branch). "
-                "CI and bicep_validate check it against the design; use opsagent change "
-                "for changes, and update the design in the same pull request."
+                f"{name} is built (landing zone and main.bicep are on the base branch, and no "
+                "design change came after them). CI and bicep_validate check it against the "
+                "design; use opsagent change for changes, and update the design in the same "
+                "pull request."
             )
             return
         typer.secho(f"build {name}: {step.value} step", fg=typer.colors.CYAN, err=True)

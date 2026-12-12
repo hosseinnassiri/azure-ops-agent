@@ -295,6 +295,8 @@ module apiErrors 'br/public:avm/res/insights/metric-alert:0.4.1' = if (alertsEna
 
 output apiUrl string = 'https://${api.outputs.fqdn}'
 output healthUrl string = 'https://${api.outputs.fqdn}${apiHealthPath}'
+@description('Readiness (Key Vault and PostgreSQL as the app identity). The post-deploy check needs 200 here.')
+output readyUrl string = 'https://${api.outputs.fqdn}/readyz'
 output keyVaultUri string = kv.outputs.uri
 output databaseFqdn string = databaseEnabled ? (pg!.outputs.?fqdn ?? '') : ''
 output appIdentityClientId string = app.clientId

@@ -109,6 +109,16 @@ and one PR per milestone (or per two or three tasks), each PR green on CI before
   `jobs serve`
 - [ ] Re-run `scripts/bootstrap-azure.sh` (Owner) to create the what-if role, then the first
   live scan; tune `feedback_loop.noise_properties` from it
+- [x] Readiness after deploy: a template that outputs `readyUrl` (pilot's `/readyz`, which
+  checks Key Vault and PostgreSQL as the app identity) must answer 200 in the post-deploy
+  check of every pipeline deploy and redeploy, not just `/healthz`
+- [x] Key Vault permission model: governance denies vaults on access policies (built-in
+  "Azure Key Vault should use RBAC permission model", Deny). The Contributor deploy
+  identities can't switch a vault back (that needs unrestricted roleAssignments/write), so
+  the switch is blocked instead of left to the scan
+- [x] Resource group tag findings: the landing zone stack owns them, so fix runs call
+  `restore_landing_zone` (deploy-vending for that workload, one approval) instead of
+  redeploying the workload
 - [x] Alert loop (FR-19, UC7): pilot's API 5xx metric alert; `opsagent jobs run
   alert-triage` (every 10 minutes) finds fired alerts in Resource Graph, files one issue per
   rule and target, posts an `incident_triage` comment and starts a fix run when the cause is
@@ -180,8 +190,10 @@ Slice 2, build from the design:
   extra component types, SKUs match where the snapshot shows one). A change PR that departs
   from the design fails until it updates the design in the same PR
 - [x] Back-fill `workloads/pilot/design/` so the pilot is held to a design too
-- [ ] Revising the design of a built workload: a design PR alone fails conformance in CI, so
-  for now the change and its design update go in one `opsagent change` PR
+- [x] Revising the design of a built workload: when the design changed after the last commit
+  to the build, CI calls the build pending and reports conformance differences as warnings,
+  so a design PR can merge alone; `opsagent build <name>` then runs an update step that
+  brings the landing zone request and the Bicep in line (one PR, full conformance)
 
 Slice 3, prove it:
 - [x] Design eval set (`agent-config/evals/designs.yaml`): 6 requests (web app with API and

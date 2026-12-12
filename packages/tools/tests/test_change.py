@@ -313,6 +313,7 @@ def repo(tmp_path: Path) -> Path:
     _git(clone, "config", "user.name", "t")
     (clone / "workloads" / "pilot").mkdir(parents=True)
     (clone / "workloads" / "pilot" / "dev.bicepparam").write_text("param apiMaxReplicas = 2\n")
+    (clone / "workloads" / "pilot" / "landing-zone.bicepparam").write_text("// lz\n")
     (clone / "policies" / "data").mkdir(parents=True)
     (clone / "policies" / "data" / "config.yaml").write_text("x: 1\n")
     _git(clone, "add", ".")
@@ -522,8 +523,31 @@ def test_parameter_only_change_opens_without_a_sandbox_deploy(repo: Path) -> Non
 
 def test_redeploy_is_only_offered_in_fix_runs() -> None:
     assert "redeploy_stack" not in _tools(FakeExec("{}"))
+    assert "restore_landing_zone" not in _tools(FakeExec("{}"))
     ctx = ChangeContext(run_id="r1", workspace=ChangeWorkspace(Path("."), "r1"), issue=12)
     assert "redeploy_stack" in _tools(FakeExec("{}"), ctx)
+    assert "restore_landing_zone" in _tools(FakeExec("{}"), ctx)
+
+
+@needs_git
+def test_restore_landing_zone_dispatches_vending_once(repo: Path) -> None:
+    gh = FakeGh()
+    ws = ChangeWorkspace(repo, "r7", runner=gh)
+    ws.create()
+    ctx = ChangeContext(run_id="r7", workspace=ws, issue=47)
+    tool = _tools(FakeExec("{}"), ctx)["restore_landing_zone"]
+    bad = json.loads(tool.invoke({"workload": "refdata", "reason": "r"}))
+    assert "no workloads/refdata/landing-zone.bicepparam" in bad["error"]
+    out = json.loads(tool.invoke({"workload": "pilot", "reason": "costCenter tag removed"}))
+    assert out["started"].startswith("deploy-vending for pilot")
+    call = gh.calls[-1]
+    assert "repos/{owner}/{repo}/actions/workflows/deploy-vending.yml/dispatches" in call
+    assert "inputs[workload]=pilot" in call
+    assert ctx.dispatched == ["landing-zone"]
+    assert (
+        "already started" in json.loads(tool.invoke({"workload": "pilot", "reason": "r"}))["error"]
+    )
+    ws.remove()
 
 
 def test_fix_run_pr_body_closes_the_issue() -> None:

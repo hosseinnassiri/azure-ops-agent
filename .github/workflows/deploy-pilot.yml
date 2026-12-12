@@ -10,7 +10,7 @@ name: deploy-pilot
 # pull requests it is only built, and a code change must bump app/VERSION. After merge the
 # image is pushed to ghcr.io/<owner>/pilot-api:<VERSION> unless that tag exists, before dev
 # deploys it (main.bicep's apiImage default reads the same VERSION file). The post-deploy smoke
-# test calls the app's /healthz (output healthUrl).
+# test calls the app's /healthz (output healthUrl), then /readyz (output readyUrl) must return 200.
 
 on:
   workflow_dispatch:
