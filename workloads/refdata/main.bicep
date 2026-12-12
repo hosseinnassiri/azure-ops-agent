@@ -50,15 +50,6 @@ param apiErrorThreshold int = 5
 @minValue(1)
 param replicaRestartThreshold int = 3
 
-@description('Percentage of the Log Analytics daily cap that fires the ingestion alert.')
-@minValue(1)
-@maxValue(100)
-param logQuotaPercentThreshold int = 80
-
-@description('Environment revision provisioning failures in 15 minutes that fire the alert.')
-@minValue(0)
-param environmentProvisioningFailureThreshold int = 0
-
 @description('Required tags. workload and environment are added from the parameters.')
 param tags object
 
@@ -210,66 +201,6 @@ module api 'br/public:avm/res/app/container-app:0.23.1' = {
   }
 }
 
-module logQuotaAlert 'br/public:avm/res/insights/metric-alert:0.4.1' = if (alertsEnabled && !isSandbox) {
-  params: {
-    name: 'alert-${workloadName}-${envKey}-log-quota'
-    alertDescription: 'Log Analytics daily ingestion approaches the configured cap.'
-    severity: 3
-    evaluationFrequency: 'PT5M'
-    windowSize: 'PT15M'
-    scopes: [
-      law.outputs.resourceId
-    ]
-    targetResourceType: 'Microsoft.OperationalInsights/workspaces'
-    targetResourceRegion: location
-    tags: allTags
-    criteria: {
-      'odata.type': 'Microsoft.Azure.Monitor.SingleResourceMultipleMetricCriteria'
-      allof: [
-        {
-          criterionType: 'StaticThresholdCriterion'
-          name: 'log-ingestion-cap'
-          metricNamespace: 'Microsoft.OperationalInsights/workspaces'
-          metricName: 'Daily Cap Utilization Percentage'
-          operator: 'GreaterThan'
-          threshold: logQuotaPercentThreshold
-          timeAggregation: 'Maximum'
-        }
-      ]
-    }
-  }
-}
-
-module envProvisioningFailures 'br/public:avm/res/insights/metric-alert:0.4.1' = if (alertsEnabled && !isSandbox) {
-  params: {
-    name: 'alert-${workloadName}-${envKey}-env-provisioning'
-    alertDescription: 'Container Apps environment revision provisioning failures exceeded the threshold in 15 minutes.'
-    severity: 2
-    evaluationFrequency: 'PT5M'
-    windowSize: 'PT15M'
-    scopes: [
-      cae.outputs.resourceId
-    ]
-    targetResourceType: 'Microsoft.App/managedEnvironments'
-    targetResourceRegion: location
-    tags: allTags
-    criteria: {
-      'odata.type': 'Microsoft.Azure.Monitor.SingleResourceMultipleMetricCriteria'
-      allof: [
-        {
-          criterionType: 'StaticThresholdCriterion'
-          name: 'revision-provisioning-failures'
-          metricNamespace: 'Microsoft.App/managedEnvironments'
-          metricName: 'Revision Provisioning Failures'
-          operator: 'GreaterThan'
-          threshold: environmentProvisioningFailureThreshold
-          timeAggregation: 'Total'
-        }
-      ]
-    }
-  }
-}
-
 module apiErrors 'br/public:avm/res/insights/metric-alert:0.4.1' = if (alertsEnabled && !isSandbox) {
   params: {
     name: 'alert-${workloadName}-${envKey}-api-5xx'
@@ -329,7 +260,7 @@ module apiReplicaRestarts 'br/public:avm/res/insights/metric-alert:0.4.1' = if (
           criterionType: 'StaticThresholdCriterion'
           name: 'api-restarts'
           metricNamespace: 'Microsoft.App/containerApps'
-          metricName: 'Container Restart Count'
+          metricName: 'RestartCount'
           operator: 'GreaterThan'
           threshold: replicaRestartThreshold
           timeAggregation: 'Total'

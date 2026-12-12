@@ -41,7 +41,8 @@ components:
     auth: entra
     public: false
     diagnostics: true
-    alerts: ["Daily ingestion approaches cap"]
+    alerts: []
+    no_alerts_reason: Azure Monitor has no metric for daily cap usage; the daily cap itself bounds spend.
     monthly_cost: {dev: 0, test: 0, prd: 0}
     pricing:
       dev: {unit_price: 2.99, unit: consumption, usage: 0}
@@ -55,7 +56,8 @@ components:
     auth: managed-identity
     public: false
     diagnostics: true
-    alerts: ["Environment revision provisioning failures above 0 in 15 minutes"]
+    alerts: []
+    no_alerts_reason: Container Apps environments have no failure metric; the api 5xx and restart alerts cover the app.
     depends_on: [log]
     monthly_cost: {dev: 0, test: 0, prd: 0}
     pricing:

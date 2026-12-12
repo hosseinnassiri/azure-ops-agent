@@ -54,7 +54,7 @@ flowchart LR
 2. Microsoft Entra ID authenticates the caller.
 3. The Container App authorizes the authenticated user and serves reference data from the JSON file.
 4. The Container App writes platform and console diagnostics to Log Analytics.
-5. Azure Monitor alerts on API failures, restarts, environment provisioning issues, and workspace ingestion near the daily cap.
+5. Azure Monitor alerts on API failures and replica restarts.
 6. The JSON file is refreshed monthly through the application delivery process.
 
 # Components
@@ -109,7 +109,7 @@ flowchart LR
 |---|---|
 | AVM modules only for all resources | Design stays within supported module set, but less room for custom patterns |
 | Diagnostics for every component to Log Analytics | Centralized logs, but minimal telemetry to save cost |
-| At least one alert per component | Basic supportability, but not a full SRE alert catalogue |
+| Alerts on the API only (no platform metric for the others) | Basic supportability, but not a full SRE alert catalogue |
 
 ## Performance efficiency
 
@@ -158,8 +158,8 @@ Retail pricing source: Azure Retail Prices API, `canadacentral`, USD, retrieved 
 # Operations
 
 ## Alerts
-- **log:** daily ingestion approaches cap.
-- **env:** environment revision provisioning failures above 0 in 15 minutes.
+- **log:** none. Azure Monitor has no metric for daily cap usage; the daily cap itself bounds spend.
+- **env:** none. Container Apps environments have no failure metric; the api alerts cover the app.
 - **api:** HTTP 5xx above 5 in 5 minutes; replica restarts above 3 in 15 minutes.
 
 ## Diagnostics
