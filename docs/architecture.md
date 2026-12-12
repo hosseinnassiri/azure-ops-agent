@@ -392,16 +392,15 @@ The agent also loads the relevant rules and their rationale as a skill. That way
 - **OpenTelemetry to Application Insights:** platform metrics, errors, run counts, approval wait times and MCP server health, next to the rest of your Azure monitoring.
 - **Business dashboards:** drift count, compliance score, time to remediate, PRs opened and merged, sandbox spend and LLM spend.
 
-### Azure Monitor health models (optional, after the pilot is running)
+### Azure Monitor health models (M7)
 
-Once the pilot runs, each workload gets an [Azure Monitor health model](https://learn.microsoft.com/azure/azure-monitor/health-models/overview), starting with `pilot`. A health model combines metric, log and Resource Health signals into one health state per entity, then rolls that state up to the whole workload.
+Each workload environment gets an [Azure Monitor health model](https://learn.microsoft.com/azure/azure-monitor/health-models/overview), starting with `pilot`. A health model combines metric, log and Resource Health signals into one health state per entity, then rolls that state up to the whole workload.
 
-- **Defined in Bicep:** each workload's model lives in `bicep-infra` next to the workload and goes through the same PR flow. Health models support infrastructure as code.
-- **Read by the agent:** the incident triage subagent reads the current health state and the timeline for alert triage and root-cause analysis. The verifier reads it again after a deployment to confirm the workload is still healthy.
-- **Health-state alerts:** they use the existing action groups, so they reach the agent through the same `/webhooks/azure-monitor` path with no new plumbing.
-- **Cost:** each active metric, log or Prometheus signal is billed monthly. Resource Health signals and disabled signals are free. Start each model with Resource Health signals plus a few key metrics, and add signals only when they earn their place.
-
-This is not part of the POC scope. It is an optional step once the pilot is stable.
+- **Defined in Bicep:** `hm-<workload>-<env>` lives in the environment's stack next to the workload and goes through the same PR flow, built from a shared module. Its identity `id-<workload>-<env>-health` comes from vending with Reader on the group, because deploy identities can't assign roles.
+- **Read by the agent:** a read-only `health_state` tool gives the incident triage subagent and the verifier the current state, the unhealthy entities and the recent timeline. The deploy pipeline reads it again after a deployment and fails on Unhealthy.
+- **Health-state alerts:** alert rules on the root entity, with no action group. `alert-triage` finds them in Resource Graph like the workload's other alerts, and the event path picks them up once it is live.
+- **Cost:** a metric signal is 0.30 USD a month, log signals 0.50 to 3, and Resource Health signals are free. Each model starts with Resource Health signals plus at most 4 metric signals, and no log signals in the POC.
+- **Region:** the model sits in the workload's region. Microsoft recommends another region so the model survives a regional outage; the single-region POC accepts that trade-off.
 
 ### Self-improvement loop
 

@@ -67,7 +67,7 @@ These targets are my proposal. Adjust them before work starts.
 | UC7 | On-call engineer | get a triage report when an alert fires, and a fix when the cause is in infrastructure | Within 10 minutes, a comment on the alert's issue lists likely causes, recent changes and KQL evidence. If the cause is in Bicep the agent owns, it opens a fix PR. |
 | UC8 | Platform lead | see what the agent did, why, and what it learned | Every run has a Langfuse trace, an OPA decision log and an Episode linked to its PR or issue. Lessons that repeat across runs become proposed skill updates, as PRs to agent-config. |
 
-**Optional, after the pilot runs:** UC9. As an on-call engineer, I want triage and post-deploy checks to use the workload's Azure Monitor health model. Accepted when the triage comment and the PR's post-deploy check both show the `pilot` health state and the unhealthy entities.
+**M7:** UC9. As an on-call engineer, I want triage and post-deploy checks to use the workload's Azure Monitor health model. Accepted when the triage comment and the PR's post-deploy check both show the `pilot` health state and the unhealthy entities.
 
 ## Functional requirements
 
@@ -119,11 +119,11 @@ These targets are my proposal. Adjust them before work starts.
 - FR-21: Every tool call goes through the OPA middleware. A deny stops the call, returns the reason to the model, and is logged.
 - FR-22: The agent never sees credentials. Tokens are injected into the sandbox and MCP servers by the platform.
 
-**Optional: health models (after the pilot runs)**
+**Health models (M7)**
 
-- FR-23: Each workload has one Azure Monitor health model defined in Bicep in `workloads/<name>/`, starting with `pilot`. It uses Resource Health signals first and adds metric or log signals only where needed.
+- FR-23: Each workload environment has one Azure Monitor health model defined in Bicep in `workloads/<name>/`, starting with `pilot`. It uses Resource Health signals first and at most 4 metric signals per environment; no log signals in the POC.
 - FR-24: A read-only `health_state(workload)` tool returns the current health state, the unhealthy entities and the recent timeline. The incident triage subagent and the verifier use it.
-- FR-25: Health-state alerts use the existing action groups and arrive through `/webhooks/azure-monitor` like any other alert.
+- FR-25: Health-state alerts on the root entity are found by `alert-triage` in Resource Graph like any other alert (and through the event path once it is live).
 
 ## Non-functional requirements
 
@@ -298,6 +298,7 @@ The web chat (Agent Chat UI) talks to the same API, using the LangGraph streamin
 | Gate 2: dev changes shipped and a landing zone vended | 10 | Partly met |
 | M5 Promotion, feedback loop and review | 10 to 12 | Feedback loop live: scan, alert triage, fix runs; all 3 live e2e scenarios pass (2026-12-10). Rollback, prd approval in chat, issue commands, reflection open |
 | M6 Architecture to deployment | after M5 | Design and build built: `opsagent design` ran live on the PC (dry run), `opsagent build` and the conformance check not run live yet; evals and live end to end open |
+| M7 Health models | after M6 | Planned 2026-12-12 |
 
 The plan is 12 weeks for 2 to 3 engineers. The first gate (week 6) proves the agent understands the subscription before it gets any write path. The second gate (week 10) proves it can ship a change to dev and vend a landing zone. The review (week 12) checks promotion to prd and the feedback loop against the success criteria. Week numbers are estimates.
 
@@ -336,12 +337,14 @@ a deployment through dev, test and prd. Tasks, slices and the done criteria are 
 Server's WAF, Cloud Architect and pricing tools in the sandbox, `opsagent design` and
 `opsagent build`, and a design conformance check.
 
-### M7 Health models (optional, after the pilot runs)
+### M7 Health models
 
-- Health model for `pilot` in Bicep: Resource Health signals plus 3 to 5 key metrics
-- `health_state` tool, wired into incident triage and post-deploy checks
-- Health-state alert rule on the existing action group, then test it end to end through the webhook
-- Review signal cost after one month, then decide which workloads get a model next
+Started 2026-12-12; tasks, slices and the done criteria are in
+[backlog.md](backlog.md#m7-health-models-next). One health model per workload environment
+(`hm-<workload>-<env>`) in the environment's stack, read through an identity that vending
+creates with Reader on the group. Resource Health signals plus at most 4 metric signals per
+environment, root alerts found by `alert-triage`, a `health_state` tool for triage, the
+verifier and the post-deploy check, and a model for every workload `opsagent build` creates.
 
 ## Risks, dependencies and decisions
 
@@ -357,7 +360,7 @@ Server's WAF, Cloud Architect and pricing tools in the sandbox, `opsagent design
 | Schedules and alerts run only while your machine is on | Alerts wait in the Service Bus queue, and a missed nightly drift run starts when the agent does. Hosting the harness in Azure removes this. |
 | Foundry tokens use up the 50 credit and the subscription is disabled mid-month | Token budgets per run, a daily token cap in the middleware, and budget alerts at 50% and 80% |
 
-**Health model cost:** each active metric, log or Prometheus signal is billed monthly, while Resource Health signals are free ([source](https://learn.microsoft.com/azure/azure-monitor/health-models/overview#billing-and-cost-management)). Keep signal counts small and check Cost analysis after the first month.
+**Health model cost:** each active metric signal is 0.30 USD a month and log signals 0.50 to 3 (Canada Central retail prices, 2026-12-12), while Resource Health signals are free ([source](https://learn.microsoft.com/azure/azure-monitor/health-models/overview#billing-and-cost-management)). Keep signal counts small and check Cost analysis after the first month.
 
 **Decisions.** Settled since the first draft: the sp-opsagent-local app registration (created by
 the bootstrap), the rg-sandbox budget (3 a month), and VNet ranges (no agent VNet in the POC;
