@@ -276,16 +276,18 @@ Slice 1, model in Bicep (pilot):
   other than Unknown within 15 minutes
 
 Slice 2, the agent reads it:
-- [ ] `health_state(workload, env)` read-only tool: root state, entities that are not
+- [x] `health_state(workload, env)` read-only tool: root state, entities that are not
   Healthy with their failing signals, and the root's transitions in the last 24 hours
-  (ARM `entities` GET and `getHistory`, as sp-opsagent-local). Given to `incident_triage`,
-  `verifier` and `estate_analyst`
-- [ ] Post-deploy check in deploy-rg-stack: after `readyUrl`, read the root state for up to
-  10 minutes; Unhealthy fails the deploy, Degraded and Unknown are warnings in the summary.
-  The deploy also writes a data annotation on the root (version, run link)
-- [ ] `alert-triage`: health-model alerts become issues like other alerts (one per workload
+  (ARM `entities` GET and `getHistory`, as sp-opsagent-local). Given to `incident_triage`
+  and `estate_analyst` (the verifier only deploys to the sandbox; the deploy pipeline reads
+  the target's model, below)
+- [x] Post-deploy check in deploy-rg-stack: when the stack outputs `healthModelName`, read
+  the root state for up to 10 minutes; Unhealthy twice in a row fails the deploy, Degraded
+  and Unknown are warnings in the summary and the post-deploy PR comment
+- [ ] Data annotation on the root for every deploy (version, run link)
+- [x] `alert-triage`: health-model alerts become issues like other alerts (one per workload
   and environment), and every triage comment for a workload with a model starts with its
-  health state and unhealthy entities (UC9)
+  health state and unhealthy entities (UC9). Not seen live yet
 - [ ] Estate graph: `HealthModel` node linked to its workload and the resources its
   entities watch, so `impact_of` can say which entity a change touches
 

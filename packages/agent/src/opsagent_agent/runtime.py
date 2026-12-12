@@ -42,6 +42,7 @@ from opsagent_tools import (
     McpError,
     McpStdioClient,
     SandboxSpec,
+    arm_client,
     learn_mcp,
     make_azure_mcp_tools,
     make_azure_tools,
@@ -49,6 +50,7 @@ from opsagent_tools import (
     make_change_tools,
     make_design_tools,
     make_graph_tools,
+    make_health_tools,
     make_learn_mcp_tools,
     sandbox_azure_mcp,
     sandbox_bicep_mcp,
@@ -214,10 +216,14 @@ def _azure_tools(settings: Settings, notes: list[str]) -> list[BaseTool]:
 
     cred = credential()
     rg = ResourceGraph(cred, settings.subscription_id)
+    arm_get, arm_post = arm_client(
+        lambda: cred.get_token("https://management.azure.com/.default").token
+    )
+    health = make_health_tools(arm_get, arm_post, settings.subscription_id)
     workspace = settings.log_analytics_workspace_id
     if not workspace:
         notes.append("log_query off: OPSAGENT_LOG_ANALYTICS_WORKSPACE_ID is not set")
-        return make_azure_tools(rg.query)
+        return make_azure_tools(rg.query) + health
     logs_client = LogsQueryClient(cred)
 
     def logs(query: str, span: timedelta, target: str | None) -> list[dict[str, Any]]:
@@ -229,7 +235,7 @@ def _azure_tools(settings: Settings, notes: list[str]) -> list[BaseTool]:
             rows.extend(dict(zip(cols, row, strict=False)) for row in table.rows)
         return rows
 
-    return make_azure_tools(rg.query, logs)
+    return make_azure_tools(rg.query, logs) + health
 
 
 def _bicep_mcp_tools(

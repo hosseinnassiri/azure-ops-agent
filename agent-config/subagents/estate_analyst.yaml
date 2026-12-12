@@ -4,4 +4,4 @@ description: >
   (agent, sandbox and workload resource groups), using the estate graph and Resource Graph. Read-only.
 model_role: subagent_default
 prompt: prompts/estate_analyst.md
-tools: [graph_query, impact_of, resource_graph_query, log_query]
+tools: [graph_query, impact_of, resource_graph_query, log_query, health_state]

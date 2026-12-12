@@ -325,12 +325,16 @@ def triage_request(issue: Issue) -> str:
     data = json.dumps(f.to_json(), indent=2, sort_keys=True)
     return f"""\
 Triage alert #{issue.number} on workload {f.workload}, environment {f.environment}. \
-Delegate to incident_triage: recent changes to the resource and its resource group (merged \
+Delegate to incident_triage: the workload's health model first \
+(health_state(workload="{f.workload}", environment="{f.environment}")), then recent \
+changes to the resource and its resource group (merged \
 pull requests, deploys, and Resource Graph resourcechanges), the app's logs around the \
 firing time (the workload's own Log Analytics workspace, log-{f.workload}-{f.environment}), \
 and similar past episodes. Change nothing.
 
-Answer for a GitHub comment: the likely causes ranked, each with its evidence (KQL and \
+Answer for a GitHub comment: open with one line on the health model, its state and the \
+entities that are not Healthy with their failing signals (or "No health model" when the \
+workload has none), then the likely causes ranked, each with its evidence (KQL and \
 rows, change IDs, links), then exactly one last line, either `Cause in Bicep: yes` (a \
 setting in workloads/{f.workload}/ caused it or would fix it) or `Cause in Bicep: no`.
 
