@@ -246,7 +246,7 @@ Decisions in this plan (change them in review):
   health alert has fired correctly in an e2e run, then it is dropped
 
 Slice 1, model in Bicep (pilot):
-- [x] Register `Microsoft.CloudHealth` in `scripts/bootstrap-azure.sh` (PR 77). Still to
+- [x] Register `Microsoft.CloudHealth` in `scripts/bootstrap-azure.sh` (PR 78). Still to
   check live: `healthmodels` lists `canadacentral`
 - [x] Vending: `id-<workload>-<env>-health` with Reader on `rg-<workload>-<env>`; re-vend
   pilot (vend approval). Add Reader to the sandbox delegable roles so a sandbox run can
