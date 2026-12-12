@@ -155,8 +155,13 @@ jobs:
               echo "smoke test skipped: the stack has no ${{ inputs.smoke-url-output }} output"
             else
               echo "smoke test: $url"
-              # Scale-to-zero apps need a cold start; retry for up to 2 minutes.
-              curl --fail --silent --show-error --retry 12 --retry-delay 10 --retry-all-errors -o /dev/null "$url"
+              # Scale-to-zero apps need a cold start; retry for up to 2 minutes. 2xx/3xx pass, and
+              # so do 401/403: the app answered and Entra ID sign-in blocks anonymous calls (same
+              # rule as local/sandbox/bin/opsagent-deploy).
+              code=$(curl --silent --show-error --retry 12 --retry-delay 10 --retry-all-errors \
+                -o /dev/null -w '%{http_code}' "$url") || { echo "smoke test failed: no answer ($code)"; exit 1; }
+              echo "smoke test: HTTP $code"
+              [[ "$code" =~ ^([23]|40[13]$) ]] || { echo "smoke test failed: HTTP $code"; exit 1; }
             fi
           fi
       - name: Post-deploy result on the pull request
