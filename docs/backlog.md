@@ -246,26 +246,32 @@ Decisions in this plan (change them in review):
   health alert has fired correctly in an e2e run, then it is dropped
 
 Slice 1, model in Bicep (pilot):
-- [ ] Register `Microsoft.CloudHealth` in `infra/bootstrap` and check that `healthmodels`
-  lists `canadacentral`
-- [ ] Vending: `id-<workload>-<env>-health` with Reader on `rg-<workload>-<env>`; re-vend
+- [x] Register `Microsoft.CloudHealth` in `scripts/bootstrap-azure.sh` (PR 78). Still to
+  check live: `healthmodels` lists `canadacentral`
+- [x] Vending: `id-<workload>-<env>-health` with Reader on `rg-<workload>-<env>`; re-vend
   pilot (vend approval). Add Reader to the sandbox delegable roles so a sandbox run can
   deploy a model with its own identity (bootstrap re-run, also needed for
   `id-opsagent-events`)
-- [ ] `infra/modules/health-model.bicep`: root, one entity per component given as a list
+- [x] `infra/modules/health-model.bicep`: root, one entity per component given as a list
   (resource ID, kind, impact, metric signals), relationships, authentication setting, root
   alerts. Raw resources unless AVM has a module by then (exception in `exceptions.yaml`, like
   the What-If role)
-- [ ] Pilot model: root `pilot` -> API (Container App: Resource Health, 5xx requests,
+- [x] Pilot model: root `pilot` -> API (Container App: Resource Health, 5xx requests,
   restarts) -> Key Vault (Resource Health, availability, impact Limited) and PostgreSQL in dev
   (Resource Health, `is_db_alive`, impact Limited because `db-schedule` stops it every night
   and weekend: a stopped dev database makes the root Degraded, never Unhealthy, and dev has no
   Degraded alert); Container Apps environment as a child of the API. `healthModelEnabled`
   parameter, on in every environment
-- [ ] Policy and checks: `microsoft.cloudhealth/healthmodels` allowed by the cost guard and
+- [x] Policy and checks: `microsoft.cloudhealth/healthmodels` allowed by the cost guard and
   the design policy, treated as a supporting type by `opsagent.conformance` (designs don't
   list it); a Rego rule that caps metric signals per environment (config value 4) and bans
-  log signals; PSRule and what-if noise for the new types tuned in the drift scan
+  log signals (counted on the `bicep snapshot`, so entity resource IDs are built from names).
+  What-if noise for the new types: tune after the first live scan
+- [ ] Turn the model on: bootstrap re-run (Reader for the sandbox), deploy-vending for pilot
+  (vend approval), then `healthModelEnabled = true` in pilot's parameter files and
+  `healthModelInSandbox` on. Confirm the root entity name, the authentication setting's
+  `managedIdentityName` for a user-assigned identity and the `dimensionFilter` syntax on the
+  first deploy
 - [ ] Deployed to pilot dev, test and prd by the normal deploy; every entity shows a state
   other than Unknown within 15 minutes
 

@@ -29,7 +29,7 @@ echo "== resource providers"
 # Deploy identities are Contributor on resource groups and cannot register providers, so the
 # Owner registers every namespace the templates use. A new subscription has few registered.
 providers=(
-  Microsoft.AlertsManagement Microsoft.App Microsoft.CognitiveServices Microsoft.Consumption Microsoft.DBforPostgreSQL
+  Microsoft.AlertsManagement Microsoft.App Microsoft.CloudHealth Microsoft.CognitiveServices Microsoft.Consumption Microsoft.DBforPostgreSQL
   Microsoft.EventGrid Microsoft.Insights Microsoft.KeyVault Microsoft.ManagedIdentity Microsoft.Network
   Microsoft.Logic Microsoft.OperationalInsights
   Microsoft.PolicyInsights Microsoft.ServiceBus

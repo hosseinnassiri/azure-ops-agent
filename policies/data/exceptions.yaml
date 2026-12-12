@@ -11,6 +11,30 @@ opsagent_exceptions:
         definition module (avm/ptn/authorization/role-definition) deploys at management-group
         scope only, and the POC has no management group access.
       approvedBy: hosseinnassiri
+    - type: microsoft.cloudhealth/healthmodels
+      path: infra/modules/health-model.bicep
+      reason: >-
+        Azure Monitor health models (M7). No AVM module exists for Microsoft.CloudHealth yet
+        (checked 2026-12-12); the shared module keeps every workload's model the same shape.
+      approvedBy: hosseinnassiri
+    - type: microsoft.cloudhealth/healthmodels/authenticationsettings
+      path: infra/modules/health-model.bicep
+      reason: >-
+        Azure Monitor health models (M7). No AVM module exists for Microsoft.CloudHealth yet
+        (checked 2026-12-12); the shared module keeps every workload's model the same shape.
+      approvedBy: hosseinnassiri
+    - type: microsoft.cloudhealth/healthmodels/entities
+      path: infra/modules/health-model.bicep
+      reason: >-
+        Azure Monitor health models (M7). No AVM module exists for Microsoft.CloudHealth yet
+        (checked 2026-12-12); the shared module keeps every workload's model the same shape.
+      approvedBy: hosseinnassiri
+    - type: microsoft.cloudhealth/healthmodels/relationships
+      path: infra/modules/health-model.bicep
+      reason: >-
+        Azure Monitor health models (M7). No AVM module exists for Microsoft.CloudHealth yet
+        (checked 2026-12-12); the shared module keeps every workload's model the same shape.
+      approvedBy: hosseinnassiri
   # - type: microsoft.example/widgets
   #   path: workloads/pilot/main.bicep
   #   reason: No AVM module exists yet (tracked in Azure/bicep-registry-modules#1234)

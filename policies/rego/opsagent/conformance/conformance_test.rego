@@ -120,3 +120,28 @@ test_snapshot_error_denies if {
 	x := json.patch(good, [{"op": "replace", "path": "/builds/prd", "value": {"error": "boom"}}])
 	"prd: the deployment snapshot failed: boom" in denies(x)
 }
+
+# Health models (M7): a supporting type, with a cap on billed metric signals.
+entity(n, metric, other) := {"type": "Microsoft.CloudHealth/healthmodels/entities", "name": n, "sku": null, "tags": null, "signals": {"metric": metric, "other": other}}
+
+with_health(entities) := object.union(good, {"builds": {
+	"dev": {"resources": array.concat(dev_build.resources, array.concat(
+		[res("Microsoft.CloudHealth/healthmodels", "hm-shop-dev", null, {})],
+		entities,
+	))},
+	"prd": prd_build,
+}})
+
+test_health_model_is_not_a_component if {
+	count(denies(with_health([entity("api", 2, []), entity("db", 1, [])]))) == 0
+}
+
+test_too_many_metric_signals_denied if {
+	some m in denies(with_health([entity("api", 3, []), entity("db", 2, [])]))
+	contains(m, "5 metric signals")
+}
+
+test_log_signals_denied if {
+	some m in denies(with_health([entity("api", 1, ["azureLogAnalytics"])]))
+	contains(m, "azureLogAnalytics")
+}

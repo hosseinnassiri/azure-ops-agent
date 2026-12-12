@@ -1,6 +1,6 @@
 // One environment of a vended workload landing zone, inside its resource group
-// rg-<workload>-<env>: the app identity and its data-plane roles, the optional VNet, and the
-// cost guard policy. Called by ../main.bicep (as id-vend) for dev, test and prd.
+// rg-<workload>-<env>: the app identity and its data-plane roles, the health model identity
+// (Reader on the group, M7), the optional VNet, and the cost guard policy. Called by ../main.bicep (as id-vend) for dev, test and prd.
 //
 // Sandbox mode (environmentName = 'sandbox', runId): the agent's verifier deploys this module
 // into rg-sandbox to prove a landing zone request works before it opens the PR. Names then
@@ -42,6 +42,7 @@ var allTags = union(tags, { workload: workloadName, environment: environmentName
 // Roles the agent's own identity may grant inside rg-sandbox (infra/bootstrap,
 // sandboxDelegableRoles). Other roles are left out of sandbox runs, not failed.
 var sandboxGrantable = [
+  'acdd72a7-3385-48ef-bd42-f606fba81ae7' // Reader
   '4633458b-17de-408a-b874-0445c86b69e6' // Key Vault Secrets User
   '7f951dda-4ed3-4680-a7ca-43fe172d538d' // AcrPull
   'ba92f5b4-2d11-453d-a403-e96b0029c9fe' // Storage Blob Data Contributor
@@ -68,6 +69,31 @@ module appRoles 'br/public:avm/res/authorization/role-assignment/rg-scope:0.1.1'
     }
   }
 ]
+
+// Identity of the workload's Azure Monitor health model (M7). The model reads Resource Health
+// and platform metrics of the resources in this group, which needs Reader; deploy identities
+// can't assign roles, so vending creates the identity and the role and the workload's stack
+// only references it.
+var readerRoleId = 'acdd72a7-3385-48ef-bd42-f606fba81ae7'
+
+module healthId 'br/public:avm/res/managed-identity/user-assigned-identity:0.6.0' = {
+  name: 'lz-id-${workloadName}-${envKey}-health'
+  params: {
+    name: 'id-${workloadName}-${envKey}-health'
+    location: location
+    tags: allTags
+  }
+}
+
+module healthReader 'br/public:avm/res/authorization/role-assignment/rg-scope:0.1.1' = {
+  name: 'lz-ra-health-${envKey}'
+  params: {
+    principalId: healthId.outputs.principalId
+    principalType: 'ServicePrincipal'
+    roleDefinitionIdOrName: readerRoleId
+    description: '${workloadName} ${environmentName} health model identity'
+  }
+}
 
 // Two subnets out of the /24: apps (a /25, delegated to Container Apps workload-profile
 // environments, which need at least a /27) and private endpoints (a /27). The rest is spare.
@@ -114,4 +140,5 @@ module costGuard 'br/public:avm/res/authorization/policy-assignment/rg-scope:0.1
 output appIdentityName string = 'id-${workloadName}-${envKey}'
 output appIdentityClientId string = appId.outputs.clientId
 output appIdentityPrincipalId string = appId.outputs.principalId
+output healthIdentityName string = 'id-${workloadName}-${envKey}-health'
 output vnetResourceId string = !empty(addressPrefix) ? vnet!.outputs.resourceId : ''
