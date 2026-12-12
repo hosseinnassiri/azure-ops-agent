@@ -209,6 +209,95 @@ Done when: one plain-language request gives a design PR that passes `opsagent.de
 15 minutes; after the design merge the workload reaches dev with no manual Bicep edits in under
 60 minutes, not counting approvals; the conformance check passes; 5 of the 6 design evals pass.
 
+## M7 Health models (next)
+Started 2026-12-12. Each workload environment gets an
+[Azure Monitor health model](https://learn.microsoft.com/azure/azure-monitor/health-models/overview)
+in its own Bicep, so the agent reads one health state per workload (and the entities that make
+it unhealthy) instead of reasoning over single alerts. Starts with `pilot`, then every workload
+that `opsagent build` creates.
+
+Facts this plan rests on (checked 2026-12-12):
+- `Microsoft.CloudHealth/healthmodels` is GA (API `2026-11-01`), with child `entities`,
+  `relationships`, `signaldefinitions`, `authenticationsettings` and `discoveryrules`. It has
+  `az monitor health-models` commands and an Azure MCP Server tool
+  (`monitor_healthmodels_entity_get`)
+- Retail prices list health model meters in Canada Central, so the model can sit next to the
+  workload. Microsoft recommends a different region from the monitored resources; the POC
+  keeps one region and records that as a WAF trade-off
+- Price per month: metric signal 0.30 USD, log signal 0.50 to 3 (by frequency), Resource
+  Health signals free, health API calls 0.01 per 1,000
+- The model reads metrics through a managed identity that needs Reader on the resources (and
+  Monitoring Reader on any Log Analytics workspace a log signal queries). Deploy identities
+  are Contributor only, so the role assignment belongs to vending
+- Entity alerts (Degraded, Unhealthy) are ordinary Azure Monitor alerts with optional action
+  groups, so `alert-triage` can find them in Resource Graph like the pilot's 5xx alert
+
+Decisions in this plan (change them in review):
+- One model per environment, in the environment's stack (`stk-<workload>-<env>`), named
+  `hm-<workload>-<env>`. One deploy identity owns it and a stack delete removes it
+- Signals: Resource Health on every entity (free) plus at most 4 metric signals per
+  environment (1.20 USD a month each, 3.60 for pilot's three). No log signals in the POC
+- The model's identity `id-<workload>-<env>-health` comes from vending with Reader on its own
+  resource group (Reader is already on id-vend's delegable list), the same way the app
+  identity does
+- Alerts on the root entity only (Unhealthy Sev 1 everywhere, Degraded Sev 3 in test and
+  prd), no action group: the
+  polling path works while the PC is off. The resource-level 5xx alert stays until the
+  health alert has fired correctly in an e2e run, then it is dropped
+
+Slice 1, model in Bicep (pilot):
+- [ ] Register `Microsoft.CloudHealth` in `infra/bootstrap` and check that `healthmodels`
+  lists `canadacentral`
+- [ ] Vending: `id-<workload>-<env>-health` with Reader on `rg-<workload>-<env>`; re-vend
+  pilot (vend approval). Add Reader to the sandbox delegable roles so a sandbox run can
+  deploy a model with its own identity (bootstrap re-run, also needed for
+  `id-opsagent-events`)
+- [ ] `infra/modules/health-model.bicep`: root, one entity per component given as a list
+  (resource ID, kind, impact, metric signals), relationships, authentication setting, root
+  alerts. Raw resources unless AVM has a module by then (exception in `exceptions.yaml`, like
+  the What-If role)
+- [ ] Pilot model: root `pilot` -> API (Container App: Resource Health, 5xx requests,
+  restarts) -> Key Vault (Resource Health, availability, impact Limited) and PostgreSQL in dev
+  (Resource Health, `is_db_alive`, impact Limited because `db-schedule` stops it every night
+  and weekend: a stopped dev database makes the root Degraded, never Unhealthy, and dev has no
+  Degraded alert); Container Apps environment as a child of the API. `healthModelEnabled`
+  parameter, on in every environment
+- [ ] Policy and checks: `microsoft.cloudhealth/healthmodels` allowed by the cost guard and
+  the design policy, treated as a supporting type by `opsagent.conformance` (designs don't
+  list it); a Rego rule that caps metric signals per environment (config value 4) and bans
+  log signals; PSRule and what-if noise for the new types tuned in the drift scan
+- [ ] Deployed to pilot dev, test and prd by the normal deploy; every entity shows a state
+  other than Unknown within 15 minutes
+
+Slice 2, the agent reads it:
+- [ ] `health_state(workload, env)` read-only tool: root state, entities that are not
+  Healthy with their failing signals, and the root's transitions in the last 24 hours
+  (ARM `entities` GET and `getHistory`, as sp-opsagent-local). Given to `incident_triage`,
+  `verifier` and `estate_analyst`
+- [ ] Post-deploy check in deploy-rg-stack: after `readyUrl`, read the root state for up to
+  10 minutes; Unhealthy fails the deploy, Degraded and Unknown are warnings in the summary.
+  The deploy also writes a data annotation on the root (version, run link)
+- [ ] `alert-triage`: health-model alerts become issues like other alerts (one per workload
+  and environment), and every triage comment for a workload with a model starts with its
+  health state and unhealthy entities (UC9)
+- [ ] Estate graph: `HealthModel` node linked to its workload and the resources its
+  entities watch, so `impact_of` can say which entity a change touches
+
+Slice 3, prove it and spread it:
+- [ ] Live e2e: extend `bad-database-host-alert` (dev) so it also expects the API entity and
+  the root Unhealthy, the root alert, and the health state in the triage comment; once that
+  passes, drop the pilot's resource-level 5xx alert
+- [ ] `opsagent build`: the `build-from-design` skill adds a model to every new workload from
+  `design.yaml` (one entity per component, Resource Health, the component's listed alerts as
+  metric signals inside the cap); the conformance check requires it. Back-fill `refdata`
+- [ ] After one month, compare the health model meters in Cost Management with the estimate
+  and decide whether to keep metric signals in test
+
+Done when: pilot dev, test and prd each show a health state other than Unknown; a seeded
+fault turns the root Unhealthy and the triage comment shows the unhealthy entity within 15
+minutes; the post-deploy check reads the state on every pilot deploy; a newly built workload
+gets a model with no manual Bicep; signal cost stays under 5 USD a month for pilot.
+
 ## Later: agent in Azure (after the POC)
 Moves the jobs off the PC without changing what they do.
 - [ ] One Azure Container Apps job per cron in `agent-config/jobs.yaml` (schedule trigger,
