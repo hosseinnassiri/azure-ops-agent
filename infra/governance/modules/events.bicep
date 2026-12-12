@@ -123,9 +123,12 @@ module alertForwarder 'br/public:avm/res/logic/workflow:0.6.0' = {
 }
 
 // The trigger's callback URL holds its key; it is read at deploy time and kept in the action
-// group only, never in an output.
+// group only, never in an output. The read waits for alertForwarder: without dependsOn ARM
+// reads the existing trigger at the start of the deployment, and the first deploy failed with
+// WorkflowNotFound (2026-12-12).
 resource alertTrigger 'Microsoft.Logic/workflows/triggers@2019-05-01' existing = {
   name: '${logicAppName}/manual'
+  dependsOn: [alertForwarder]
 }
 
 module actionGroup 'br/public:avm/res/insights/action-group:0.8.0' = {
