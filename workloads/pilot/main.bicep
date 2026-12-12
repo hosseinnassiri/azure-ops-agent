@@ -66,8 +66,8 @@ param apiErrorThreshold int = 5
 @description('Azure Monitor health model hm-<workload>-<env> (M7). Needs the vended identity id-<workload>-<env>-health (Reader on the group); in the sandbox the run creates its own, which needs Reader on the agent\'s sandbox delegable list (bootstrap). About 0.30 USD a month per metric signal; Resource Health signals are free.')
 param healthModelEnabled bool = true
 
-@description('Deploy the health model in sandbox runs too. Off until the bootstrap that lets the agent grant Reader in rg-sandbox has run.')
-param healthModelInSandbox bool = false
+@description('Deploy the health model in sandbox runs too (the agent grants its sandbox identity Reader in rg-sandbox; bootstrap re-run 2026-12-12).')
+param healthModelInSandbox bool = true
 
 @description('Required tags. workload and environment are added from the parameters.')
 param tags object
