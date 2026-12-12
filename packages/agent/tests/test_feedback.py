@@ -280,6 +280,7 @@ def test_fired_alerts_and_triage_request() -> None:
     text = triage_request(Issue(5, "t", issue_body(f, "r"), []))
     assert "incident_triage" in text
     assert "log-pilot-dev" in text
+    assert 'health_state(workload="pilot", environment="dev")' in text
     assert "Cause in Bicep: yes" in text
     with pytest.raises(ValueError, match="no Ops Agent finding"):
         triage_request(Issue(6, "t", "", []))

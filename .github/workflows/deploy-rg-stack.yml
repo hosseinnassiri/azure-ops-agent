@@ -185,17 +185,62 @@ jobs:
               exit 1
             fi
           fi
+      - name: Health model check
+        id: health
+        if: ${{ !inputs.plan-only && steps.check.outcome == 'success' }}
+        # M7: when the stack outputs healthModelName (the workload's Azure Monitor health model,
+        # hm-<workload>-<env>), read its root entity for up to 10 minutes. Unhealthy on two
+        # reads in a row fails the deploy; Degraded and Unknown (a new model needs about 15
+        # minutes for its first evaluation) are warnings in the summary.
+        run: |
+          rg="${{ inputs.resource-group }}"
+          hm=$(az stack group show --resource-group "$rg" --name "${{ inputs.stack }}" \
+            --query "outputs.healthModelName.value" -o tsv 2>/dev/null || true)
+          if [[ -z "$hm" || "$hm" == null ]]; then
+            echo "health model check skipped: the stack has no healthModelName output"
+            exit 0
+          fi
+          base="/subscriptions/$(az account show --query id -o tsv)/resourceGroups/$rg/providers/Microsoft.CloudHealth/healthmodels/$hm"
+          api="api-version=2026-11-01"
+          state=Unknown; unhealthy=0
+          for _ in $(seq 1 20); do
+            az rest --method get --url "$base/entities?$api" -o json > entities.json 2>/dev/null || echo '{"value":[]}' > entities.json
+            state=$(jq -r --arg r "$hm" '[.value[] | select(.name == $r) | .properties.healthState][0] // "Unknown"' entities.json)
+            echo "$(date -u +%H:%M:%S) $hm: $state"
+            if [[ "$state" == Unhealthy ]]; then
+              unhealthy=$((unhealthy + 1))
+              (( unhealthy >= 2 )) && break
+            else
+              unhealthy=0
+              [[ "$state" == Healthy ]] && break
+            fi
+            sleep 30
+          done
+          {
+            echo "health model $hm: **$state**"
+            jq -r --arg r "$hm" '.value[] | select(.name != $r and (.properties.healthState // "Unknown") != "Healthy")
+              | "- \(.properties.displayName // .name): \(.properties.healthState // "Unknown")"
+                + ([.properties.signalGroups.azureResource.signals[]? | select(.status.healthState != "Healthy")
+                    | " \(.name)=\(.status.value // "?") (\(.status.healthState // "Unknown"))"] | join(","))' entities.json
+          } | tee health.md >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$state" == Unhealthy ]]; then
+            echo "health model check failed: $hm is Unhealthy after the deploy"
+            exit 1
+          fi
       - name: Post-deploy result on the pull request
         if: ${{ always() && inputs.comment-on-pr && !inputs.plan-only && github.event_name == 'push' }}
         env:
           GH_TOKEN: ${{ github.token }}
           OUTCOME: ${{ steps.check.outcome }}
+          HEALTH: ${{ steps.health.outcome }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
+          [[ "$OUTCOME" == success && "$HEALTH" == failure ]] && OUTCOME=failure
           case "$OUTCOME" in
             success) line="passed: deployed, no changes left in what-if, smoke test answered, readiness 200 where the template has readyUrl" ;;
             skipped) line="not run: the deploy failed or was not approved" ;;
             *) line="failed ($OUTCOME): promotion stops here" ;;
           esac
           printf '### %s post-deploy check\n\n%s ([run](%s))\n' "${{ inputs.environment }}" "$line" "$RUN_URL" > post.md
+          [[ -s health.md ]] && { echo; cat health.md; } >> post.md
           ./scripts/ci/pr-comment.sh "post-deploy:${{ inputs.environment }}" post.md

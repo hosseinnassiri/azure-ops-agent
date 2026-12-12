@@ -10,7 +10,7 @@ package opsagent.authz
 import rego.v1
 
 read_only_tools := {
-	"graph_query", "impact_of", "similar_episodes", "resource_graph_query", "log_query",
+	"graph_query", "impact_of", "similar_episodes", "resource_graph_query", "log_query", "health_state",
 	"bicep_validate", "whatif", "read_file", "ls", "glob", "grep", "write_todos", "task",
 }
 

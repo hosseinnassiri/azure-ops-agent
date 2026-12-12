@@ -25,6 +25,7 @@ from opsagent_tools.design_mcp import (
     sandbox_azure_mcp,
 )
 from opsagent_tools.graph import impact_of, make_graph_tools, similar_episodes
+from opsagent_tools.health import arm_client, make_health_tools, read_health_state
 from opsagent_tools.offload import OffloadResult, estimate_tokens, offload_if_large
 from opsagent_tools.sandbox import DockerSandbox, SandboxError, SandboxSpec
 from opsagent_tools.workspace import ChangeWorkspace, WorkspaceError
@@ -41,6 +42,7 @@ __all__ = [
     "SandboxError",
     "SandboxSpec",
     "WorkspaceError",
+    "arm_client",
     "estimate_tokens",
     "impact_of",
     "learn_mcp",
@@ -50,9 +52,11 @@ __all__ = [
     "make_change_tools",
     "make_design_tools",
     "make_graph_tools",
+    "make_health_tools",
     "make_learn_mcp_tools",
     "offload_if_large",
     "preview_only_change",
+    "read_health_state",
     "render_design_pr_body",
     "render_pr_body",
     "sandbox_azure_mcp",
