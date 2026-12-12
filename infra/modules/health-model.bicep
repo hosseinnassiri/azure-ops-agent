@@ -42,7 +42,7 @@ param unhealthyAlertSeverity severity = 'Sev1'
 @description('Severity of the root alert when the workload is Degraded. Empty: no alert.')
 param degradedAlertSeverity severity = ''
 
-@description('Action groups for the root alerts. Empty: the alerts are only found by polling.')
+@description('Action groups for the root alerts. The API needs at least one, so empty means no alerts.')
 param actionGroupIds string[] = []
 
 @export()
@@ -117,12 +117,12 @@ resource root 'Microsoft.CloudHealth/healthmodels/entities@2026-11-01' = {
     displayName: rootDisplayName
     canvasPosition: { x: 0, y: 0 }
     alerts: {
-      unhealthy: empty(unhealthyAlertSeverity) ? null : {
+      unhealthy: empty(unhealthyAlertSeverity) || empty(actionGroupIds) ? null : {
         severity: unhealthyAlertSeverity
         description: '${rootDisplayName} is unhealthy (health model ${name}).'
         actionGroupIds: actionGroupIds
       }
-      degraded: empty(degradedAlertSeverity) ? null : {
+      degraded: empty(degradedAlertSeverity) || empty(actionGroupIds) ? null : {
         severity: degradedAlertSeverity
         description: '${rootDisplayName} is degraded (health model ${name}).'
         actionGroupIds: actionGroupIds
