@@ -41,10 +41,15 @@ github_tools := {"open_pull_request", "open_design_pull_request", "upsert_issue"
 # environment to restore drift (redeploy_stack, M5 fix runs). Both follow the environment gate.
 promotion_tools := {"promote", "redeploy_stack"}
 
+# Re-runs vending for one workload to restore what its landing zone stack owns (resource group
+# tags, identities, roles; M5 fix runs). Allowed here: deploy-vending itself waits for one
+# approval on the GitHub "vend" environment, and it deploys main, never the agent's edits.
+vending_tools := {"restore_landing_zone"}
+
 # Always pause for a human, whatever the environment.
 approval_tools := {"delete_resource", "delete_stack"}
 
-known_tools := ((((((read_only_tools | bicep_mcp_tools) | design_tools) | workspace_tools) | github_tools) | promotion_tools) | approval_tools) | {"sandbox_deploy"}
+known_tools := (((((((read_only_tools | bicep_mcp_tools) | design_tools) | workspace_tools) | github_tools) | promotion_tools) | vending_tools) | approval_tools) | {"sandbox_deploy"}
 
 env := input.target.environment
 

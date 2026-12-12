@@ -179,3 +179,10 @@ test_design_pr_needs_a_workload_name if {
 	bad := json.patch(ok, [{"op": "replace", "path": "/tool/args/workload", "value": "../policies"}])
 	not authz.decision.allow with input as bad
 }
+
+# The GitHub "vend" environment approval is the gate for restore_landing_zone, not the run.
+test_restore_landing_zone_allowed_without_run_approval if {
+	d := authz.decision with input as call("restore_landing_zone", null)
+	d.allow
+	not d.requires_approval
+}

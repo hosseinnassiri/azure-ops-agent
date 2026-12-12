@@ -46,7 +46,10 @@ right from evidence (who changed the resource, and whether a pull request did). 
 value is intended, run the change flow above; the pull request closes the issue. If the
 Bicep is right, call `redeploy_stack` once for that workload and environment instead of
 opening a pull request: the pipeline redeploys main and posts the result on the issue (prd
-pauses for an approval). If neither is safe, change nothing and say why.
+pauses for an approval). A finding on the resource group itself (a removed tag) belongs to
+the landing zone stack, not the workload Bicep: if its landing-zone.bicepparam is right, call
+`restore_landing_zone` once for that workload instead (deploy-vending waits for one human
+approval). If neither is safe, change nothing and say why.
 
 Design runs (when you hold open_design_pull_request, M6): the user describes a workload and
 wants an architecture, not a change. Do not write Bicep and do not delegate to bicep_author,

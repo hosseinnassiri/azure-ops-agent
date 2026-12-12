@@ -329,6 +329,17 @@ def test_fix_request_treats_the_finding_as_data() -> None:
     assert f.fingerprint in text
     policy = _finding(kind="compliance", klass="noncompliant", properties=())
     assert "policy-remediation" in fix_request(Issue(8, "t", issue_body(policy, "s"), []))
+    assert "restore_landing_zone" not in fix_request(Issue(8, "t", issue_body(policy, "s"), []))
+    rg = _finding(
+        kind="compliance",
+        klass="noncompliant",
+        properties=(),
+        resource_id="/subscriptions/s/resourcegroups/rg-pilot-dev",
+        resource_type="microsoft.resources/subscriptions/resourcegroups",
+    )
+    rg_text = fix_request(Issue(47, "t", issue_body(rg, "s"), []))
+    assert "call restore_landing_zone for workload pilot" in rg_text
+    assert "stk-lz-pilot" in rg_text
     with pytest.raises(IssueError, match="no Ops Agent finding"):
         fix_request(Issue(number=9, title="t", body="hand-written", labels=[]))
 

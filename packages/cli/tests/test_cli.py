@@ -182,6 +182,7 @@ def test_build_steps_follow_what_is_on_main() -> None:
     assert build_step("shop", exists) is BuildStep.WORKLOAD
     have.add("workloads/shop/main.bicep")
     assert build_step("shop", exists) is BuildStep.BUILT
+    assert build_step("shop", exists, lambda name: name == "shop") is BuildStep.UPDATE
 
     lz = build_request("shop", BuildStep.LANDING_ZONE)
     assert "lz_vendor" in lz
@@ -190,6 +191,54 @@ def test_build_steps_follow_what_is_on_main() -> None:
     assert "rg-shop-<env>" in wl
     assert "autoStop" in wl
     assert "build-from-design" in wl
+    up = build_request("shop", BuildStep.UPDATE)
+    assert "revised" in up
+    assert "lz_vendor" in up
+    assert "bicep_author" in up
+
+
+def test_design_ahead_follows_git_history(tmp_path: Path) -> None:
+    import subprocess  # noqa: PLC0415
+
+    from opsagent_cli.build import PathCheck  # noqa: PLC0415
+
+    origin = tmp_path / "origin"
+    work = tmp_path / "work"
+
+    def git(cwd: Path, *args: str) -> None:
+        subprocess.run(  # noqa: S603
+            ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args],  # noqa: S607
+            cwd=cwd,
+            check=True,
+            capture_output=True,
+        )
+
+    def commit(paths: dict[str, str], msg: str) -> None:
+        for rel, text in paths.items():
+            f = work / rel
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text(text)
+        git(work, "add", "-A")
+        git(work, "commit", "-m", msg)
+        git(work, "push", "-q", "origin", "HEAD:main")
+
+    origin.mkdir()
+    git(origin, "init", "-q", "--bare", "-b", "main")
+    git(tmp_path, "clone", "-q", str(origin), str(work))
+    git(work, "checkout", "-q", "-b", "main")
+    commit(
+        {
+            "workloads/shop/design/design.yaml": "v1\n",
+            "workloads/shop/main.bicep": "// v1\n",
+            "workloads/shop/dev.bicepparam": "// v1\n",
+        },
+        "design and build together",
+    )
+    assert not PathCheck(work, "main").design_ahead("shop")
+    commit({"workloads/shop/design/design.yaml": "v2\n"}, "revised design")
+    assert PathCheck(work, "main").design_ahead("shop")
+    commit({"workloads/shop/dev.bicepparam": "// v2\n"}, "build follows")
+    assert not PathCheck(work, "main").design_ahead("shop")
 
 
 def test_build_without_a_design_is_one_line(
@@ -205,6 +254,10 @@ def test_build_without_a_design_is_one_line(
 
         def __call__(self, path: str) -> bool:
             del path
+            return False
+
+        def design_ahead(self, name: str) -> bool:
+            del name
             return False
 
     monkeypatch.setattr(build, "PathCheck", NothingOnMain)
