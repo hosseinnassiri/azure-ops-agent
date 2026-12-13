@@ -20,10 +20,12 @@
 //   id-opsagent-events      sends to the agent-triggers queue only (Azure Service Bus Data
 //                           Sender on rg-opsagent): the Event Grid subscription and alert Logic
 //                           App of infra/governance use it
-//   agent principal         sp-opsagent-local (an app registration made by the script): Reader
-//                           and Ops Agent What-If Reader (what-if only, for the drift scan) on
-//                           the subscription, Contributor + constrained RBAC Administrator on
-//                           rg-sandbox, data-plane roles on rg-opsagent
+//   agent principals        sp-opsagent-local (an app registration made by the script, for the
+//                           agent on a PC) and id-opsagent (managed identity of the agent's
+//                           Container Apps jobs, M8), with the same rights (modules/agent-roles):
+//                           Reader and Ops Agent What-If Reader (what-if only, for the drift
+//                           scan) on the subscription, Contributor + constrained RBAC
+//                           Administrator on rg-sandbox, data-plane roles on rg-opsagent
 targetScope = 'subscription'
 
 metadata name = 'Ops Agent bootstrap (single subscription)'
@@ -47,6 +49,9 @@ param agentPrincipalId string = ''
 @description('Object ID of the human admin (you). Gets data-plane access to rg-opsagent (Key Vault secrets, Foundry). Empty skips it.')
 param adminPrincipalId string = ''
 
+@description('Name of the agent-lz Service Bus namespace in rg-opsagent (scripts/bootstrap-azure.sh looks it up). Empty skips the event job\'s queue role, e.g. before deploy-agent-lz first ran; run the bootstrap again after it.')
+param agentServiceBusNamespace string = ''
+
 @description('Required tags. workload and environment are set per resource group.')
 param tags object
 
@@ -67,6 +72,8 @@ var role = {
   sbDataSender: '69a216fc-b8fb-44d8-bc22-1f3c2cd27a39'
   azureAiUser: '53ca6127-db72-4b80-b1b0-d745d6d5456d'
   openAiUser: '5e0bd9bd-7b93-4f28-af87-19fc36ad61bd'
+  miOperator: 'f1a07417-d97a-45cb-824c-7a7467783830'
+  sbDataOwner: '090c5cfd-751d-490a-894a-3ce6f1109419'
 }
 
 // Roles id-vend may hand out (spec: "Subscription and access"). Owner, User Access
@@ -271,23 +278,13 @@ module vendPolicy 'br/public:avm/res/authorization/role-assignment/sub-scope:0.1
   }
 }
 
-module agentReader 'br/public:avm/res/authorization/role-assignment/sub-scope:0.1.1' = if (!empty(agentPrincipalId)) {
-  name: 'bootstrap-ra-agent-reader'
-  params: {
-    principalId: agentPrincipalId
-    principalType: 'ServicePrincipal'
-    roleDefinitionIdOrName: role.reader
-    description: 'Ops Agent: read the whole subscription (estate graph, what-if, triage)'
-  }
-}
-
 // Drift scan (M5, FR-17): what-if of main against each workload environment, as the agent.
 // Reader cannot call what-if (Microsoft.Resources/deployments/whatIf/action), and no built-in
 // role has it without write rights, so this custom role adds only that action. What-if
 // changes nothing; with --validation-level ProviderNoRbac it checks read rights only. No AVM
 // module defines a role at subscription scope (avm/ptn/authorization/role-definition is
 // management-group only): exception in policies/data/exceptions.yaml.
-resource whatIfRole 'Microsoft.Authorization/roleDefinitions@2022-04-01' = if (!empty(agentPrincipalId)) {
+resource whatIfRole 'Microsoft.Authorization/roleDefinitions@2022-04-01' = {
   name: guid(subscription().id, 'opsagent-whatif-reader')
   properties: {
     roleName: 'Ops Agent What-If Reader'
@@ -300,16 +297,6 @@ resource whatIfRole 'Microsoft.Authorization/roleDefinitions@2022-04-01' = if (!
         notActions: []
       }
     ]
-  }
-}
-
-module agentWhatIf 'br/public:avm/res/authorization/role-assignment/sub-scope:0.1.1' = if (!empty(agentPrincipalId)) {
-  name: 'bootstrap-ra-agent-whatif'
-  params: {
-    principalId: agentPrincipalId
-    principalType: 'ServicePrincipal'
-    roleDefinitionIdOrName: whatIfRole.id
-    description: 'Ops Agent: nightly drift scan (what-if of main against each workload environment)'
   }
 }
 
@@ -358,31 +345,6 @@ module appKvSecrets 'br/public:avm/res/authorization/role-assignment/rg-scope:0.
   }
 ]
 
-var agentSandboxRoles = [
-  { id: role.contributor, condition: null, purpose: 'deploy per-run verification stacks' }
-  {
-    id: role.rbacAdmin
-    condition: constrainedRbac(sandboxDelegableRoles)
-    purpose: 'grant data-plane roles to sandbox resources only'
-  }
-]
-
-module agentSandbox 'br/public:avm/res/authorization/role-assignment/rg-scope:0.1.1' = [
-  for (r, i) in agentSandboxRoles: if (!empty(agentPrincipalId)) {
-    name: 'bootstrap-ra-agent-sandbox-${i}'
-    scope: resourceGroup('rg-sandbox')
-    dependsOn: [platformRgs]
-    params: {
-      principalId: agentPrincipalId
-      principalType: 'ServicePrincipal'
-      roleDefinitionIdOrName: r.id
-      description: 'Ops Agent: ${r.purpose}'
-      conditionVersion: r.condition == null ? null : '2.0'
-      condition: r.condition
-    }
-  }
-]
-
 // The sandbox-cleanup job deletes leftover stacks. Contributor cannot delete role
 // assignments, so a stack holding one (a landing zone sandbox run grants its app identity
 // roles) failed to delete; this lets the job remove the same roles the agent may grant.
@@ -400,26 +362,78 @@ module cleanupSandboxRbac 'br/public:avm/res/authorization/role-assignment/rg-sc
   }
 }
 
-var agentOpsRoles = [
-  { id: role.kvSecretsUser, purpose: 'read its own secrets (GitHub App key)' }
-  { id: role.sbDataReceiver, purpose: 'receive alerts from the agent-triggers queue' }
-  { id: role.azureAiUser, purpose: 'call Foundry models' }
-  { id: role.openAiUser, purpose: 'call Foundry models on the OpenAI endpoint' }
-]
+// ---------- The agent's identities and rights ----------
 
-module agentOps 'br/public:avm/res/authorization/role-assignment/rg-scope:0.1.1' = [
-  for (r, i) in agentOpsRoles: if (!empty(agentPrincipalId)) {
-    name: 'bootstrap-ra-agent-ops-${i}'
-    scope: resourceGroup('rg-opsagent')
-    dependsOn: [platformRgs]
-    params: {
-      principalId: agentPrincipalId
-      principalType: 'ServicePrincipal'
-      roleDefinitionIdOrName: r.id
-      description: 'Ops Agent: ${r.purpose}'
-    }
+// The agent in Azure (M8): its Container Apps jobs run as this identity.
+module agentId 'br/public:avm/res/managed-identity/user-assigned-identity:0.6.0' = {
+  name: 'bootstrap-id-opsagent'
+  scope: resourceGroup('rg-opsagent-identity')
+  dependsOn: [platformRgs]
+  params: {
+    name: 'id-opsagent'
+    location: location
+    tags: union(tags, { workload: 'opsagent', environment: 'poc' })
   }
-]
+}
+
+module agentRoles 'modules/agent-roles.bicep' = {
+  name: 'bootstrap-agent-roles-id-opsagent'
+  dependsOn: [platformRgs]
+  params: {
+    principalId: agentId.outputs.principalId
+    label: 'id-opsagent'
+    whatIfRoleId: whatIfRole.id
+    role: role
+    sandboxRbacCondition: constrainedRbac(sandboxDelegableRoles)
+  }
+}
+
+// deploy-agent-lz (as id-deploy-opsagent) attaches id-opsagent to the agent's jobs, which
+// needs the identity's assign action; Contributor on rg-opsagent doesn't cover another group.
+module agentIdOperator 'br/public:avm/ptn/authorization/resource-role-assignment:0.1.2' = {
+  name: 'bootstrap-ra-deploy-opsagent-id-opsagent'
+  scope: resourceGroup('rg-opsagent-identity')
+  params: {
+    resourceId: agentId.outputs.resourceId
+    principalId: deployIds[opsIdx].outputs.principalId
+    principalType: 'ServicePrincipal'
+    roleDefinitionId: role.miOperator
+    description: 'id-deploy-opsagent: attach id-opsagent to the agent jobs'
+  }
+}
+
+// The event job's scale rule reads the agent-triggers queue length, which Service Bus only
+// shows with Manage rights: Data Owner on that one queue.
+module agentQueueOwner 'br/public:avm/ptn/authorization/resource-role-assignment:0.1.2' = if (!empty(agentServiceBusNamespace)) {
+  name: 'bootstrap-ra-id-opsagent-queue'
+  scope: resourceGroup('rg-opsagent')
+  params: {
+    resourceId: resourceId(
+      subscription().subscriptionId,
+      'rg-opsagent',
+      'Microsoft.ServiceBus/namespaces/queues',
+      agentServiceBusNamespace,
+      'agent-triggers'
+    )
+    principalId: agentId.outputs.principalId
+    principalType: 'ServicePrincipal'
+    roleDefinitionId: role.sbDataOwner
+    description: 'id-opsagent: event job scale rule reads the agent-triggers queue length'
+  }
+}
+
+// The agent on a PC: sp-opsagent-local, made by scripts/bootstrap-azure.sh.
+module localAgentRoles 'modules/agent-roles.bicep' = if (!empty(agentPrincipalId)) {
+  name: 'bootstrap-agent-roles-sp-opsagent-local'
+  dependsOn: [platformRgs]
+  params: {
+    principalId: agentPrincipalId
+    label: 'sp-opsagent-local'
+    whatIfRoleId: whatIfRole.id
+    role: role
+    sandboxRbacCondition: constrainedRbac(sandboxDelegableRoles)
+  }
+}
 
 var adminOpsRoles = [role.kvSecretsOfficer, role.azureAiUser, role.openAiUser]
 
@@ -456,3 +470,10 @@ output appIdentities array = [
     principalId: appIds[i].outputs.principalId
   }
 ]
+
+output agentIdentity object = {
+  name: 'id-opsagent'
+  clientId: agentId.outputs.clientId
+  principalId: agentId.outputs.principalId
+  resourceId: agentId.outputs.resourceId
+}

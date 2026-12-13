@@ -62,6 +62,9 @@ elif [[ ! -f local/secrets/sp-opsagent-local.pem ]]; then
 fi
 agent_oid=$(az ad sp show --id "$app_id" --query id -o tsv)
 export OPSAGENT_AGENT_PRINCIPAL_ID=$agent_oid
+# The agent-lz queue, once deploy-agent-lz has run: the event job's scale rule needs a role on it.
+OPSAGENT_AGENT_SB_NAMESPACE=$(az servicebus namespace list -g rg-opsagent --query "[0].name" -o tsv 2>/dev/null || true)
+export OPSAGENT_AGENT_SB_NAMESPACE
 
 echo "== bootstrap deployment"
 # GitHub's OIDC subject for this repo. With immutable subjects on (this repo) it is
@@ -94,6 +97,9 @@ Bootstrap done.
 
 Agent (local): AZURE_CLIENT_ID=$app_id AZURE_TENANT_ID=$tenant
   certificate: local/secrets/sp-opsagent-local.pem (scripts/local-env.sh wires it into local/.env)
+
+Agent (Azure, M8): id-opsagent clientId=$(jq -r .agentIdentity.value.clientId <<<"$outputs")
+  (deploy-agent-lz looks it up by name; nothing to copy)
 
 GitHub repository variables:
   AZURE_TENANT_ID=$tenant

@@ -351,29 +351,34 @@ Decisions in this plan (change them in review):
 - **Jobs, not an always-on worker.** One Container Apps job per cron entry (schedule trigger,
   `cronExpression` = `cron`, `replicaTimeout` = `timeout_minutes`, 1 vCPU, 2 GiB) running
   `opsagent jobs run <name>`, plus one event job with a Service Bus scale rule on
-  `agent-triggers` running `opsagent jobs serve --drain`. All scale to zero. A CI check keeps
-  the Bicep and `jobs.yaml` in step
+  `agent-triggers` running `opsagent jobs serve --drain`. All scale to zero. The Bicep reads
+  `jobs.yaml` with `loadYamlContent`, so the jobs can't drift from the catalog
 - **Agent image `ghcr.io/hosseinnassiri/opsagent`**: the CLI plus the sandbox tools (az,
   bicep, opa, gh, git), built by CI on main. OPA runs inside the image (`opa run --server`
   started by the entrypoint), so no OPA service
 - **The job container is the sandbox.** A `LocalSandbox` backend runs commands with
   `subprocess` in the run's worktree instead of `docker exec`; the Bicep MCP server starts as
-  a child process. One run per job execution, so runs stay isolated. Dynamic sessions only if
-  that proves too loose
+  a child process. Runs in one container take the sandbox in turn (file lock); sandbox
+  commands get a reduced environment (no GitHub token) and their own Azure CLI session.
+  Dynamic sessions only if that proves too loose
 - **Identity `id-opsagent`** (user-assigned, from bootstrap) with the roles of
   sp-opsagent-local: Reader on the subscription, Ops Agent What-If Reader, Contributor on
   rg-sandbox, and its data roles in rg-opsagent (Foundry, Key Vault, Service Bus). The
-  certificate stays for local runs
+  certificate stays for local runs. Bootstrap also gives id-deploy-opsagent Managed Identity
+  Operator on it (to attach it to the jobs) and id-opsagent Service Bus Data Owner on the
+  `agent-triggers` queue only (the scale rule reads the queue length, which needs Manage)
 - **GitHub as a GitHub App** (`opsagent-bot`, installed on this repo only: contents, pull
   requests, issues read/write). Its private key sits in Key Vault; the job mints an
   installation token at start for `gh` and git. Agent PRs then show the bot as author, which
   also lets aramis review them as someone else
 - **State on Azure Files**: share `opsagent-state` mounted at `/state` holds `.opsagent/usage`
   (the spend ledger, so the monthly cap keeps working) and job logs. Logs also go to
-  Log Analytics through the environment
+  Log Analytics through the environment. Container Apps mounts SMB shares with the account
+  key, so the storage account keeps shared key access (exception in `exceptions.yaml`)
 - **Neo4j CE as one Container App** (`ca-neo4j`, 0.5 vCPU, 1 GiB, one replica, internal TCP
-  ingress, data on Azure Files) with a nightly `neo4j-admin database dump` to Blob. Treated as
-  rebuildable: `opsagent graph sync --full` restores estate nodes. Moves in December with the
+  ingress, which needs no VNet; data on Azure Files mounted with `nobrl`). Community Edition
+  can only dump a stopped database, so the backup is the share's 7-day soft delete for now,
+  and the graph is treated as rebuildable: `opsagent graph sync --full` restores estate nodes. Moves in December with the
   jobs (aramis, 2026-12-13, accepting the budget risk); its billing is checked a few days in
 - **Postgres and Langfuse stay off in Azure for now.** Jobs are one-shot, so in-memory
   checkpoints are enough; traces from Azure runs go nowhere until a later slice (token use is
@@ -394,19 +399,34 @@ GiB-seconds:
 - Not in this plan: Postgres B1ms for chat threads (about 22 CAD with storage), Langfuse in
   Azure (ClickHouse, Redis and object storage: more than the credit)
 
-Slices:
-- [ ] 1. Agent image and sandbox without Docker: `LocalSandbox`, Bicep MCP as a child process,
-  OPA in the entrypoint, Dockerfile, CI build and push to GHCR. Offline gate and one
-  `opsagent change --no-pr` inside the image on aramis's PC. Code in PR 94:
-  `OPSAGENT_SANDBOX_BACKEND=local`, `images/agent/` (Dockerfile, entrypoint, smoke test),
-  `local/sandbox/bin/opsagent-login` (certificate or managed identity), `agent-image.yml`
-- [ ] 2. Identity and GitHub App: `id-opsagent` and its roles in bootstrap; GitHub App
-  created by aramis (one manual step), key in Key Vault, token minting in the image
-- [ ] 3. Jobs in Azure: `cae-opsagent`, Azure Files state, the cron jobs and the Service Bus
-  event job in agent-lz Bicep, CI check against `jobs.yaml`. Done when drift-nightly,
-  alert-triage and one event-driven drift-check run in Azure with the PC off, and an M5
-  live e2e scenario passes against them
-- [ ] 4. Neo4j in Azure: `ca-neo4j`, nightly dump, `graph sync --full` as a job; check the
-  idle billing after a week and keep it or fall back
+Slices (code for 1 to 4 is in PR 94; `agentHosting` stays false until the rollout):
+- [ ] 1. Agent image and sandbox without Docker: `LocalSandbox` (`OPSAGENT_SANDBOX_BACKEND=local`),
+  Bicep MCP as a child process, OPA in the entrypoint, `images/agent/`, `agent-image.yml` (build
+  and smoke test on PRs, push to GHCR on main). Then one `opsagent change --no-pr` inside the
+  image on aramis's PC
+- [ ] 2. Identity and GitHub App: `id-opsagent` and its rights in bootstrap
+  (`modules/agent-roles.bicep`, shared with sp-opsagent-local); `opsagent-github-token` mints
+  installation tokens from the key in Key Vault for `gh` (wrapper) and Git (credential helper)
+- [ ] 3. Jobs in Azure: `cae-opsagent`, the state share, one job per cron and the event job in
+  agent-lz. Done when drift-nightly, alert-triage and one event-driven drift-check run in
+  Azure with the PC off, and an M5 live e2e scenario passes against them
+- [ ] 4. Neo4j in Azure: `ca-neo4j`; `graph sync --full` against it; check the idle billing
+  after a few days and keep it or fall back
 - [ ] 5. Later, if wanted: chat API in Azure (needs the chat endpoints in `packages/api`,
-  Entra sign-in, Postgres for threads) and tracing from Azure runs
+  Entra sign-in, Postgres for threads), tracing from Azure runs, a Neo4j backup better than
+  soft delete
+
+Rollout (in this order; the steps marked aramis need the subscription Owner or the GitHub
+owner):
+1. aramis: create the GitHub App `opsagent-bot` on the account (no webhook; repository
+   permissions Contents, Pull requests, Issues: read and write; Metadata read), install it on
+   this repository only, and download a private key
+2. aramis: `bash scripts/bootstrap-azure.sh` (adds id-opsagent and its roles)
+3. aramis: `bash scripts/agent-azure-secrets.sh <key.pem>` (Neo4j secrets, App key), then
+   delete the downloaded key
+4. PR: in `infra/agent-lz/main.bicepparam` set `agentHosting = true` and the App ID and
+   installation ID; deploy-agent-lz deploys on merge
+5. Stop `opsagent jobs serve` on the PC, so no job runs twice; check the first runs in Log
+   Analytics (`ContainerAppConsoleLogs_CL`) and the job execution history
+6. Fill the graph: `az containerapp job start -g rg-opsagent -n caj-opsagent-graph-sync`
+   (`opsagent graph sync --full --migrate` against `ca-neo4j`; also the way to rebuild it)

@@ -39,6 +39,14 @@ def sync(
     full: Annotated[bool, typer.Option(help="Also delete what Azure no longer reports.")] = False,
     only: Annotated[Source, typer.Option(help="Run one source only.")] = Source.ALL,
     repo: Annotated[Path, typer.Option(help="Repo root for the Bicep sync.")] = Path(),
+    with_migrate: Annotated[
+        bool,
+        typer.Option(
+            "--migrate",
+            help="Apply schema migrations first (an empty graph, e.g. the agent's own "
+            "Neo4j in Azure on its first run).",
+        ),
+    ] = False,
 ) -> None:
     """Load the subscription from Resource Graph, the repo's Bicep and stacks, policy
     compliance and the workloads' health models into Neo4j."""
@@ -58,6 +66,8 @@ def sync(
     if not settings.subscription_id:
         typer.echo("AZURE_SUBSCRIPTION_ID is not set (run scripts/local-env.sh)", err=True)
         raise typer.Exit(code=2)
+    if with_migrate:
+        migrate()
     cred = credential()
     arg = ResourceGraph(cred, settings.subscription_id)
     stacks = Stacks(cred, settings.subscription_id)

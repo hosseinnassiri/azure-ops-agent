@@ -175,6 +175,27 @@ def test_local_sandbox_timeout_and_exit_codes(tmp_path: Path) -> None:
         assert big.truncated
 
 
+def test_local_sandbox_runs_take_turns(tmp_path: Path) -> None:
+    import threading  # noqa: PLC0415
+
+    first = _local(tmp_path)
+    (tmp_path / "wt2").mkdir()
+    second = LocalSandbox(
+        SandboxSpec(run_id="r2", workspace=tmp_path / "wt2", policies=tmp_path / "pol"),
+        first.paths,
+    )
+    started = threading.Event()
+    first.start()
+    t = threading.Thread(target=lambda: (second.start(), started.set()))
+    t.start()
+    assert not started.wait(0.5)  # the second run waits for the sandbox
+    first.stop()
+    assert started.wait(5)
+    assert second.paths.workspace.resolve() == (tmp_path / "wt2").resolve()
+    second.stop()
+    t.join()
+
+
 def test_local_sandbox_files_and_stdio(tmp_path: Path) -> None:
     with _local(tmp_path) as sbx:
         ws = sbx.paths.workspace

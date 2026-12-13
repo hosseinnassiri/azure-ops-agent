@@ -1324,21 +1324,25 @@ name = "opsagent-cli"
 version = "0.1.0"
 source = { editable = "packages/cli" }
 dependencies = [
+    { name = "azure-identity" },
     { name = "httpx" },
     { name = "opsagent-agent" },
     { name = "opsagent-core" },
     { name = "opsagent-graph" },
     { name = "psycopg-pool" },
+    { name = "pyjwt", extra = ["crypto"] },
     { name = "typer" },
 ]
 
 [package.metadata]
 requires-dist = [
+    { name = "azure-identity", specifier = ">=1.20" },
     { name = "httpx", specifier = ">=0.28" },
     { name = "opsagent-agent", editable = "packages/agent" },
     { name = "opsagent-core", editable = "packages/core" },
     { name = "opsagent-graph", editable = "packages/graph" },
     { name = "psycopg-pool", specifier = ">=3.2" },
+    { name = "pyjwt", extras = ["crypto"], specifier = ">=2.8" },
     { name = "typer", specifier = ">=0.15" },
 ]
 

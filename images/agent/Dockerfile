@@ -30,7 +30,7 @@ ENV UV_PYTHON=python3.12 \
     UV_LINK_MODE=copy \
     UV_COMPILE_BYTECODE=1 \
     UV_PROJECT_ENVIRONMENT=/opt/opsagent/venv \
-    PATH=/opt/opsagent/venv/bin:/opt/opsagent/bin:$PATH \
+    PATH=/opt/opsagent/agent-bin:/opt/opsagent/venv/bin:/opt/opsagent/bin:$PATH \
     OPSAGENT_SANDBOX_BACKEND=local
 
 WORKDIR /src
@@ -40,8 +40,8 @@ RUN uv sync --locked --no-dev --no-editable --package opsagent-cli \
  && opsagent --help >/dev/null \
  && rm -rf /root/.cache/uv
 
-COPY images/agent/agent-entrypoint.sh /opt/opsagent/bin/agent-entrypoint.sh
-RUN chmod +x /opt/opsagent/bin/agent-entrypoint.sh
+COPY images/agent/bin/ /opt/opsagent/agent-bin/
+RUN chmod +x /opt/opsagent/agent-bin/*
 WORKDIR /repo
-ENTRYPOINT ["/opt/opsagent/bin/agent-entrypoint.sh"]
+ENTRYPOINT ["/opt/opsagent/agent-bin/agent-entrypoint.sh"]
 CMD ["--help"]

@@ -15,8 +15,11 @@ is injectable so tests need no Docker.
 environment, at the same paths: ``/workspace`` and ``/opt/opsagent/policies`` become symlinks
 to the run's worktree and policy copy, and the Azure CLI keeps its session under ``/scratch``,
 apart from the agent's own credentials. It is only as isolated as the container it runs in.
+Runs in one container take the sandbox in turn (a file lock under ``/scratch``), because they
+share those paths: ``jobs serve --drain`` may start several runs at once.
 """
 
+import fcntl
 import logging
 import os
 import shlex
@@ -208,6 +211,7 @@ class LocalSandbox(BaseSandbox):
         self.spec = spec
         self.paths = paths or LocalPaths()
         self._started = False
+        self._lock: int | None = None
 
     @property
     def id(self) -> str:
@@ -228,6 +232,17 @@ class LocalSandbox(BaseSandbox):
 
     def start(self) -> None:
         p = self.paths
+        p.scratch.mkdir(parents=True, exist_ok=True)
+        self._lock = os.open(p.scratch / ".sandbox.lock", os.O_CREAT | os.O_RDWR, 0o600)
+        fcntl.flock(self._lock, fcntl.LOCK_EX)  # waits while another run holds the sandbox
+        try:
+            self._start()
+        except BaseException:
+            self._unlock()
+            raise
+
+    def _start(self) -> None:
+        p = self.paths
         _link(p.workspace, self.spec.workspace)
         _link(p.policies, self.spec.policies)
         for d in (p.scratch / "home", p.scratch / "azure"):
@@ -236,15 +251,22 @@ class LocalSandbox(BaseSandbox):
         login = self.execute(p.login, timeout=120)
         log.info("sandbox %s: %s", self.id, login.output.strip())
         if login.exit_code != 0:
+            self.stop()
             raise SandboxError(f"sandbox sign-in failed: {login.output.strip()[:500]}")
 
     def stop(self) -> None:
-        if not self._started:
-            return
-        for link in (self.paths.workspace, self.paths.policies):
-            if link.is_symlink():
-                link.unlink()
-        self._started = False
+        if self._started:
+            for link in (self.paths.workspace, self.paths.policies):
+                if link.is_symlink():
+                    link.unlink()
+            self._started = False
+        self._unlock()
+
+    def _unlock(self) -> None:
+        if self._lock is not None:
+            fcntl.flock(self._lock, fcntl.LOCK_UN)
+            os.close(self._lock)
+            self._lock = None
 
     def __enter__(self) -> "LocalSandbox":
         self.start()

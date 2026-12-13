@@ -8,9 +8,9 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: [infra/agent-lz/**]
+    paths: [infra/agent-lz/**, agent-config/jobs.yaml]
   pull_request:
-    paths: [infra/agent-lz/**]
+    paths: [infra/agent-lz/**, agent-config/jobs.yaml]
 
 permissions:
   contents: read
