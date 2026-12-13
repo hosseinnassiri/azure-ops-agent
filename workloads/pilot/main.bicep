@@ -414,12 +414,6 @@ module healthModel '../../infra/modules/health-model.bicep' = if (deployHealthMo
     unhealthyAlertSeverity: isSandbox ? '' : 'Sev1'
     // dev has no Degraded alert: the nightly database stop degrades it on purpose.
     degradedAlertSeverity: (isSandbox || environmentName == 'dev') ? '' : 'Sev3'
-    // The API needs an action group on each alert (ArrayLengthShort, 2026-12-12). ag-opsagent
-    // (governance) forwards to the agent; the alert processing rule adds the same group, and
-    // Azure calls a group once per alert.
-    actionGroupIds: isSandbox
-      ? []
-      : [resourceId(subscription().subscriptionId, 'rg-opsagent', 'Microsoft.Insights/actionGroups', 'ag-opsagent')]
   }
 }
 
