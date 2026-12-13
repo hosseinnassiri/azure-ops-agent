@@ -126,25 +126,14 @@ resource auth 'Microsoft.CloudHealth/healthmodels/authenticationsettings@2026-11
 }
 
 // The root entity exists with the model and has the model's name; declaring it sets its
-// display name and alerts.
-resource root 'Microsoft.CloudHealth/healthmodels/entities@2026-11-01' = {
-  parent: model
-  name: name
-  properties: {
+// display name and alerts. It is a nested deployment, validated only after alertGroup exists.
+module root 'health-model-root.bicep' = {
+  params: {
+    modelName: model.name
     displayName: rootDisplayName
-    canvasPosition: { x: 0, y: 0 }
-    alerts: {
-      unhealthy: empty(unhealthyAlertSeverity) ? null : {
-        severity: unhealthyAlertSeverity
-        description: '${rootDisplayName} is unhealthy (health model ${name}).'
-        actionGroupIds: alertGroupIds
-      }
-      degraded: empty(degradedAlertSeverity) ? null : {
-        severity: degradedAlertSeverity
-        description: '${rootDisplayName} is degraded (health model ${name}).'
-        actionGroupIds: alertGroupIds
-      }
-    }
+    unhealthyAlertSeverity: unhealthyAlertSeverity
+    degradedAlertSeverity: degradedAlertSeverity
+    actionGroupIds: alertGroupIds
   }
 }
 
@@ -200,6 +189,6 @@ resource relationships 'Microsoft.CloudHealth/healthmodels/relationships@2026-11
 output resourceId string = model.id
 output name string = model.name
 @description('Root entity name, for health_state and the post-deploy check.')
-output rootEntityName string = root.name
+output rootEntityName string = root.outputs.name
 @description('Billed metric signals in this model (Resource Health signals are free).')
 output metricSignalCount int = reduce(map(entities, e => length(e.?signals ?? [])), 0, (acc, n) => acc + n)

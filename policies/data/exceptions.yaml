@@ -35,6 +35,12 @@ opsagent_exceptions:
         Azure Monitor health models (M7). No AVM module exists for Microsoft.CloudHealth yet
         (checked 2026-12-12); the shared module keeps every workload's model the same shape.
       approvedBy: hosseinnassiri
+    - type: microsoft.cloudhealth/healthmodels/entities
+      path: infra/modules/health-model-root.bicep
+      reason: >-
+        Root entity of the M7 health model, split from health-model.bicep so ARM validates it
+        after the model's action group exists. No AVM module for Microsoft.CloudHealth.
+      approvedBy: hosseinnassiri
   # - type: microsoft.example/widgets
   #   path: workloads/pilot/main.bicep
   #   reason: No AVM module exists yet (tracked in Azure/bicep-registry-modules#1234)
