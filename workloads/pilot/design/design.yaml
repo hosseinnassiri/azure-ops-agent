@@ -99,7 +99,7 @@ components:
     environments: [dev]            # databaseEnabled = false in test and prd
     sku: {dev: Standard_B1ms}
     auth: entra                    # Entra ID only, the app identity is the admin
-    public: true                   # firewall open only to the app's outbound IPs (exception)
+    public: true                   # firewall allows Azure services, Entra ID only auth (exception)
     diagnostics: false
     no_diagnostics_reason: Not wired yet; the e2e alert scenario reads /readyz instead
     no_alerts_reason: A database outage shows in the API 5xx signal (/readyz) and the health model
@@ -113,8 +113,8 @@ waf:
   security:
     - decision: Managed identity from the app to Key Vault and PostgreSQL, Entra ID auth only, no secrets
       tradeoff: Operators need Entra accounts to reach the data
-    - decision: Public endpoints by exception, the database firewall open only to the app's outbound IPs
-      tradeoff: Consumption egress IPs can change; the health model's 5xx signal catches it and a redeploy fixes it
+    - decision: Public endpoints by exception, the database firewall allows Azure services and Entra ID only auth is the control
+      tradeoff: Any Azure-hosted client can reach the endpoint (not log in); per-IP rules were dropped because a Consumption environment has ~160 shared egress IPs and they added 12 minutes to each deploy. VNet integration is the later fix
   cost_optimization:
     - decision: Scale to zero, the database in dev only, a 0.05 GB daily log cap
       tradeoff: Cold starts, and test and prd have no database (/readyz is not ready there)
