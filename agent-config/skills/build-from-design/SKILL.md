@@ -19,6 +19,9 @@ What conformance checks:
   not be in test or prd). Supporting resources do not count: diagnostic settings, alert
   rules, role assignments, locks, child resources.
 - Where the snapshot shows a SKU name, it is the design's `sku.<env>`.
+- Every environment has a health model (`Microsoft.CloudHealth/healthmodels`, M7), unless its
+  parameter file sets `healthModelEnabled = false` (a warning), with at most
+  `health_model_max_metric_signals` (4) metric signals and no log signals.
 - A component with `auto_stop: true` has the tag `autoStop: 'true'` in dev (db-schedule
   stops it nights and weekends; the design priced it for about 290 hours).
 
@@ -74,6 +77,32 @@ Copy the structure of `workloads/pilot/main.bicep`, which is held to its own des
   (pilot's `/readyz`), also output `readyUrl`: the post-deploy check then needs HTTP 200
   there, not just an answer. Leave it out for the placeholder image and for apps behind
   sign-in (their readiness path would answer 401).
+
+- **Health model (M7).** Every workload gets `infra/modules/health-model.bicep` as module
+  `healthModel`, copied from pilot's "Health model" section: parameters `healthModelEnabled`
+  and `healthModelInSandbox` (both `true` by default), names `hm: 'hm-<name>-<envKey>'` and
+  `healthId: 'id-<name>-<envKey>-health'`, the vended health identity as `existing` (a
+  sandbox run creates its own and gives it Reader, as pilot does), `unhealthyAlertSeverity`
+  `Sev1` (none in the sandbox), `degradedAlertSeverity` `Sev3` in test and prd only, and the
+  output `healthModelName`. Entities, from design.yaml:
+  - One entity per component, `name` = the component's name, `resourceId` built with
+    `resourceId('<type>', names.<x>)` from names, never a module output (the conformance
+    check counts signals on `bicep snapshot`).
+  - Parent: the component that serves users (usually the API) has no parent (the root);
+    every other component's parent is that entity. A component the app keeps working
+    without (a log workspace, a cache, a database stopped at night by `auto_stop`) gets
+    `impact: 'Limited'`.
+  - Skip a component that has neither Resource Health nor a metric signal: Container Apps
+    environments and Container Apps have no Resource Health (422), so an environment
+    entity stays Unknown forever. A Container App entity is still added, for its metrics.
+  - Metric signals: the component's `alerts`, as the same metric, aggregation and threshold
+    as its alert rule (`unhealthy`: the alert threshold; `degraded`: `GreaterThan 0` for
+    error counts), `timeGrain`/`refreshInterval` default `PT5M`. At most 4 in total per
+    environment; when the design lists more alerts, keep the ones on the user-facing
+    component first and say in the pull request which you left out.
+  The model costs 0.30 USD a month per metric signal and nothing for Resource Health; it is
+  a supporting resource, so the design does not list it. `workloads/refdata/main.bicep` is
+  a built example.
 
 Then `bicep format` each file, `get_deployment_snapshot` on each `<env>.bicepparam`,
 `bicep_validate` on `workloads/<name>/main.bicep` (its design step must pass), and hand over

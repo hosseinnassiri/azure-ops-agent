@@ -29,11 +29,13 @@ dev_build := {"resources": [
 	res("Microsoft.Insights/diagnosticSettings", "diag", null, null),
 	res("Microsoft.Insights/metricAlerts", "alert", null, {}),
 	res("Microsoft.DBforPostgreSQL/flexibleServers", "psql-shop-dev", "Standard_B1ms", {"autoStop": "true"}),
+	res("Microsoft.CloudHealth/healthmodels", "hm-shop-dev", null, {}),
 ]}
 
 prd_build := {"resources": [
 	res("Microsoft.OperationalInsights/workspaces", "log-shop-prd", "PerGB2018", {}),
 	res("Microsoft.App/containerApps", "ca-shop-api", null, {}),
+	res("Microsoft.CloudHealth/healthmodels", "hm-shop-prd", null, {}),
 ]}
 
 good := {
@@ -144,4 +146,28 @@ test_too_many_metric_signals_denied if {
 test_log_signals_denied if {
 	some m in denies(with_health([entity("api", 1, ["azureLogAnalytics"])]))
 	contains(m, "azureLogAnalytics")
+}
+
+test_every_environment_needs_a_health_model if {
+	x := json.patch(good, [{"op": "remove", "path": "/builds/prd/resources/2"}])
+	some m in denies(x)
+	startswith(m, "prd: no health model")
+}
+
+test_health_model_turned_off_is_a_warning if {
+	x := json.patch(good, [
+		{"op": "remove", "path": "/builds/prd/resources/2"},
+		{"op": "add", "path": "/builds/prd/health_model_off", "value": true},
+	])
+	count(denies(x)) == 0
+	w := conformance.warn with input as x
+	"prd: the health model is turned off (healthModelEnabled = false in prd.bicepparam)" in w
+}
+
+test_health_model_in_an_unexpanded_module_counts if {
+	x := json.patch(good, [
+		{"op": "remove", "path": "/builds/prd/resources/2"},
+		{"op": "add", "path": "/builds/prd/unexpanded", "value": ["Microsoft.CloudHealth/healthmodels"]},
+	])
+	count(denies(x)) == 0
 }

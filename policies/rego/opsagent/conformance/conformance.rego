@@ -5,7 +5,8 @@
 #   (M6 slice 2). The landing zone request has the design's environments, budgets and app
 #   roles; every environment in the design has a parameter file; and each environment's
 #   deployment snapshot (bicep snapshot) has exactly the resource types the design lists for
-#   it, with the same SKUs, and the autoStop tag on components with auto_stop. Supporting
+#   it, with the same SKUs, and the autoStop tag on components with auto_stop. Each
+#   environment also has the workload's Azure Monitor health model (M7). Supporting
 #   resources (diagnostic settings, alert rules, role assignments, locks, child resources) are
 #   not components. Input: {"workload", "design", "landing_zone", "template",
 #   "param_envs", "builds": {"<env>": {"resources": [...], "unexpanded": [...], "error"}}}.
@@ -206,6 +207,32 @@ warn contains msg if {
 	some e, _ in builds
 	not e in design_envs
 	msg := sprintf("%s: not checked, the design has no such environment", [e])
+}
+
+# Every built environment has a health model (M7): the agent reads one state per workload
+# instead of single alerts. A parameter file that turns it off (healthModelEnabled = false,
+# for example until vending has created id-<workload>-<env>-health) makes it a warning.
+has_health_model(e) if {
+	some r in builds[e].resources
+	lower(r.type) == "microsoft.cloudhealth/healthmodels"
+}
+
+has_health_model(e) if "microsoft.cloudhealth/healthmodels" in {lower(t) | some t in object.get(builds[e], "unexpanded", [])}
+
+deny contains msg if {
+	some e, _ in builds
+	checked(e)
+	not has_health_model(e)
+	not object.get(builds[e], "health_model_off", false)
+	msg := sprintf("%s: no health model; add infra/modules/health-model.bicep (hm-%s-%s, one entity per component, the component alerts as metric signals; see build-from-design)", [e, name, e])
+}
+
+warn contains msg if {
+	some e, _ in builds
+	checked(e)
+	not has_health_model(e)
+	object.get(builds[e], "health_model_off", false)
+	msg := sprintf("%s: the health model is turned off (healthModelEnabled = false in %s.bicepparam)", [e, e])
 }
 
 # Health model signal budget (M7): metric signals are billed per month (Resource Health

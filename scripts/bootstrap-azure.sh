@@ -28,11 +28,13 @@ export OPSAGENT_ADMIN_PRINCIPAL_ID=$me
 echo "== resource providers"
 # Deploy identities are Contributor on resource groups and cannot register providers, so the
 # Owner registers every namespace the templates use. A new subscription has few registered.
+# Microsoft.ResourceHealth: health model Resource Health signals stay Unknown without it
+# (2026-12-13).
 providers=(
   Microsoft.AlertsManagement Microsoft.App Microsoft.CloudHealth Microsoft.CognitiveServices Microsoft.Consumption Microsoft.DBforPostgreSQL
   Microsoft.EventGrid Microsoft.Insights Microsoft.KeyVault Microsoft.ManagedIdentity Microsoft.Network
   Microsoft.Logic Microsoft.OperationalInsights
-  Microsoft.PolicyInsights Microsoft.ServiceBus
+  Microsoft.PolicyInsights Microsoft.ResourceHealth Microsoft.ServiceBus
 )
 for ns in "${providers[@]}"; do
   if [[ $(az provider show --namespace "$ns" --query registrationState -o tsv 2>/dev/null) != Registered ]]; then
