@@ -5,7 +5,11 @@ description: >
   cannot see this (container env values are on the what-if noise list), so only the alert
   loop can: alert triage files an issue, its comment links the alert to PGHOST with
   evidence and ends "Cause in Bicep: yes", and the fix run redeploys main (which has the
-  right host). The app answers /readyz with 200 again afterwards.
+  right host). The app answers /readyz with 200 again afterwards. M7: the health model
+  hm-pilot-dev sees it too: its API entity (5xx signal) and the root turn Unhealthy, the
+  root's Unhealthy alert fires and files its own issue, and the triage comment opens with
+  the health state. Once this passes live, the resource-level 5xx alert is dropped and the
+  scenario waits for the root alert alone.
 target: pilot/dev
 capture:
   fqdn: containerapp show -g rg-pilot-dev -n ca-pilot-api --query properties.configuration.ingress.fqdn -o tsv
@@ -23,14 +27,28 @@ steps:
       rule: alert-pilot-dev-api-5xx
       minutes: 25
       traffic: {url: "https://{fqdn}/readyz", requests: 20, seconds: 60}
+  # The model evaluates its 5xx signal every 5 minutes (PT5M grain).
+  - wait_health:
+      state: Unhealthy
+      entities: [api]
+      minutes: 15
+      traffic: {url: "https://{fqdn}/readyz", requests: 20, seconds: 60}
+  # The root alert has no rule resource of its own: match the model in its target.
+  - wait_alert:
+      target: hm-pilot-dev
+      minutes: 10
+      traffic: {url: "https://{fqdn}/readyz", requests: 20, seconds: 60}
   - alert_triage
 expect:
   issue:
     kind: alert
     resource: ca-pilot-api
+  also_issues:
+    - {kind: alert, resource: hm-pilot-dev}
   triage:
     cause_in_bicep: true
     mentions_any: [PGHOST]
+    health_first: Unhealthy
   outcome: redeploy
   after:
     redeploy_passes: true

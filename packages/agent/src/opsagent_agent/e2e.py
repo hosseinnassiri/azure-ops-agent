@@ -9,7 +9,8 @@ a scripted model. These check its judgment end to end, with the real model, agai
 - ``inject``: the fault, as Azure CLI commands (a portal edit, a bad setting).
 - ``steps``: drive the loop the way its jobs do, one ``opsagent`` command at a time
   (``scan``, ``fix``, ``alert-triage``), plus ``note`` (a maintainer comment on the finding
-  issue), ``traffic`` (requests to the app) and ``wait_alert`` (until the alert fires).
+  issue), ``traffic`` (requests to the app), ``wait_alert`` (until the alert fires) and
+  ``wait_health`` (until the workload's health model shows a state, M7).
 - ``expect``: what must be true on GitHub and in Azure afterwards (``check``).
 - ``restore``: always runs, also after a failure: close the run's pull requests, close its
   issues, and put the environment back (``az`` commands and/or a redeploy of main).
@@ -42,8 +43,25 @@ FIX_HEADING = "### Ops Agent fix run"
 REDEPLOY_HEADING = "### Redeploy from main"
 E2E_LABEL = "agent-e2e"
 
-STEP_KINDS = {"scan", "fix", "note", "alert_triage", "traffic", "wait_alert", "wait"}
-EXPECT_KEYS = {"issue", "outcome", "pull_request", "triage", "fix_answer", "after"}
+STEP_KINDS = {
+    "scan",
+    "fix",
+    "note",
+    "alert_triage",
+    "traffic",
+    "wait_alert",
+    "wait_health",
+    "wait",
+}
+EXPECT_KEYS = {
+    "issue",
+    "also_issues",
+    "outcome",
+    "pull_request",
+    "triage",
+    "fix_answer",
+    "after",
+}
 OUTCOMES = {"pull_request", "redeploy", "none"}
 PLACEHOLDER = re.compile(r"\{([a-z_][a-z0-9_]*)\}")
 
@@ -170,6 +188,8 @@ class Backends:
     """GET a URL: status code (0 when unreachable) and the start of the body."""
     fired_alerts: Callable[[], Sequence[Mapping[str, Any]]]
     """Fired alerts on workload resource groups (opsagent_agent.feedback.FIRED_ALERTS_KQL)."""
+    health_state: Callable[[str, str], Mapping[str, Any]] | None = None
+    """``opsagent_tools.health.read_health_state`` for (workload, environment)."""
     sleep: Callable[[float], None] = time.sleep
     now: Callable[[], datetime] = lambda: datetime.now(UTC)
     log: Callable[[str], None] = print
@@ -188,7 +208,11 @@ class RunState:
     started: datetime
     values: dict[str, str] = field(default_factory=dict[str, str])
     issue: Issue | None = None
+    also_issues: list[Issue] = field(default_factory=list[Issue])
+    """Other finding issues the fault is expected to file (``expect.also_issues``)."""
     pull_requests: list[int] = field(default_factory=list[int])
+    other_pull_requests: list[int] = field(default_factory=list[int])
+    """Pull requests from fix runs on ``also_issues``: closed on restore, not checked."""
     redeploys: list[str] = field(default_factory=list[str])
     triage: str = ""
     fix_answer: str = ""
@@ -209,6 +233,7 @@ class RunState:
             "started": self.started.isoformat(),
             "passed": self.passed,
             "issue": self.issue.number if self.issue else None,
+            "also_issues": [i.number for i in self.also_issues],
             "pull_requests": self.pull_requests,
             "redeploys": self.redeploys,
             "checks": [c.__dict__ for c in self.checks],
@@ -265,6 +290,7 @@ class LiveRunner:
                     "started": st.started.isoformat(),
                     "values": st.values,
                     "issue": st.issue.number if st.issue else None,
+                    "also_issues": [i.number for i in st.also_issues],
                     "pull_requests": st.pull_requests,
                 }
             ),
@@ -295,6 +321,10 @@ class LiveRunner:
                         self.b.gh(f"repos/{{owner}}/{{repo}}/issues/{marker['issue']}"),
                     )
                 )
+            st.also_issues = [
+                _issue(cast(Mapping[str, Any], self.b.gh(f"repos/{{owner}}/{{repo}}/issues/{n}")))
+                for n in cast(list[Any], marker.get("also_issues") or [])
+            ]
             self._collect()
             st.pull_requests = sorted(set(st.pull_requests))
         except Exception as exc:
@@ -349,7 +379,13 @@ class LiveRunner:
         """Stop when an open finding is the one this run expects (same kind and resource):
         the run could not tell its own issue from it. Other open findings for the
         environment (a policy finding, drift on another resource) do not get in the way."""
-        mine = self._find_issue()
+        also = cast(list[Mapping[str, Any]], self.s.expect.get("also_issues") or [])
+        wants = [cast(Mapping[str, Any], self.s.expect.get("issue") or {}), *also]
+        for want in wants:
+            self._preflight_one(want)
+
+    def _preflight_one(self, want: Mapping[str, Any]) -> None:
+        mine = self._find_issue(want)
         if mine is not None:
             raise RuntimeError(
                 f"#{mine.number} is already an open {mine.finding.kind if mine.finding else ''} "
@@ -390,6 +426,8 @@ class LiveRunner:
             self._traffic(a)
         elif step.kind == "wait_alert":
             self._wait_alert(a)
+        elif step.kind == "wait_health":
+            self._wait_health(a)
         elif step.kind == "wait":
             self.b.sleep(float(a.get("seconds", a.get("value", 60))))
 
@@ -410,20 +448,70 @@ class LiveRunner:
         self.b.log(f"traffic {url}: {statuses}")
 
     def _wait_alert(self, a: Mapping[str, Any]) -> None:
-        rule = self._fill(str(a["rule"])).lower()
+        """Until an alert fires whose rule ends with ``rule``, or (``target``) whose target
+        resource ID contains ``target``: a health model alert has no alert rule resource of
+        its own, its target is the model (2026-12-13, not yet seen live)."""
+        rule = self._fill(str(a.get("rule") or "")).lower()
+        target = self._fill(str(a.get("target") or "")).lower()
+        if not (rule or target):
+            raise LiveScenarioError("wait_alert needs a rule or a target")
+        what = rule or f"on {target}"
         deadline = time.monotonic() + float(a.get("minutes", 20)) * 60
         traffic = cast(Mapping[str, Any] | None, a.get("traffic"))
         while True:
             for alert in self.b.fired_alerts():
-                if str(alert.get("rule", "")).lower().rstrip("/").endswith(rule):
-                    self.b.log(f"alert fired: {rule} at {alert.get('fired')}")
+                hit_rule = bool(rule) and str(alert.get("rule", "")).lower().rstrip("/").endswith(
+                    rule
+                )
+                hit_target = bool(target) and target in str(alert.get("target", "")).lower()
+                if hit_rule or hit_target:
+                    self.b.log(f"alert fired: {what} ({alert.get('rule')}) at {alert.get('fired')}")
                     return
             if time.monotonic() > deadline:
-                raise RuntimeError(f"alert {rule} did not fire in {a.get('minutes', 20)} min")
+                raise RuntimeError(f"alert {what} did not fire in {a.get('minutes', 20)} min")
             if traffic:  # keep the errors coming while the metric alert evaluates
                 self._traffic(traffic)
             else:
                 self.b.sleep(30)
+
+    def _wait_health(self, a: Mapping[str, Any]) -> None:
+        """Poll the workload's health model until its root shows ``state`` and every entity
+        in ``entities`` is among those not Healthy. Records a check either way, so the
+        alert and triage steps still run. ``traffic`` keeps the errors coming meanwhile."""
+        st = self.state
+        want = str(a.get("state", "Unhealthy"))
+        entities = [str(e) for e in cast(list[Any], a.get("entities") or [])]
+        minutes = float(a.get("minutes", 15))
+        name = f"health model root is {want}" + (f", {entities} not Healthy" if entities else "")
+        if self.b.health_state is None:
+            st.checks.append(Check(name, False, "no health_state backend"))
+            return
+        traffic = cast(Mapping[str, Any] | None, a.get("traffic"))
+        # Each poll waits at least 30 seconds (or one traffic burst), so polls bound the time.
+        polls = max(1, int(minutes * 2))
+        detail = ""
+        for poll in range(1, polls + 1):
+            h: Mapping[str, Any] = {}
+            try:
+                h = self.b.health_state(self.s.workload, self.s.environment)
+            except Exception as exc:  # an ARM hiccup: try again until the deadline
+                detail = f"{type(exc).__name__}: {exc}"
+            if h:
+                rows = cast(list[Mapping[str, Any]], h.get("not_healthy") or [])
+                bad = sorted({str(e.get("name")) for e in rows})
+                state = str(h.get("state", "Unknown")) if h.get("found") else "no model"
+                detail = f"{h.get('model')}: {state}, not Healthy: {bad or 'none'}"
+                if state == want and all(e in bad for e in entities):
+                    self.b.log(f"health: {detail}")
+                    st.checks.append(Check(name, True, detail))
+                    return
+            if poll == polls:
+                break
+            if traffic:
+                self._traffic(traffic)
+            else:
+                self.b.sleep(30)
+        st.checks.append(Check(name, False, f"after {minutes:.0f} min: {detail}"))
 
     # ----- GitHub state -----
 
@@ -436,9 +524,11 @@ class LiveRunner:
         )
         return [_issue(i) for i in raw if "pull_request" not in i]
 
-    def _find_issue(self) -> Issue | None:
-        """The open finding issue this scenario expects (kind and resource), for the target."""
-        want = cast(Mapping[str, Any], self.s.expect.get("issue") or {})
+    def _find_issue(self, want: Mapping[str, Any] | None = None) -> Issue | None:
+        """The open finding issue this scenario expects (kind and resource), for the target:
+        ``expect.issue``, or ``want``."""
+        if want is None:
+            want = cast(Mapping[str, Any], self.s.expect.get("issue") or {})
         for issue in self._open_findings():
             f = issue.finding
             if f is None or (f.workload, f.environment) != (self.s.workload, self.s.environment):
@@ -472,23 +562,38 @@ class LiveRunner:
         return [str(c.get("body") or "") for c in raw]
 
     def _collect(self) -> None:
-        """Read what the agent did from the issue: triage and fix run comments."""
+        """Read what the agent did from the issues: triage and fix run comments. Pull
+        requests and redeploys from ``also_issues`` count too, so restore closes them."""
         st = self.state
+        known = {i.number for i in st.also_issues}
+        for want in cast(list[Mapping[str, Any]], self.s.expect.get("also_issues") or []):
+            found = self._find_issue(want)
+            if found is not None and found.number not in known:
+                st.also_issues.append(found)
+                known.add(found.number)
         if st.issue is None:
             st.issue = self._find_issue()
-        if st.issue is None:
-            return
-        # refresh labels and body
-        st.issue = _issue(
-            cast(Mapping[str, Any], self.b.gh(f"repos/{{owner}}/{{repo}}/issues/{st.issue.number}"))
-        )
-        for body in self._comments(st.issue.number):
-            if body.startswith(TRIAGE_HEADING):
-                st.triage = body
-            elif body.startswith(FIX_HEADING):
-                st.fix_answer = body
-                st.pull_requests += [int(n) for n in PR_URL.findall(body)]
-                st.redeploys += REDEPLOY_LINE.findall(body)
+        if st.issue is not None:
+            # refresh labels and body
+            st.issue = _issue(
+                cast(
+                    Mapping[str, Any],
+                    self.b.gh(f"repos/{{owner}}/{{repo}}/issues/{st.issue.number}"),
+                )
+            )
+        main = st.issue.number if st.issue else None
+        for number in ([main] if main else []) + [i.number for i in st.also_issues]:
+            for body in self._comments(number):
+                if body.startswith(TRIAGE_HEADING) and number == main:
+                    st.triage = body
+                elif body.startswith(FIX_HEADING):
+                    prs = [int(n) for n in PR_URL.findall(body)]
+                    if number == main:
+                        st.fix_answer = body
+                        st.pull_requests += prs
+                    else:
+                        st.other_pull_requests += prs
+                    st.redeploys += REDEPLOY_LINE.findall(body)
 
     def _pr_details(self, number: int) -> tuple[str, list[str], str]:
         pr = cast(Mapping[str, Any], self.b.gh(f"repos/{{owner}}/{{repo}}/pulls/{number}"))
@@ -586,7 +691,7 @@ class LiveRunner:
     def _restore(self) -> None:
         st, note = self.state, self.state.restore_notes.append
         tag = f"Closed by live scenario `{self.s.name}` (run `{st.run_id}`)."
-        for number in st.pull_requests:
+        for number in sorted(set(st.pull_requests + st.other_pull_requests)):
             try:
                 pr = cast(Mapping[str, Any], self.b.gh(f"repos/{{owner}}/{{repo}}/pulls/{number}"))
                 if pr.get("state") == "open":
@@ -671,7 +776,7 @@ class LiveRunner:
 
     def _close_issue(self, tag: str) -> None:
         st, note = self.state, self.state.restore_notes.append
-        issues = [st.issue] if st.issue else []
+        issues = ([st.issue] if st.issue else []) + st.also_issues
         for issue in issues:
             try:
                 self._comment(issue.number, tag)
@@ -726,6 +831,8 @@ def check(
     out: list[Check] = []
     if e.get("issue") is not None:
         out += _check_issue(cast(Mapping[str, Any], e["issue"]), st.issue)
+    for want in cast(list[Mapping[str, Any]], e.get("also_issues") or []):
+        out.append(_check_also_issue(want, st.also_issues))
     if e.get("triage") is not None:
         out += _check_triage(cast(Mapping[str, Any], e["triage"]), st.triage)
     if e.get("outcome") is not None:
@@ -800,7 +907,42 @@ def _check_triage(want: Mapping[str, Any], triage: str) -> list[Check]:
     words = _words(want)
     if words:
         out.append(Check(f"triage cites one of {words}", _has_any(triage, words)))
+    health = want.get("health_first")
+    if health:
+        # UC9: the comment opens with the health model. The state named may be "Healthy
+        # again" by the time triage runs (the 5xx window is 5 minutes), so the expected
+        # state only has to appear somewhere in the comment (its history).
+        first = _first_line(triage)
+        state = health if isinstance(health, str) else ""
+        ok = "health" in first.lower() and state.lower() in triage.lower()
+        label = f", mentions {state}" if state else ""
+        out.append(Check(f"triage opens with the health model{label}", ok, first[:200]))
     return out
+
+
+def _first_line(comment: str) -> str:
+    """The first line of a comment after its heading."""
+    for line in comment.splitlines():
+        text = line.strip()
+        if text and not text.startswith("#"):
+            return text
+    return ""
+
+
+def _check_also_issue(want: Mapping[str, Any], issues: Sequence[Issue]) -> Check:
+    res = str(want.get("resource") or "").lower()
+    kind = str(want.get("kind") or "")
+    got = next(
+        (
+            i
+            for i in issues
+            if i.finding
+            and (not kind or i.finding.kind == kind)
+            and res in i.finding.resource_id.lower()
+        ),
+        None,
+    )
+    return Check(f"a {kind or 'finding'} issue on {res} was filed", got is not None, _ref(got))
 
 
 def _check_pr(

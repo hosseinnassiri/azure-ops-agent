@@ -65,11 +65,17 @@ def _backends(root: Path, run_dir: Path) -> Any:
     from opsagent_agent.feedback import FIRED_ALERTS_KQL  # noqa: PLC0415
     from opsagent_graph.sync.azure import ResourceGraph, credential  # noqa: PLC0415
     from opsagent_tools.feedback import IssueTracker  # noqa: PLC0415
+    from opsagent_tools.health import arm_client, read_health_state  # noqa: PLC0415
 
     settings = load_settings(root)
     if not settings.subscription_id:
         raise RuntimeError("AZURE_SUBSCRIPTION_ID is not set (run scripts/local-env.sh)")
-    graph = ResourceGraph(credential(), settings.subscription_id)
+    cred = credential()
+    graph = ResourceGraph(cred, settings.subscription_id)
+    arm_get, arm_post = arm_client(
+        lambda: cred.get_token("https://management.azure.com/.default").token
+    )
+    subscription = settings.subscription_id
     tracker = IssueTracker(root)
 
     def opsagent(args: Any, log_name: str) -> int:
@@ -102,6 +108,9 @@ def _backends(root: Path, run_dir: Path) -> Any:
         gh=tracker.api,
         http_get=http_get,
         fired_alerts=lambda: graph.query(FIRED_ALERTS_KQL),
+        health_state=lambda wl, env: read_health_state(
+            arm_get, arm_post, subscription, wl, env, hours=2
+        ),
         log=log,
     )
 
