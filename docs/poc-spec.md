@@ -318,14 +318,14 @@ and Lessons plus the weekly skill-proposal job; seeded-fault runs and all eval s
 success criteria; and an audit of OPA logs and the activity log, then a demo and a go or no-go for
 the platform landing zone phase.
 
-### Next: move the harness to Azure (after the POC)
+### M8 Agent in Azure (next)
 
-- Deploy the agent API and worker to Container Apps, with ACA dynamic sessions for the code sandbox and a managed identity replacing sp-opsagent-local
-- Postgres Flexible (Burstable) for checkpoints and memory
-- Neo4j CE on Container Apps: one replica, never scaled to zero, with its data on Azure Files and a nightly neo4j-admin dump to Blob Storage
-- Langfuse on Container Apps, or keep it local and point tracing at it
-- Private endpoints and the chat UI behind Entra ID sign-in
-- Expect this to cost more than the 50 credit, mostly for the always-on Neo4j replica, so plan for a paid subscription or a schedule
+Started 2026-12-13, so the feedback loop runs with the PC off. The agent runs as Container Apps
+jobs in rg-opsagent (one per cron in `agent-config/jobs.yaml`, plus a Service Bus event job),
+from one image on GHCR whose own container is the sandbox, as the managed identity
+`id-opsagent` and a GitHub App. Neo4j CE follows as one Container App with a nightly dump.
+Postgres and Langfuse stay local for now, because jobs are one-shot and both cost more than the
+credit leaves room for. Plan, costs and slices: [backlog.md](backlog.md#m8-agent-in-azure-next).
 
 ### M6 Architecture to deployment
 
