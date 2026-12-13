@@ -6,7 +6,7 @@
 # - Later (agent hosted in Azure): each cron becomes an Azure Container Apps job with a
 #   schedule trigger running `opsagent jobs run <name>`, and the events one Container Apps
 #   job with a Service Bus trigger running `opsagent jobs serve --drain`, both from the agent
-#   image in rg-opsagent (docs/backlog.md, "Later: agent in Azure").
+#   image in rg-opsagent (docs/backlog.md, "M8 Agent in Azure").
 #
 # cron: five fields (minute hour day-of-month month day-of-week), in UTC like Container Apps
 #   jobs. 07:00 UTC is 02:00 in Canada Central's winter time (EST), 03:00 in summer.

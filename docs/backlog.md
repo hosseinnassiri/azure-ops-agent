@@ -325,17 +325,85 @@ fault turns the root Unhealthy and the triage comment shows the unhealthy entity
 minutes; the post-deploy check reads the state on every pilot deploy; a newly built workload
 gets a model with no manual Bicep; signal cost stays under 5 USD a month for pilot.
 
-## Later: agent in Azure (after the POC)
-Moves the jobs off the PC without changing what they do.
-- [ ] One Azure Container Apps job per cron in `agent-config/jobs.yaml` (schedule trigger,
-  `cronExpression` = `cron`, `replicaTimeout` = `timeout_minutes`), in agent-lz Bicep and
-  deployed by deploy-agent-lz; command `opsagent jobs run <name>` from the agent image;
-  scales to zero between runs. A check keeps the Bicep and the catalog in step
-- [ ] Agent image (the CLI plus the sandbox tools: az, bicep, opa, gh) built and pushed by CI
-- [ ] Sandbox without Docker: the job's own container is the sandbox (simplest), or Container
-  Apps dynamic sessions
-- [ ] Managed identity with the roles of sp-opsagent-local (Reader, Ops Agent What-If Reader,
-  sandbox deploys) instead of the certificate
-- [ ] Postgres, OPA and Langfuse reachable from Azure (hosted, not the local compose stack)
-- [ ] One event-driven Container Apps job (Service Bus scale rule on `agent-triggers`)
-  running `opsagent jobs serve --drain` for the catalog entries with `event:`
+## M8 Agent in Azure (next)
+Started 2026-12-13. Today the feedback loop runs only while `opsagent jobs serve` is open on
+aramis's PC: alerts wait in the queue and the nightly drift run starts late. M8 moves the agent
+into rg-opsagent so it runs with the PC off, without changing what the jobs do. The code was
+built for this: Postgres, Neo4j and tracing are already optional (a run without them keeps its
+state in memory and skips graph tools), and `agent-config/jobs.yaml` already uses UTC crons
+like Container Apps jobs.
+
+Facts this plan rests on (checked 2026-12-13 in the code):
+- `opsagent_agent.runtime` falls back to in-memory checkpoints when `OPSAGENT_POSTGRES_URI` is
+  unset and turns graph tools off without `OPSAGENT_NEO4J_PASSWORD`. Drift and alert scans read
+  Resource Graph, not Neo4j
+- The sandbox is `docker exec` into `opsagent-sbx-<runId>` (`opsagent_tools.sandbox`), and
+  the Bicep MCP server is reached the same way. Container Apps has no Docker daemon
+- Pull requests and issues go through the host's `gh` and git, signed in as aramis
+- The model-spend ledger is a local file (`.opsagent/usage/<yyyy-mm>.jsonl`)
+- `packages/api` has only probes; there is no chat API yet
+- The repo is public, so the agent image can sit on public GHCR next to `pilot-api` (no ACR)
+
+Decisions in this plan (change them in review):
+- **Container Apps environment `cae-opsagent`** (Consumption, no VNet) in rg-opsagent, in
+  agent-lz Bicep, deployed by deploy-agent-lz. No VNet, for the same reason as the pilot
+  Postgres (the internal load balancer and IPs cost about 35 CAD a month)
+- **Jobs, not an always-on worker.** One Container Apps job per cron entry (schedule trigger,
+  `cronExpression` = `cron`, `replicaTimeout` = `timeout_minutes`, 1 vCPU, 2 GiB) running
+  `opsagent jobs run <name>`, plus one event job with a Service Bus scale rule on
+  `agent-triggers` running `opsagent jobs serve --drain`. All scale to zero. A CI check keeps
+  the Bicep and `jobs.yaml` in step
+- **Agent image `ghcr.io/hosseinnassiri/opsagent`**: the CLI plus the sandbox tools (az,
+  bicep, opa, gh, git), built by CI on main. OPA runs inside the image (`opa run --server`
+  started by the entrypoint), so no OPA service
+- **The job container is the sandbox.** A `LocalSandbox` backend runs commands with
+  `subprocess` in the run's worktree instead of `docker exec`; the Bicep MCP server starts as
+  a child process. One run per job execution, so runs stay isolated. Dynamic sessions only if
+  that proves too loose
+- **Identity `id-opsagent`** (user-assigned, from bootstrap) with the roles of
+  sp-opsagent-local: Reader on the subscription, Ops Agent What-If Reader, Contributor on
+  rg-sandbox, and its data roles in rg-opsagent (Foundry, Key Vault, Service Bus). The
+  certificate stays for local runs
+- **GitHub as a GitHub App** (`opsagent-bot`, installed on this repo only: contents, pull
+  requests, issues read/write). Its private key sits in Key Vault; the job mints an
+  installation token at start for `gh` and git. Agent PRs then show the bot as author, which
+  also lets aramis review them as someone else
+- **State on Azure Files**: share `opsagent-state` mounted at `/state` holds `.opsagent/usage`
+  (the spend ledger, so the monthly cap keeps working) and job logs. Logs also go to
+  Log Analytics through the environment
+- **Neo4j CE as one Container App** (`ca-neo4j`, 0.5 vCPU, 1 GiB, one replica, internal TCP
+  ingress, data on Azure Files) with a nightly `neo4j-admin database dump` to Blob. Treated as
+  rebuildable: `opsagent graph sync --full` restores estate nodes. Comes after the jobs
+- **Postgres and Langfuse stay off in Azure for now.** Jobs are one-shot, so in-memory
+  checkpoints are enough; traces from Azure runs go nowhere until a later slice (token use is
+  still in the ledger, and job logs in Log Analytics). Local runs keep Langfuse
+- **The PC stops running jobs** once the Azure jobs pass: `opsagent jobs serve` refuses to
+  start when `OPSAGENT_JOBS_HOST=azure`, so a run never happens twice
+
+Cost (list prices, USD x 1.38 to CAD, to confirm against the pricing calculator in slice 1).
+Consumption: active 0.000024 per vCPU-second and 0.000003 per GiB-second, idle replicas about
+an eighth of the vCPU rate, minus a monthly free grant of 180,000 vCPU-seconds and 360,000
+GiB-seconds:
+- Jobs: nightly drift about 45 min, hourly alert triage about 90 s, plus fix runs: roughly
+  100,000 to 150,000 vCPU-seconds a month, mostly inside the free grant. About 2 to 6 CAD
+- Neo4j replica, always on and mostly idle: about 12 to 16 CAD. If Container Apps bills it as
+  active, about 50 CAD, and then it runs only around the jobs (min replicas 0 and a start from
+  the job) or stays local
+- Azure Files, Blob dumps, GHCR: under 1 CAD
+- Not in this plan: Postgres B1ms for chat threads (about 22 CAD with storage), Langfuse in
+  Azure (ClickHouse, Redis and object storage: more than the credit)
+
+Slices:
+- [ ] 1. Agent image and sandbox without Docker: `LocalSandbox`, Bicep MCP as a child process,
+  OPA in the entrypoint, Dockerfile, CI build and push to GHCR. Offline gate and one
+  `opsagent change --no-pr` inside the image on aramis's PC
+- [ ] 2. Identity and GitHub App: `id-opsagent` and its roles in bootstrap; GitHub App
+  created by aramis (one manual step), key in Key Vault, token minting in the image
+- [ ] 3. Jobs in Azure: `cae-opsagent`, Azure Files state, the cron jobs and the Service Bus
+  event job in agent-lz Bicep, CI check against `jobs.yaml`. Done when drift-nightly,
+  alert-triage and one event-driven drift-check run in Azure with the PC off, and an M5
+  live e2e scenario passes against them
+- [ ] 4. Neo4j in Azure: `ca-neo4j`, nightly dump, `graph sync --full` as a job; check the
+  idle billing after a week and keep it or fall back
+- [ ] 5. Later, if wanted: chat API in Azure (needs the chat endpoints in `packages/api`,
+  Entra sign-in, Postgres for threads) and tracing from Azure runs
