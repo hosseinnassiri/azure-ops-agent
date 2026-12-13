@@ -189,7 +189,8 @@ jobs:
         id: health
         if: ${{ !inputs.plan-only && steps.check.outcome == 'success' }}
         # M7: when the stack outputs healthModelName (the workload's Azure Monitor health model,
-        # hm-<workload>-<env>), read its root entity for up to 10 minutes. Unhealthy on two
+        # hm-<workload>-<env>), annotate the root with this deploy, then read the root for up
+        # to 10 minutes. Unhealthy on two
         # reads in a row fails the deploy; Degraded and Unknown (a new model needs about 15
         # minutes for its first evaluation) are warnings in the summary.
         run: |
@@ -202,6 +203,16 @@ jobs:
           fi
           base="/subscriptions/$(az account show --query id -o tsv)/resourceGroups/$rg/providers/Microsoft.CloudHealth/healthmodels/$hm"
           api="api-version=2026-11-01"
+          # A data annotation on the root marks this deploy on the model's timeline (commit,
+          # run), so a state change can be read against it. Best effort: a failure only warns.
+          jq -n --arg sha "${{ github.sha }}" --arg env "${{ inputs.environment }}" \
+            --arg run "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" \
+            --arg wf "${{ github.workflow }}" --arg stack "${{ inputs.stack }}" --arg actor "${{ github.actor }}" \
+            '{description: ("Deployed " + $stack + " (" + $env + ") at " + $sha[0:7]),
+              annotationDetails: {event: "deploy", commit: $sha, environment: $env, stack: $stack,
+                                  workflow: $wf, run: $run, actor: $actor}}' > annotation.json
+          az rest --method post --url "$base/entities/$hm/addDataAnnotation?$api" --body @annotation.json -o none \
+            || echo "::warning::could not annotate $hm with this deploy"
           state=Unknown; unhealthy=0
           for _ in $(seq 1 20); do
             az rest --method get --url "$base/entities?$api" -o json > entities.json 2>/dev/null || echo '{"value":[]}' > entities.json
