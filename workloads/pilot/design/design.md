@@ -30,7 +30,7 @@ reduced to one API, with no VNet, private endpoints or Front Door.
 - **Reliability:** single region, no zone redundancy, no database HA, 7-day backups.
 - **Security:** managed identity to Key Vault and PostgreSQL, Entra ID only, no secrets.
   Public endpoints by exception (`policies/data/exceptions.yaml`, review by 2027-03-31);
-  the database firewall is open only to the app's outbound IPs.
+  the database firewall allows Azure services (0.0.0.0), with Entra ID only auth as the control.
 - **Cost:** scale to zero, the database in dev only, a daily log cap.
 - **Operations:** Bicep with AVM, one Deployment Stack per environment, PRs with what-if
   and a post-deploy smoke test; the nightly scan reverts portal drift.

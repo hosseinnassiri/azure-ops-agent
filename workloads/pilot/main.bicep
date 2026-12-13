@@ -145,8 +145,6 @@ module kv 'br/public:avm/res/key-vault/vault:0.15.0' = {
 // (ProvisioningDisabled).
 
 module pg 'br/public:avm/res/db-for-postgre-sql/flexible-server:0.16.2' = if (databaseEnabled) {
-  // After the app, so its outbound IPs exist for the firewall.
-  dependsOn: [api]
   params: {
     name: names.pg
     location: location
@@ -172,17 +170,15 @@ module pg 'br/public:avm/res/db-for-postgre-sql/flexible-server:0.16.2' = if (da
         principalType: 'ServicePrincipal'
       }
     ]
-    // Public endpoint (exception: no private endpoints in the POC), open only to the pilot
-    // app's outbound IPs, read from the deployed Container App. The AVM module defaults
-    // publicNetworkAccess to Disabled, which made any firewall rule moot: the app's connections
-    // timed out and /readyz was never ready (found by the e2e alert scenario, 2026-12-09).
-    // Consumption egress IPs can change; the health model 5xx signal catches it, a redeploy picks up the new set.
+    // Public endpoint (exception: no private endpoints in the POC) with the "Allow Azure
+    // services" rule (0.0.0.0); Entra ID only auth is the access control. The AVM module defaults
+    // publicNetworkAccess to Disabled, which made any firewall rule moot (e2e alert scenario,
+    // 2026-12-09). One rule per app outbound IP (PR 56) was tried and dropped 2026-12-13: a
+    // Consumption environment has ~160 egress IPs from the region's shared pool, so the rules
+    // barely narrowed access and the server wrote them ~a batch a minute (12 of 16 min per
+    // deploy). Tighter later: VNet-integrated environment + PostgreSQL private access.
     publicNetworkAccess: 'Enabled'
-    firewallRules: map(apiApp.properties.outboundIpAddresses, (ip, i) => {
-      name: 'pilot-api-outbound-${i}'
-      startIpAddress: ip
-      endIpAddress: ip
-    })
+    firewallRules: [{ name: 'AllowAllAzureServices', startIpAddress: '0.0.0.0', endIpAddress: '0.0.0.0' }]
     databases: [{ name: names.db }]
   }
 }
@@ -230,7 +226,7 @@ module api 'br/public:avm/res/app/container-app:0.23.1' = {
         resources: { cpu: json('0.25'), memory: '0.5Gi' }
         env: [
           { name: 'AZURE_CLIENT_ID', value: app.clientId }
-          // Built from the name, not pg's output: the server is deployed after the app (firewall).
+          // Built from the name, not pg's output, so the app and the server deploy in parallel.
           { name: 'PGHOST', value: databaseEnabled ? pgHost : '' }
           { name: 'PGDATABASE', value: names.db }
           { name: 'PGUSER', value: names.id }
@@ -257,10 +253,6 @@ module api 'br/public:avm/res/app/container-app:0.23.1' = {
       }
     ]
   }
-}
-
-resource apiApp 'Microsoft.App/containerApps@2025-07-01' existing = {
-  name: names.app
 }
 
 // ---------- Outputs (read by the post-deploy check) ----------
