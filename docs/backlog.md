@@ -284,22 +284,32 @@ Slice 2, the agent reads it:
 - [x] Post-deploy check in deploy-rg-stack: when the stack outputs `healthModelName`, read
   the root state for up to 10 minutes; Unhealthy twice in a row fails the deploy, Degraded
   and Unknown are warnings in the summary and the post-deploy PR comment
-- [ ] Data annotation on the root for every deploy (version, run link)
+- [x] Data annotation on the root for every deploy (commit, run link), in deploy-rg-stack;
+  `health_state` returns the window's annotations (slice 3 PR)
 - [x] `alert-triage`: health-model alerts become issues like other alerts (one per workload
   and environment), and every triage comment for a workload with a model starts with its
   health state and unhealthy entities (UC9). Not seen live yet
-- [ ] Estate graph: `HealthModel` node linked to its workload and the resources its
-  entities watch, so `impact_of` can say which entity a change touches
+- [x] Estate graph: `HealthModel` node (`PART_OF` its environment, `WATCHES` the resources
+  its entities watch), so `impact_of` says which entity a change touches (slice 3 PR)
 
 Slice 3, prove it and spread it:
 - [ ] Live e2e: extend `bad-database-host-alert` (dev) so it also expects the API entity and
-  the root Unhealthy, the root alert, and the health state in the triage comment; once that
-  passes, drop the pilot's resource-level 5xx alert
-- [ ] `opsagent build`: the `build-from-design` skill adds a model to every new workload from
+  the root Unhealthy, the root alert, and the health state in the triage comment (scenario
+  done in the slice 3 PR; live run pending); once that passes, drop the pilot's
+  resource-level 5xx alert
+- [x] `opsagent build`: the `build-from-design` skill adds a model to every new workload from
   `design.yaml` (one entity per component, Resource Health, the component's listed alerts as
   metric signals inside the cap); the conformance check requires it. Back-fill `refdata`
+  (slice 3 PR; deploys with the next refdata deploy)
 - [ ] After one month, compare the health model meters in Cost Management with the estimate
   and decide whether to keep metric signals in test
+
+Live findings (2026-12-13): a fixed fault keeps the model red for 5 to 10 minutes (5-minute
+windows); Resource Health signals need `Microsoft.ResourceHealth` registered (bootstrap now
+does it); Resource Health does not cover Container Apps or their environments, so an
+environment entity with no metric stayed Unknown and was dropped. After the slice 3 deploy,
+the old `environment` entity and `api-to-environment` relationship stay in the pilot models
+(stacks detach, not delete): delete them by hand.
 
 Done when: pilot dev, test and prd each show a health state other than Unknown; a seeded
 fault turns the root Unhealthy and the triage comment shows the unhealthy entity within 15
