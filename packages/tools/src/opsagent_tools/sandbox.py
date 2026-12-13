@@ -19,7 +19,6 @@ Runs in one container take the sandbox in turn (a file lock under ``/scratch``),
 share those paths: ``jobs serve --drain`` may start several runs at once.
 """
 
-import fcntl
 import logging
 import os
 import shlex
@@ -232,6 +231,8 @@ class LocalSandbox(BaseSandbox):
 
     def start(self) -> None:
         p = self.paths
+        import fcntl  # noqa: PLC0415 - POSIX only; a LocalSandbox runs in a Linux container
+
         p.scratch.mkdir(parents=True, exist_ok=True)
         self._lock = os.open(p.scratch / ".sandbox.lock", os.O_CREAT | os.O_RDWR, 0o600)
         fcntl.flock(self._lock, fcntl.LOCK_EX)  # waits while another run holds the sandbox
@@ -264,6 +265,8 @@ class LocalSandbox(BaseSandbox):
 
     def _unlock(self) -> None:
         if self._lock is not None:
+            import fcntl  # noqa: PLC0415
+
             fcntl.flock(self._lock, fcntl.LOCK_UN)
             os.close(self._lock)
             self._lock = None

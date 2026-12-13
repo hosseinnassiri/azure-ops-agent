@@ -1,6 +1,7 @@
 """GitHub App token minting (M8): JWT, installation token, Key Vault read and the cache."""
 
 import json
+import sys
 import time
 from pathlib import Path
 
@@ -68,7 +69,8 @@ def test_cache_reuses_until_ten_minutes_before_expiry(tmp_path: Path) -> None:
     assert cached(cache, mint, 5_000) == "t1"
     assert cached(cache, mint, 9_000) == "t1"
     assert cached(cache, mint, 9_500) == "t2"  # under 600 s left
-    assert oct(cache.stat().st_mode & 0o777) == "0o600"
+    if sys.platform != "win32":  # Windows has no POSIX file modes
+        assert oct(cache.stat().st_mode & 0o777) == "0o600"
     assert json.loads(cache.read_text())["value"] == "t2"
 
 

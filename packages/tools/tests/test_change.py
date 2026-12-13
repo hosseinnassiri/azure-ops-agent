@@ -4,6 +4,7 @@
 import json
 import shutil
 import subprocess
+import sys
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -121,6 +122,9 @@ def test_docker_stdio_command_execs_in_the_container(tmp_path: Path) -> None:
 # --- local sandbox (M8: the agent's own container) -------------------------------------------
 
 
+posix_only = pytest.mark.skipif(sys.platform == "win32", reason="LocalSandbox runs in Linux")
+
+
 def _local(tmp_path: Path, login: str = "echo signed-in") -> LocalSandbox:
     (tmp_path / "wt").mkdir()
     (tmp_path / "pol").mkdir()
@@ -134,6 +138,7 @@ def _local(tmp_path: Path, login: str = "echo signed-in") -> LocalSandbox:
     return LocalSandbox(_spec(tmp_path), paths)
 
 
+@posix_only
 def test_local_sandbox_links_the_run_and_signs_in(tmp_path: Path) -> None:
     (tmp_path / "root" / "workspace").mkdir(parents=True)  # the image's empty /workspace
     with _local(tmp_path) as sbx:
@@ -148,6 +153,7 @@ def test_local_sandbox_links_the_run_and_signs_in(tmp_path: Path) -> None:
     assert not ws.exists()
 
 
+@posix_only
 def test_local_sandbox_hides_the_agents_secrets(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -160,11 +166,13 @@ def test_local_sandbox_hides_the_agents_secrets(
     assert f"AZURE_CONFIG_DIR={tmp_path / 'root' / 'scratch' / 'azure'}" in out.output
 
 
+@posix_only
 def test_local_sandbox_failed_sign_in_stops_the_run(tmp_path: Path) -> None:
     with pytest.raises(RuntimeError, match="sign-in failed"):
         _local(tmp_path, login="echo no such identity; exit 1").start()
 
 
+@posix_only
 def test_local_sandbox_timeout_and_exit_codes(tmp_path: Path) -> None:
     with _local(tmp_path) as sbx:
         assert sbx.execute("exit 3").exit_code == 3
@@ -175,6 +183,7 @@ def test_local_sandbox_timeout_and_exit_codes(tmp_path: Path) -> None:
         assert big.truncated
 
 
+@posix_only
 def test_local_sandbox_runs_take_turns(tmp_path: Path) -> None:
     import threading  # noqa: PLC0415
 
@@ -196,6 +205,7 @@ def test_local_sandbox_runs_take_turns(tmp_path: Path) -> None:
     t.join()
 
 
+@posix_only
 def test_local_sandbox_files_and_stdio(tmp_path: Path) -> None:
     with _local(tmp_path) as sbx:
         ws = sbx.paths.workspace
