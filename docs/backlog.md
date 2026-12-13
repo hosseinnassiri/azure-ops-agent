@@ -293,10 +293,16 @@ Slice 2, the agent reads it:
   its entities watch), so `impact_of` says which entity a change touches (slice 3 PR)
 
 Slice 3, prove it and spread it:
-- [ ] Live e2e: extend `bad-database-host-alert` (dev) so it also expects the API entity and
-  the root Unhealthy, the root alert, and the health state in the triage comment (scenario
-  done in the slice 3 PR; live run pending); once that passes, drop the pilot's
-  resource-level 5xx alert
+- [x] Live e2e: extend `bad-database-host-alert` (dev) so it also expects the API entity and
+  the root Unhealthy, the root alert, and the health state in the triage comment. Live run
+  2026-12-13: model Unhealthy about 2 minutes after the 5xx alert, root alert fired at
+  14:18:55, triage opened with the health state, redeploy fixed it; only failure: the
+  alert-triage job a few seconds later did not see the root alert yet (Resource Graph), so
+  the step now runs the job again while an expected issue is missing. The run took 72 min,
+  37 of them a wait that outlived the agent's redeploy: waits now end by the clock
+- [ ] Pilot's resource-level 5xx alert dropped; the scenario waits for the root alert alone
+  (follow-up PR). Live re-run pending. The stack detaches the old rule, so
+  `alert-pilot-<env>-api-5xx` is deleted by hand in each environment after deploy
 - [x] `opsagent build`: the `build-from-design` skill adds a model to every new workload from
   `design.yaml` (one entity per component, Resource Health, the component's listed alerts as
   metric signals inside the cap); the conformance check requires it. Back-fill `refdata`

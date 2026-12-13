@@ -56,10 +56,7 @@ param databaseSku string = 'Standard_B1ms'
 @description('Log Analytics daily ingestion cap in GB.')
 param logDailyQuotaGb string = '0.05'
 
-@description('Azure Monitor alert rules for the feedback loop (M5): Ops Agent polls fired alerts and triages them. Off in the sandbox. About 0.10 USD a month per rule.')
-param alertsEnabled bool = true
-
-@description('5xx responses in 5 minutes that fire the API error alert.')
+@description('5xx responses in 5 minutes that turn the health model\'s API entity Unhealthy.')
 @minValue(1)
 param apiErrorThreshold int = 5
 
@@ -179,7 +176,7 @@ module pg 'br/public:avm/res/db-for-postgre-sql/flexible-server:0.16.2' = if (da
     // app's outbound IPs, read from the deployed Container App. The AVM module defaults
     // publicNetworkAccess to Disabled, which made any firewall rule moot: the app's connections
     // timed out and /readyz was never ready (found by the e2e alert scenario, 2026-12-09).
-    // Consumption egress IPs can change; the 5xx alert catches it, a redeploy picks up the new set.
+    // Consumption egress IPs can change; the health model 5xx signal catches it, a redeploy picks up the new set.
     publicNetworkAccess: 'Enabled'
     firewallRules: map(apiApp.properties.outboundIpAddresses, (ip, i) => {
       name: 'pilot-api-outbound-${i}'
@@ -268,38 +265,11 @@ resource apiApp 'Microsoft.App/containerApps@2025-07-01' existing = {
 
 // ---------- Outputs (read by the post-deploy check) ----------
 
-// ---------- Alerts (M5 feedback loop) ----------
+// ---------- Alerts ----------
 
-// No action group: Ops Agent finds fired alerts in Resource Graph (alertsmanagementresources)
-// with `opsagent jobs run alert-triage`, so they wait there while the agent is off.
-module apiErrors 'br/public:avm/res/insights/metric-alert:0.4.1' = if (alertsEnabled && !isSandbox) {
-  params: {
-    name: 'alert-${workloadName}-${envKey}-api-5xx'
-    alertDescription: 'The ${workloadName} API returned more than ${apiErrorThreshold} 5xx responses in 5 minutes.'
-    severity: 2
-    evaluationFrequency: 'PT1M'
-    windowSize: 'PT5M'
-    scopes: [api.outputs.resourceId]
-    targetResourceType: 'Microsoft.App/containerApps'
-    targetResourceRegion: location
-    tags: allTags
-    criteria: {
-      'odata.type': 'Microsoft.Azure.Monitor.SingleResourceMultipleMetricCriteria'
-      allof: [
-        {
-          criterionType: 'StaticThresholdCriterion'
-          name: 'api-5xx'
-          metricNamespace: 'Microsoft.App/containerApps'
-          metricName: 'Requests'
-          dimensions: [{ name: 'statusCodeCategory', operator: 'Include', values: ['5xx'] }]
-          operator: 'GreaterThan'
-          threshold: apiErrorThreshold
-          timeAggregation: 'Total'
-        }
-      ]
-    }
-  }
-}
+// No resource-level metric alert: the health model's root alerts (below) replaced the API 5xx
+// alert once the live e2e saw the model turn Unhealthy and its alert fire (2026-12-13).
+// Ops Agent finds fired alerts in Resource Graph with `opsagent jobs run alert-triage`.
 
 // ---------- Health model (M7) ----------
 

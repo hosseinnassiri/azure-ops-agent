@@ -12,6 +12,7 @@ import os
 import shutil
 import subprocess
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -100,7 +101,7 @@ def _backends(root: Path, run_dir: Path) -> Any:
             return 0, str(exc)
 
     def log(msg: str) -> None:
-        typer.echo(f"  {msg}")
+        typer.echo(f"  {datetime.now(UTC):%H:%M:%S}Z {msg}")
 
     return Backends(
         az=_az,

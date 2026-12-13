@@ -55,7 +55,7 @@ components:
     auth: entra                    # RBAC authorization
     public: true                   # exceptions.yaml public_endpoints (POC, no private endpoints)
     diagnostics: true
-    no_alerts_reason: The API's /readyz reads it, so a Key Vault outage shows in the API 5xx alert
+    no_alerts_reason: The API's /readyz reads it, so a Key Vault outage shows in the API 5xx signal and the health model
     depends_on: [log]
     monthly_cost: {dev: 0.1, test: 0.1, prd: 0.1}
     pricing:
@@ -70,7 +70,7 @@ components:
     auth: none                     # hosts the app; no data or management endpoint of its own
     public: true
     diagnostics: true              # app logs to log
-    no_alerts_reason: The API's 5xx alert covers the environment
+    no_alerts_reason: The API's 5xx signal in the health model covers the environment
     depends_on: [log]
     monthly_cost: {dev: 0, test: 0, prd: 0}
     pricing:
@@ -85,7 +85,7 @@ components:
     auth: managed-identity         # id-pilot-<env> to Key Vault and PostgreSQL; no secrets
     public: true
     diagnostics: true              # console and system logs through cae
-    alerts: ["HTTP 5xx above the threshold in 5 minutes (alert-pilot-<env>-api-5xx)"]
+    alerts: ["HTTP 5xx above the threshold in 5 minutes, as the health model's api-5xx signal (root alert hm-pilot-<env> Unhealthy)"]
     depends_on: [cae, kv, db]
     monthly_cost: {dev: 0, test: 0, prd: 0}
     pricing:
@@ -102,7 +102,7 @@ components:
     public: true                   # firewall open only to the app's outbound IPs (exception)
     diagnostics: false
     no_diagnostics_reason: Not wired yet; the e2e alert scenario reads /readyz instead
-    no_alerts_reason: A database outage shows in the API 5xx alert (/readyz)
+    no_alerts_reason: A database outage shows in the API 5xx signal (/readyz) and the health model
     monthly_cost: {dev: 17.6}      # 0.0185 an hour x 730 = 13.5, plus 32 GB storage 4.1
     pricing:
       dev: {unit_price: 0.0185, unit: hour}
@@ -114,7 +114,7 @@ waf:
     - decision: Managed identity from the app to Key Vault and PostgreSQL, Entra ID auth only, no secrets
       tradeoff: Operators need Entra accounts to reach the data
     - decision: Public endpoints by exception, the database firewall open only to the app's outbound IPs
-      tradeoff: Consumption egress IPs can change; the 5xx alert catches it and a redeploy fixes it
+      tradeoff: Consumption egress IPs can change; the health model's 5xx signal catches it and a redeploy fixes it
   cost_optimization:
     - decision: Scale to zero, the database in dev only, a 0.05 GB daily log cap
       tradeoff: Cold starts, and test and prd have no database (/readyz is not ready there)

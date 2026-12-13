@@ -4,13 +4,14 @@ restores. The scenarios themselves run against Azure with ``opsagent e2e run``."
 
 import json
 from collections.abc import Callable, Mapping, Sequence
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
 from opsagent_agent.e2e import (
+    AGENT_REDEPLOY_CHECK,
     LIVE_DIR,
     Backends,
     LiveRunner,
@@ -94,6 +95,11 @@ class Fake:
         self.dispatched: list[Mapping[str, Any]] = []
         self.http: list[int] = []
         self.alerts: list[dict[str, Any]] = []
+        # Waits end by this clock; sleep moves it on.
+        self.clock = datetime(2026, 12, 7, 16, 0, tzinfo=UTC)
+
+    def sleep(self, seconds: float) -> None:
+        self.clock += timedelta(seconds=seconds)
 
     def file_issue(self, number: int, f: Finding) -> None:
         self.issues[number] = {
@@ -174,8 +180,8 @@ class Fake:
             gh=self.gh,
             http_get=http_get,
             fired_alerts=lambda: self.alerts,
-            sleep=lambda _: None,
-            now=lambda: datetime(2026, 12, 7, 16, 0, tzinfo=UTC),
+            sleep=self.sleep,
+            now=lambda: self.clock,
             log=lambda _: None,
         )
 
@@ -313,29 +319,21 @@ def _alert_fake(
 ) -> tuple[Fake, Backends, dict[str, int]]:
     fake = Fake()
     fake.az_out["containerapp show"] = "ca.example.io"
-    fake.http = [200] + [503] * 60 + [200]  # baseline, traffic (3 waits), after
+    fake.http = [200] + [503] * 40  # baseline, traffic (2 bursts); then 200
 
     def triage(f: Fake, _: list[str]) -> None:
-        f.file_issue(16, _alert(CA, "microsoft.app/containerapps", "alert-pilot-dev-api-5xx"))
-        f.file_issue(17, _alert(HM, "microsoft.cloudhealth/healthmodels", "hm-pilot-dev"))
+        f.file_issue(16, _alert(HM, "microsoft.cloudhealth/healthmodels", "hm-pilot-dev"))
         f.comment(16, triage_text)
         f.comment(
             16, "### Ops Agent fix run `r3`\n\nRestored.\n\nRedeploy of dev started from main."
         )
-        f.comment(17, "### Ops Agent fix run `r4`\n\nSee #16.\n\nPull request: x/pull/44")
-        f.pulls[44] = {"state": "open", "head": {"ref": "agent/x"}}
         f.runs.append({"status": "completed", "conclusion": "success", "html_url": "u"})
 
     calls = {"alerts": 0, "health": 0}
 
     def alerts() -> list[dict[str, Any]]:
         calls["alerts"] += 1
-        if calls["alerts"] < 3:
-            return []
-        fired = [{"rule": "/x/metricAlerts/alert-pilot-dev-api-5xx", "target": CA, "fired": "t"}]
-        if calls["alerts"] >= 4:
-            fired.append({"rule": "", "target": HM.lower(), "fired": "t"})
-        return fired
+        return [{"rule": "", "target": HM.lower(), "fired": "t"}] if calls["alerts"] >= 2 else []
 
     def health_state(workload: str, env: str) -> dict[str, Any]:
         assert (workload, env) == ("pilot", "dev")
@@ -376,13 +374,28 @@ def test_alert_scenario_waits_for_the_alert_health_model_and_triage() -> None:
     assert calls["health"] == 2
     names = [c.name for c in state.checks]
     assert "health model root is Unhealthy, ['api'] not Healthy" in names
-    assert "a alert issue on hm-pilot-dev was filed" in names
     assert "triage opens with the health model, mentions Unhealthy" in names
     assert fake.az_calls[-1][-1] == "PGHOST=ca.example.io"  # restore uses the captured value
-    # both issues closed, the health issue's PR too
     assert fake.issues[16]["state"] == "closed"
-    assert fake.issues[17]["state"] == "closed"
-    assert fake.pulls[44]["state"] == "closed"
+    assert calls["alerts"] == 2  # waited for the root alert
+
+
+def test_alert_triage_runs_again_while_an_expected_issue_is_missing() -> None:
+    fake, b, _ = _alert_fake([HEALTHY, UNHEALTHY], TRIAGE)
+    first = fake.on_opsagent["alert-triage"]
+    runs = {"n": 0}
+
+    def triage(f: Fake, args: list[str]) -> None:
+        # 2026-12-13: the first job did not see the alert this runner had seen
+        runs["n"] += 1
+        if runs["n"] > 1:
+            first(f, args)
+
+    fake.on_opsagent["alert-triage"] = triage
+    s = SCENARIOS["bad-database-host-alert"]
+    state = LiveRunner(s, b, "run-6").run()
+    assert state.passed, "\n".join(report_lines(s, state))
+    assert runs["n"] == 2
 
 
 def test_alert_scenario_fails_when_the_model_stays_healthy() -> None:
@@ -508,14 +521,11 @@ def test_a_killed_run_leaves_a_marker_that_cleanup_restores(tmp_path: Path) -> N
     def killed(f: Fake, _: list[str]) -> None:
         f.file_issue(
             46,
-            Finding("alert", "sev2", "pilot", "dev", CA, "microsoft.app/containerapps", ("a",)),
+            Finding("alert", "sev1", "pilot", "dev", HM, "microsoft.cloudhealth/healthmodels", ()),
         )
         raise KeyboardInterrupt
 
-    fake.alerts = [
-        {"rule": "/x/alert-pilot-dev-api-5xx", "fired": "t"},
-        {"rule": "", "target": HM, "fired": "t"},
-    ]
+    fake.alerts = [{"rule": "", "target": HM, "fired": "t"}]
     fake.on_opsagent = {"alert-triage": killed}
     runner = _DiesBeforeRestore(s, fake.backends(), "run-k", marker_dir=tmp_path)
     with pytest.raises(KeyboardInterrupt):
@@ -642,6 +652,39 @@ def test_no_extra_redeploy_after_the_agent_redeployed_main() -> None:
     assert not fake.dispatched
     assert "redeploy of pilot/dev skipped: the agent's redeploy passed" in state.restore_notes
     assert any(line.startswith("  time: ") for line in report_lines(s, state))
+
+
+def test_the_redeploy_wait_ends_at_its_limit_even_when_calls_are_slow() -> None:
+    fake = Fake()
+    gh = fake.gh
+
+    def slow_gh(path: str, *args: str, body: Mapping[str, Any] | None = None) -> Any:
+        fake.clock += timedelta(seconds=90)  # every GitHub call takes 90 seconds
+        return gh(path, *args, body=body)
+
+    fake.gh = slow_gh  # type: ignore[method-assign]
+
+    def scan(f: Fake, _: list[str]) -> None:
+        if 15 not in f.issues:
+            f.file_issue(
+                15, drift(CA, ("properties.configuration.ingress.allowInsecure",), security=True)
+            )
+
+    def fix(f: Fake, _: list[str]) -> None:
+        f.comment(
+            15, "### Ops Agent fix run `r`\n\nSecurity.\n\nRedeploy of dev started from main."
+        )
+        f.runs.append({"status": "in_progress", "html_url": "u"})
+
+    fake.on_opsagent = {"scan": scan, "fix": fix}
+    s = SCENARIOS["insecure-ingress-is-reverted"]
+    state = LiveRunner(s, fake.backends(), "r").run()
+    after = next(t for p, t in state.timings if p == "after")
+    limit = float(cast(Mapping[str, Any], s.expect["after"]).get("minutes", 30)) * 60
+    assert after <= limit + 120 + 30  # one slow call and one sleep past the limit at most
+    check = next(c for c in state.checks if c.name == AGENT_REDEPLOY_CHECK)
+    assert not check.ok
+    assert "in_progress" in check.detail
 
 
 def test_an_unhealthy_baseline_stops_the_run_before_the_fault() -> None:
