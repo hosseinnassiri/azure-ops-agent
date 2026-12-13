@@ -79,6 +79,8 @@ var vendDelegableRoles = [
   role.kvCryptoUser
   role.metricsPublisher
   role.blobDataContributor
+  role.sbDataSender
+  role.sbDataReceiver
 ]
 
 // Roles the agent may hand out inside rg-sandbox, so a test app can read its own secrets and

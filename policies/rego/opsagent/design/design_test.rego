@@ -184,6 +184,14 @@ test_public_key_vault_is_excepted_in_poc if {
 	}
 }
 
+# A Service Bus Basic queue (no private endpoints) is excepted in every landing zone.
+test_public_service_bus_is_excepted_in_landing_zones if {
+	d := json.patch(good, [{"op": "replace", "path": "/components/1/type", "value": "microsoft.servicebus/namespaces"}])
+	every msg in denies(d) {
+		not contains(msg, "exceptions.yaml")
+	}
+}
+
 test_diagnostics_required if {
 	d := json.patch(good, [{"op": "replace", "path": "/components/0/diagnostics", "value": false}])
 	some msg in denies(d)
