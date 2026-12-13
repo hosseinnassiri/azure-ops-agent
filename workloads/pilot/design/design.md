@@ -21,8 +21,8 @@ reduced to one API, with no VNet, private endpoints or Front Door.
 | kv | Key Vault standard, RBAC | 0.1 | 0.1 | 0.1 |
 | cae | Container Apps environment (Consumption) | 0 | 0 | 0 |
 | api | Container App, 0.25 vCPU, 0 to 3 replicas | 0 | 0 | 0 |
-| db | PostgreSQL Flexible Server B1ms, 32 GB, dev only, runs full time | 17.6 | | |
-| **Total** | | **17.7** | **0.1** | **0.1** |
+| db | PostgreSQL Flexible Server B1ms, 32 GB, dev only, stopped nights and weekends (db-schedule) | 9.5 | | |
+| **Total** | | **9.6** | **0.1** | **0.1** |
 | **Budget** | | 20 | 3 | 3 |
 
 ## Well-Architected decisions
@@ -31,7 +31,8 @@ reduced to one API, with no VNet, private endpoints or Front Door.
 - **Security:** managed identity to Key Vault and PostgreSQL, Entra ID only, no secrets.
   Public endpoints by exception (`policies/data/exceptions.yaml`, review by 2027-03-31);
   the database firewall allows Azure services (0.0.0.0), with Entra ID only auth as the control.
-- **Cost:** scale to zero, the database in dev only, a daily log cap.
+- **Cost:** scale to zero, the database in dev only and stopped nights and weekends
+  (tag `autoStop`, db-schedule; since 2026-12-13, it ran full time before), a daily log cap.
 - **Operations:** Bicep with AVM, one Deployment Stack per environment, PRs with what-if
   and a post-deploy smoke test; the nightly scan reverts portal drift.
 - **Performance:** HTTP autoscale from 0 to 3 replicas.

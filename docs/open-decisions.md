@@ -11,7 +11,7 @@ changes when it is decided.
 | Decision | Placeholder now | Where it is used |
 | --- | --- | --- |
 | Foundry models per role | gpt-5.4 (orchestrator, strong), gpt-5.4-mini (subagents, cheap), text-embedding-3-small | `infra/agent-lz/main.bicepparam`, `OPSAGENT_MODEL_<ROLE>` |
-| LLM monthly cap | none beyond the subscription budget | Token budgets per run (1M change, 200k Q&A) |
+| LLM monthly cap | 15 a month of estimated model spend (agent usage ledger), plus an Azure budget of 20 on rg-opsagent | `OPSAGENT_BUDGET_MONTHLY_MODEL_COST`, token and cost budgets per run (`OPSAGENT_BUDGET_*`), `OPSAGENT_AGENT_BUDGET` |
 | POC team and policy reviewers | `@hosseinnassiri` only | `.github/CODEOWNERS`, tag `owner` |
 | Success-criteria targets | as proposed in the spec | eval gates in M2 to M5 |
 | Enforce required tags | audit mode | `enforceRequiredTags` in `infra/governance` |

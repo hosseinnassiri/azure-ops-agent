@@ -27,6 +27,7 @@ from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 
 from opsagent_agent.authz import OpaAuthzMiddleware
+from opsagent_agent.budget import TokenBudgetMiddleware, TokenMeter, open_meter
 from opsagent_agent.config import load_agent_config
 from opsagent_agent.models import FoundryEmbedder, foundry_model_factory
 from opsagent_agent.orchestrator import create_orchestrator
@@ -78,6 +79,7 @@ class AgentRuntime:
     tools: list[BaseTool]
     notes: list[str] = field(default_factory=list[str])
     change: ChangeSession | None = None
+    meter: TokenMeter | None = None
 
 
 def sandbox_env(settings: Settings) -> dict[str, str]:
@@ -300,6 +302,9 @@ def open_runtime(
     in that run's sandbox and holds the change tools."""
     root = repo_root or Path.cwd()
     notes: list[str] = []
+    kind = "qa" if change is None else "design" if change.ctx.design else "change"
+    # Refuses before anything starts when the month's model spend is at its cap.
+    meter, ledger = open_meter(settings.budgets, kind, root)
     with ExitStack() as stack:
         checkpointer, store = _postgres(settings, stack)
         if settings.postgres_uri is None:
@@ -330,14 +335,17 @@ def open_runtime(
             tool_registry={t.name: t for t in tools},
             checkpointer=checkpointer,
             store=store,
-            middleware=[authz],
+            middleware=[TokenBudgetMiddleware(meter), authz],
             backend=change.sandbox if change is not None else None,
             skills=[SKILLS] if change is not None else None,
         )
         tracer = make_tracer(settings)
         try:
-            yield AgentRuntime(graph=graph, tracer=tracer, tools=tools, notes=notes, change=change)
+            yield AgentRuntime(
+                graph=graph, tracer=tracer, tools=tools, notes=notes, change=change, meter=meter
+            )
         finally:
+            ledger.record(meter)
             flush = getattr(tracer, "flush", None)
             if callable(flush):
                 flush()

@@ -55,9 +55,30 @@ class BudgetSettings(BaseSettings):
     )
 
     # Lower than the target design: Foundry tokens are the largest variable cost on the
-    # 50 a month credit.
+    # 50 a month credit. Enforced by opsagent_agent.budget.TokenBudgetMiddleware: a run
+    # stops at whichever comes first, its tokens or its estimated cost (billing currency).
     change_run_tokens: int = Field(default=1_000_000, gt=0)
     qa_run_tokens: int = Field(default=200_000, gt=0)
+    design_run_tokens: int = Field(default=2_000_000, gt=0)
+    change_run_cost: float = Field(default=4.0, gt=0)
+    qa_run_cost: float = Field(default=0.75, gt=0)
+    design_run_cost: float = Field(default=6.0, gt=0)
+    # All agent runs of a calendar month (UTC) together, from the usage ledger
+    # (.opsagent/usage/<yyyy-mm>.jsonl). A run does not start once the month reached it,
+    # and stops when it reaches it. 0 turns the monthly cap off.
+    monthly_model_cost: float = Field(default=15.0, ge=0)
+    usage_dir: str = ".opsagent/usage"
+    # Estimated price per 1M tokens in the billing currency (CAD), by Foundry deployment:
+    # [input, cached input, output]. Global Standard list prices in USD x 1.38, checked
+    # 2026-12-13 (gpt-5.4 2.50/0.25/15.00, gpt-5.4-mini 0.75/0.075/4.50, embeddings 0.02).
+    # A deployment not listed is priced like the most expensive one.
+    model_prices: dict[str, tuple[float, float, float]] = Field(
+        default_factory=lambda: {
+            "gpt-5.4": (3.45, 0.35, 20.70),
+            "gpt-5.4-mini": (1.04, 0.10, 6.21),
+            "text-embedding-3-small": (0.03, 0.03, 0.0),
+        }
+    )
 
 
 class Settings(BaseSettings):

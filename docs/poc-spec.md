@@ -40,7 +40,7 @@ The agent's identity is Reader on the subscription and Contributor on rg-sandbox
 
 **Local first, then Azure.** During the POC the agent runs on your machine with uv, next to Postgres, Neo4j CE and Langfuse in Docker Compose. The code sandbox is a local Docker container instead of ACA dynamic sessions. Azure holds only what the agent manages and calls: rg-opsagent (Key Vault, a Service Bus queue for alerts, the Foundry project, and Log Analytics with a daily cap), rg-sandbox, and the workload resource groups. Alerts wait in the queue until the agent starts, and a missed nightly drift run starts when it does. Moving the harness to Azure comes after the POC, and swaps only configuration because the LLM, tracing, graph and sandbox sit behind interfaces.
 
-**Staying under 50 a month.** No NAT Gateway, VNet or private endpoints: services use public endpoints with Entra ID auth and firewall rules, recorded as exceptions in `policies/data/exceptions.yaml`. pilot runs one Burstable PostgreSQL server, in dev only. Container Apps scale to zero, Service Bus is Basic, Log Analytics has daily caps, and Application Insights is skipped because the credit does not cover it. Budgets: the subscription (alerts at 50, 80 and 100%), rg-sandbox (3), and vended landing zones (at most 40 together). Each sandbox run deletes its stack when it ends, OPA and Azure Policy keep sandbox deploys to cheap SKUs, and parameter-only changes skip the sandbox deploy. Foundry tokens are the largest variable cost, so token budgets per run are lower than in the target design.
+**Staying under 50 a month.** No NAT Gateway, VNet or private endpoints: services use public endpoints with Entra ID auth and firewall rules, recorded as exceptions in `policies/data/exceptions.yaml`. pilot runs one Burstable PostgreSQL server, in dev only. Container Apps scale to zero, Service Bus is Basic, Log Analytics has daily caps, and Application Insights is skipped because the credit does not cover it. Budgets: the subscription (alerts at 50, 80 and 100%, forecast at 90 and 100%), rg-opsagent (20, mostly Foundry tokens), rg-sandbox (3), and vended landing zones (at most 40 together). Each sandbox run deletes its stack when it ends, OPA and Azure Policy keep sandbox deploys to cheap SKUs, and parameter-only changes skip the sandbox deploy. Foundry tokens are the largest variable cost, so token budgets per run are lower than in the target design.
 
 ### Success criteria
 
@@ -136,7 +136,7 @@ These targets are my proposal. Adjust them before work starts.
 | Latency | Chat answers for estate Q&A | p50 under 20 s, p95 under 60 s |
 | Latency | End-to-end dev change, excluding human wait time | Under 30 minutes for a typical change |
 | Reliability | Runs survive container restarts | Resume from checkpoint, tested in CI |
-| Cost: LLM | Token budget per run, enforced by middleware | Default 1M tokens per change run, 200k per Q&A run (`OPSAGENT_BUDGET_*`) |
+| Cost: LLM | Token and cost budget per run, enforced by middleware; monthly cap on all runs | Per run: 200k tokens / 0.75 Q&A, 1M / 4 change and fix, 2M / 6 design; month: 15 estimated, from the usage ledger `.opsagent/usage/` (`OPSAGENT_BUDGET_*`) |
 | Cost: sandbox | Sandbox spend cap | Budget alerts at 50% and 80% of the 50 monthly credit |
 | Freshness | Graph lag behind Azure | Under 20 minutes. Every node has a `lastSeen` field. |
 | Maintainability | Python 3.12, uv workspace, Ruff, Pyright strict, pytest | CI green on every PR, 70% or more unit coverage on non-LLM code |
@@ -358,7 +358,7 @@ verifier and the post-deploy check, and a model for every workload `opsagent bui
 | Team capacity | The plan assumes 2 to 3 engineers. With 1 engineer, expect roughly double. |
 | The agent changes prd in a subscription shared with other work | Resource-group-scoped identities, OPA own-scope rules, the prd approval gate and automatic rollback |
 | Schedules and alerts run only while your machine is on | Alerts wait in the Service Bus queue, and a missed nightly drift run starts when the agent does. Hosting the harness in Azure removes this. |
-| Foundry tokens use up the 50 credit and the subscription is disabled mid-month | Token budgets per run, a daily token cap in the middleware, and budget alerts at 50% and 80% |
+| Foundry tokens use up the 50 credit and the subscription is disabled mid-month | Token and cost budgets per run and a monthly model cap in the middleware (`opsagent_agent.budget`), a forecast alert on the subscription budget, and a budget on rg-opsagent |
 
 **Health model cost:** each active metric signal is 0.30 USD a month and log signals 0.50 to 3 (Canada Central retail prices, 2026-12-12), while Resource Health signals are free ([source](https://learn.microsoft.com/azure/azure-monitor/health-models/overview#billing-and-cost-management)). Keep signal counts small and check Cost analysis after the first month.
 

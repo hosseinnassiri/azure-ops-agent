@@ -27,7 +27,7 @@ assumptions:
   - prd is a rehearsal stage on the Visual Studio subscription, not a production workload
   - Scale to zero is acceptable everywhere (cold start of a few seconds)
 environments:
-  - {name: dev, budget: 20}        # the database runs here, full time (~17.6 a month)
+  - {name: dev, budget: 20}        # the database runs here, stopped nights and weekends (~9.5 a month)
   - {name: test, budget: 3}
   - {name: prd, budget: 3}
 app_roles: [Key Vault Secrets User]
@@ -103,9 +103,10 @@ components:
     diagnostics: false
     no_diagnostics_reason: Not wired yet; the e2e alert scenario reads /readyz instead
     no_alerts_reason: A database outage shows in the API 5xx signal (/readyz) and the health model
-    monthly_cost: {dev: 17.6}      # 0.0185 an hour x 730 = 13.5, plus 32 GB storage 4.1
+    auto_stop: true                # db-schedule stops it nights and weekends (2026-12-13)
+    monthly_cost: {dev: 9.5}       # 0.0185 an hour x 290 = 5.4, plus 32 GB storage 4.1
     pricing:
-      dev: {unit_price: 0.0185, unit: hour}
+      dev: {unit_price: 0.0185, unit: hour, hours: 290}
 waf:
   reliability:
     - decision: Single region, no zone redundancy, PostgreSQL without HA, 7-day backups

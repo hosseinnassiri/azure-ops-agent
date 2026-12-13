@@ -148,7 +148,8 @@ module pg 'br/public:avm/res/db-for-postgre-sql/flexible-server:0.16.2' = if (da
   params: {
     name: names.pg
     location: location
-    tags: allTags
+    // db-schedule stops the dev server nights and weekends (deploy-rg-stack starts it first).
+    tags: environmentName == 'dev' ? union(allTags, { autoStop: 'true' }) : allTags
     skuName: databaseSku
     tier: 'Burstable'
     availabilityZone: -1

@@ -25,6 +25,8 @@ def test_defaults_leave_open_decisions_unset() -> None:
     assert s.sandbox_ttl_minutes == 60
     assert s.budgets.change_run_tokens == 1_000_000
     assert s.budgets.qa_run_tokens == 200_000
+    assert s.budgets.monthly_model_cost == 15.0
+    assert set(s.budgets.model_prices) >= {"gpt-5.4", "gpt-5.4-mini"}
     assert s.models.for_role(ModelRole.ORCHESTRATOR) == "azure_openai:gpt-5.4"
 
 
