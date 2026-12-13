@@ -46,14 +46,9 @@ def _az(args: Any) -> str:
     exe = shutil.which("az")
     if exe is None:
         raise RuntimeError("Azure CLI (az) is not installed or not on PATH")
-    proc = subprocess.run(  # noqa: S603 - az with list arguments from the scenario file
-        [exe, *args, "--only-show-errors"],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        check=False,
-        timeout=900,
-    )
+    from opsagent_tools.proc import run_cli  # noqa: PLC0415
+
+    proc = run_cli([exe, *args, "--only-show-errors"], timeout=900)
     if proc.returncode != 0:
         raise RuntimeError(f"az {' '.join(args[:3])} failed: {(proc.stderr or proc.stdout)[-800:]}")
     return proc.stdout
