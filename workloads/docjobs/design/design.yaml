@@ -1,0 +1,150 @@
+schema_version: 1
+workload: docjobs
+title: Document intake API with queued background processing
+request: >-
+  Workload name: docjobs. An intake API where staff (Entra sign-in) submit
+  document-processing jobs. Jobs go on a Service Bus queue and a background
+  worker processes them, so nothing is lost when the worker is down. Keep it
+  within the default budgets. This run is not interactive: make assumptions
+  instead of asking.
+location: canadacentral
+reference_architecture:
+  name: Deploy microservices with Azure Container Apps and Dapr
+  url: https://learn.microsoft.com/azure/architecture/example-scenario/serverless/microservices-with-container-apps-dapr
+  departures:
+    - Two Container Apps in one environment (public intake API and internal worker) instead of several microservices and Dapr components, to keep the workload inside the POC budget.
+    - Azure Service Bus queue instead of a publish-subscribe topic because the request is a single durable worker pipeline, not fan-out messaging.
+    - No database, Blob Storage, Redis, Application Insights, Front Door, WAF, VNet, or private endpoints because the request did not require persistence beyond queueing and the landing-zone budget envelope is tight.
+requirements:
+  users: Internal staff users, authenticated with Microsoft Entra ID
+  availability_target: 99.0
+  rto_hours: 24
+  rpo_hours: 24
+  data_classification: internal
+  load: low volume, internal staff usage, document jobs submitted intermittently during business hours
+assumptions:
+  - Submitted jobs contain metadata and a document reference or small payload only; the queue is the only required durable store in this POC.
+  - The worker processing is idempotent because Service Bus is at-least-once delivery and messages can be retried or redelivered.
+  - Cold start of the intake API is acceptable in dev, test, and prd because this is an internal low-volume workload and cost is a hard constraint.
+  - The worker can scale to zero and wake from a Service Bus queue trigger; no always-on replica is required.
+  - Failed jobs can go to the Service Bus dead-letter queue for operator review; no custom operations portal is required in this POC.
+environments:
+  - {name: dev, budget: 3}
+  - {name: test, budget: 2}
+  - {name: prd, budget: 2}
+app_roles: [Azure Service Bus Data Sender, Azure Service Bus Data Receiver]
+components:
+  - name: log
+    type: microsoft.operationalinsights/workspaces
+    module: br/public:avm/res/operational-insights/workspace
+    purpose: Logs and metrics destination for Container Apps and Service Bus diagnostics
+    sku: {dev: PerGB2018, test: PerGB2018, prd: PerGB2018}
+    auth: entra
+    public: false
+    diagnostics: false
+    no_diagnostics_reason: It is the workspace that other components send diagnostics to
+    no_alerts_reason: Low-volume ingestion with a small daily cap is covered by workload budget monitoring in this POC
+    monthly_cost: {dev: 0, test: 0, prd: 0}
+    pricing:
+      dev: {unit_price: 2.99, unit: consumption, usage: 0}
+      test: {unit_price: 2.99, unit: consumption, usage: 0}
+      prd: {unit_price: 2.99, unit: consumption, usage: 0}
+  - name: cae
+    type: microsoft.app/managedenvironments
+    module: br/public:avm/res/app/managed-environment
+    purpose: Shared Azure Container Apps environment for the intake API and queue worker
+    sku: {dev: Consumption, test: Consumption, prd: Consumption}
+    auth: none
+    public: true
+    diagnostics: true
+    no_alerts_reason: API and worker alerts cover workload health more directly than environment-level alerts in this small POC
+    depends_on: [log]
+    monthly_cost: {dev: 0, test: 0, prd: 0}
+    pricing:
+      dev: {unit_price: 0, unit: month}
+      test: {unit_price: 0, unit: month}
+      prd: {unit_price: 0, unit: month}
+  - name: sb
+    type: microsoft.servicebus/namespaces
+    module: br/public:avm/res/service-bus/namespace
+    purpose: Durable queue for document-processing jobs, with dead-letter queue support
+    sku: {dev: Basic, test: Basic, prd: Basic}
+    auth: entra
+    public: true
+    diagnostics: true
+    alerts: ["Queue active messages above the operating threshold for 15 minutes", "Dead-letter message count above 0 for 15 minutes"]
+    depends_on: [log]
+    monthly_cost: {dev: 0, test: 0, prd: 0}
+    pricing:
+      dev: {unit_price: 0, unit: month}
+      test: {unit_price: 0, unit: month}
+      prd: {unit_price: 0, unit: month}
+  - name: api
+    type: microsoft.app/containerapps
+    module: br/public:avm/res/app/container-app
+    purpose: Public HTTPS intake API for staff to submit document-processing jobs after Entra sign-in
+    sku: {dev: "consumption 0.25 vCPU, 0.5 GiB, 0-1 replicas", test: "consumption 0.25 vCPU, 0.5 GiB, 0-1 replicas", prd: "consumption 0.25 vCPU, 0.5 GiB, 0-1 replicas"}
+    auth: managed-identity
+    public: true
+    diagnostics: true
+    alerts: ["HTTP 5xx above 5 in 5 minutes", "Replica restarts above 3 in 15 minutes"]
+    depends_on: [cae, sb]
+    monthly_cost: {dev: 0, test: 0, prd: 0}
+    pricing:
+      dev: {unit_price: 0.000024, unit: consumption, usage: 0}
+      test: {unit_price: 0.000024, unit: consumption, usage: 0}
+      prd: {unit_price: 0.000024, unit: consumption, usage: 0}
+  - name: worker
+    type: microsoft.app/containerapps
+    module: br/public:avm/res/app/container-app
+    purpose: Internal queue worker that reads from Service Bus by managed identity and processes jobs asynchronously
+    sku: {dev: "consumption 0.25 vCPU, 0.5 GiB, 0-1 replicas", test: "consumption 0.25 vCPU, 0.5 GiB, 0-1 replicas", prd: "consumption 0.25 vCPU, 0.5 GiB, 0-1 replicas"}
+    auth: managed-identity
+    public: false
+    diagnostics: true
+    alerts: ["Replica restarts above 3 in 15 minutes", "Container exit failures above the operating threshold in 15 minutes"]
+    depends_on: [cae, sb]
+    monthly_cost: {dev: 0, test: 0, prd: 0}
+    pricing:
+      dev: {unit_price: 0.000024, unit: consumption, usage: 0}
+      test: {unit_price: 0.000024, unit: consumption, usage: 0}
+      prd: {unit_price: 0.000024, unit: consumption, usage: 0}
+waf:
+  reliability:
+    - decision: Use Azure Service Bus as a durable queue between the intake API and the worker
+      tradeoff: Jobs survive worker downtime, but processing is asynchronous and users do not get immediate completion results.
+    - decision: Single region, single namespace, no zone redundancy, and scale-to-zero worker
+      tradeoff: Lower availability and cold starts are accepted to stay inside the budget.
+  security:
+    - decision: Staff authenticate to the API with Microsoft Entra ID and both apps use the landing-zone managed identity for Service Bus access
+      tradeoff: No local keys or connection strings are kept, but Entra role assignments and app auth configuration become required dependencies.
+    - decision: Service Bus remains on a public endpoint only because the POC has no private endpoints and Basic tier does not support them
+      tradeoff: Network exposure remains broader than production, mitigated here by Entra-only access and disabling SAS/local auth in the implementation.
+  cost_optimization:
+    - decision: Use one consumption Container Apps environment, Basic Service Bus, and no database or extra state store
+      tradeoff: Fewer platform features and less operational richness than a production-grade design.
+    - decision: Scale both API and worker to zero by default
+      tradeoff: First request and first queued job after idle periods can incur cold-start latency.
+  operational_excellence:
+    - decision: Keep the design to AVM-supported resources with diagnostics to Log Analytics and one alert per component that emits workload signals
+      tradeoff: Observability is intentionally basic; no Application Insights tracing or custom job dashboard is included.
+    - decision: Use a dead-letter queue and alert on its growth instead of adding a separate triage application
+      tradeoff: Operators inspect failures through Azure tools and logs rather than an application-specific UI.
+  performance_efficiency:
+    - decision: Separate API and worker into different Container Apps so HTTP intake and queue consumption can scale independently
+      tradeoff: More resources than a single combined app, but better alignment with asynchronous load patterns.
+    - decision: Assume low concurrency and use small 0.25 vCPU / 0.5 GiB replicas
+      tradeoff: Throughput is limited and would need retuning after load testing for larger documents or sustained bursts.
+not_followed:
+  - recommendation: Protect the public API with Azure Front Door or Application Gateway with WAF
+    reason: The POC budget and denied resource baseline do not allow an edge WAF tier for this workload.
+  - recommendation: Deploy the Container Apps environment into a VNet and use private endpoints for Service Bus
+    reason: The POC has no private endpoints or NAT Gateway, and Service Bus Basic uses a public endpoint by approved exception.
+  - recommendation: Use separate identities per app and richer telemetry such as Application Insights distributed tracing
+    reason: The landing zone provides one shared app identity per environment and the default budgets favor the cheapest acceptable observability.
+open_questions:
+  - Does each job message carry the full document, or only metadata plus a pointer to content stored elsewhere? That answer would determine whether Blob Storage is required.
+  - What maximum document size and sustained jobs-per-minute should the worker support? Higher throughput could require larger replica sizes or higher max replicas.
+  - Does the intake API need synchronous job-status lookup or job history? If yes, the design would need a persistent data store beyond Service Bus.
+  - Are there compliance constraints on document content that would require confidential classification, customer-managed keys, or private networking?
+  - Is prd intended as a true production environment or only a rehearsal stage on the POC subscription? A real production target would change availability, networking, and monitoring choices.
