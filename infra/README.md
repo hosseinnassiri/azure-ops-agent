@@ -28,7 +28,7 @@ standing in for landing zones. All Bicep uses Azure Verified Modules pinned to e
 
 | Identity | Rights | GitHub environment |
 | --- | --- | --- |
-| `id-vend` | Contributor, RBAC Administrator (condition: Reader, Contributor, AcrPull, Key Vault Secrets User, Key Vault Crypto User, Monitoring Metrics Publisher, Storage Blob Data Contributor; service principals only), Resource Policy Contributor, all on the subscription | `vend` |
+| `id-vend` | Contributor, RBAC Administrator (condition: Reader, Contributor, AcrPull, Key Vault Secrets User, Key Vault Crypto User, Monitoring Metrics Publisher, Storage Blob Data Contributor, Azure Service Bus Data Sender, Azure Service Bus Data Receiver; service principals only), Resource Policy Contributor, all on the subscription | `vend` |
 | `id-deploy-opsagent` | Contributor on `rg-opsagent` and `rg-sandbox`; constrained RBAC Administrator on `rg-sandbox` (cleanup deletes the sandbox's role assignments) | `opsagent`, `sandbox` |
 | `id-deploy-<workload>-<env>` (made by vending) | Contributor on `rg-<workload>-<env>` | `<workload>-<env>` |
 | `id-opsagent-events` | Azure Service Bus Data Sender on `rg-opsagent`: the Event Grid subscription and the alert Logic App put events on `agent-triggers` | none |

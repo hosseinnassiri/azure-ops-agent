@@ -63,7 +63,9 @@ Copy the structure of `workloads/pilot/main.bicep`, which is held to its own des
   from Learn's "Supported metrics for <type>" page, never the portal display name. Known
   good: Container Apps `Requests` (dimension `statusCodeCategory`), `RestartCount`,
   `Replicas`, `CpuPercentage`, `MemoryPercentage`; PostgreSQL flexible `cpu_percent`,
-  `memory_percent`, `storage_percent`, `is_db_alive`. Some types have no metric for a
+  `memory_percent`, `storage_percent`, `is_db_alive`; Service Bus namespace
+  `ActiveMessages`, `DeadletteredMessages` (dimension `EntityName`), `ServerErrors`,
+  `ThrottledRequests`. Some types have no metric for a
   wished-for signal (Log Analytics daily cap use, Container Apps environment failures):
   leave the alert out and say so in the pull request; the design's `no_alerts_reason`
   covers that component.
@@ -77,6 +79,19 @@ Copy the structure of `workloads/pilot/main.bicep`, which is held to its own des
   (pilot's `/readyz`), also output `readyUrl`: the post-deploy check then needs HTTP 200
   there, not just an answer. Leave it out for the placeholder image and for apps behind
   sign-in (their readiness path would answer 401).
+- A queue (Service Bus Basic, `br/public:avm/res/service-bus/namespace`): copy
+  `infra/agent-lz/main.bicep`'s `sb` module (`skuObject: { name: 'Basic' }`,
+  `disableLocalAuth: true`, `publicNetworkAccess: 'Enabled'` by exception, queues with
+  `maxDeliveryCount`, `deadLetteringOnMessageExpiration: true`). Basic has queues only (no
+  topics). Apps reach it as the app identity, which the landing zone gives Azure Service Bus
+  Data Sender/Receiver (`app_roles`); pass the namespace as an env variable
+  (`SERVICEBUS_NAMESPACE` = `<name>.servicebus.windows.net`), never a connection string.
+- A queue worker is a Container App with no ingress (`disableIngress: true`), `minReplicas`
+  0, and a KEDA scale rule that reads the queue as the app identity (no secret):
+  `rules: [{ name: 'queue', custom: { type: 'azure-servicebus', metadata: { namespace:
+  <namespace name>, queueName: <queue>, messageCount: '5' }, identity: <app identity
+  resource id> } }]` (the sandbox uses the run's own identity). The worker has no
+  `healthUrl`; the smoke test checks the API only.
 
 - **Health model (M7).** Every workload gets `infra/modules/health-model.bicep` as module
   `healthModel`, copied from pilot's "Health model" section: parameters `healthModelEnabled`

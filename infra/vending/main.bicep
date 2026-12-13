@@ -76,6 +76,8 @@ type appRoleName =
   | 'AcrPull'
   | 'Monitoring Metrics Publisher'
   | 'Storage Blob Data Contributor'
+  | 'Azure Service Bus Data Sender'
+  | 'Azure Service Bus Data Receiver'
 
 // Built-in role GUIDs. Every role here is on id-vend's delegable list (infra/bootstrap).
 var roleIds = {
@@ -84,6 +86,8 @@ var roleIds = {
   AcrPull: '7f951dda-4ed3-4680-a7ca-43fe172d538d'
   'Monitoring Metrics Publisher': '3913510d-42f4-4e42-8a64-420c390055eb'
   'Storage Blob Data Contributor': 'ba92f5b4-2d11-453d-a403-e96b0029c9fe'
+  'Azure Service Bus Data Sender': '69a216fc-b8fb-44d8-bc22-1f3c2cd27a39'
+  'Azure Service Bus Data Receiver': '4f6d3b9b-027b-4f4c-9142-0e5a2a2247e0'
 }
 var contributor = 'b24988ac-6180-42a0-ab88-20f7382dd24c'
 

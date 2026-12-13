@@ -63,7 +63,9 @@ opsagent_exceptions:
       approvedBy: hosseinnassiri
       review_by: "2027-03-31"
     - type: microsoft.servicebus/namespaces
-      resource_groups: [rg-opsagent]
+      # Widened 2026-12-13 from rg-opsagent to every landing zone (web-queue-worker
+      # workloads), approved by hosseinnassiri in the project thread.
+      resource_groups: *poc_groups
       reason: Basic tier has no private endpoints; Entra ID auth only (SAS disabled).
       approvedBy: hosseinnassiri
       review_by: "2027-03-31"
