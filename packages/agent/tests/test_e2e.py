@@ -319,29 +319,21 @@ def _alert_fake(
 ) -> tuple[Fake, Backends, dict[str, int]]:
     fake = Fake()
     fake.az_out["containerapp show"] = "ca.example.io"
-    fake.http = [200] + [503] * 60 + [200]  # baseline, traffic (3 waits), after
+    fake.http = [200] + [503] * 40  # baseline, traffic (2 bursts); then 200
 
     def triage(f: Fake, _: list[str]) -> None:
-        f.file_issue(16, _alert(CA, "microsoft.app/containerapps", "alert-pilot-dev-api-5xx"))
-        f.file_issue(17, _alert(HM, "microsoft.cloudhealth/healthmodels", "hm-pilot-dev"))
+        f.file_issue(16, _alert(HM, "microsoft.cloudhealth/healthmodels", "hm-pilot-dev"))
         f.comment(16, triage_text)
         f.comment(
             16, "### Ops Agent fix run `r3`\n\nRestored.\n\nRedeploy of dev started from main."
         )
-        f.comment(17, "### Ops Agent fix run `r4`\n\nSee #16.\n\nPull request: x/pull/44")
-        f.pulls[44] = {"state": "open", "head": {"ref": "agent/x"}}
         f.runs.append({"status": "completed", "conclusion": "success", "html_url": "u"})
 
     calls = {"alerts": 0, "health": 0}
 
     def alerts() -> list[dict[str, Any]]:
         calls["alerts"] += 1
-        if calls["alerts"] < 3:
-            return []
-        fired = [{"rule": "/x/metricAlerts/alert-pilot-dev-api-5xx", "target": CA, "fired": "t"}]
-        if calls["alerts"] >= 4:
-            fired.append({"rule": "", "target": HM.lower(), "fired": "t"})
-        return fired
+        return [{"rule": "", "target": HM.lower(), "fired": "t"}] if calls["alerts"] >= 2 else []
 
     def health_state(workload: str, env: str) -> dict[str, Any]:
         assert (workload, env) == ("pilot", "dev")
@@ -382,13 +374,28 @@ def test_alert_scenario_waits_for_the_alert_health_model_and_triage() -> None:
     assert calls["health"] == 2
     names = [c.name for c in state.checks]
     assert "health model root is Unhealthy, ['api'] not Healthy" in names
-    assert "a alert issue on hm-pilot-dev was filed" in names
     assert "triage opens with the health model, mentions Unhealthy" in names
     assert fake.az_calls[-1][-1] == "PGHOST=ca.example.io"  # restore uses the captured value
-    # both issues closed, the health issue's PR too
     assert fake.issues[16]["state"] == "closed"
-    assert fake.issues[17]["state"] == "closed"
-    assert fake.pulls[44]["state"] == "closed"
+    assert calls["alerts"] == 2  # waited for the root alert
+
+
+def test_alert_triage_runs_again_while_an_expected_issue_is_missing() -> None:
+    fake, b, _ = _alert_fake([HEALTHY, UNHEALTHY], TRIAGE)
+    first = fake.on_opsagent["alert-triage"]
+    runs = {"n": 0}
+
+    def triage(f: Fake, args: list[str]) -> None:
+        # 2026-12-13: the first job did not see the alert this runner had seen
+        runs["n"] += 1
+        if runs["n"] > 1:
+            first(f, args)
+
+    fake.on_opsagent["alert-triage"] = triage
+    s = SCENARIOS["bad-database-host-alert"]
+    state = LiveRunner(s, b, "run-6").run()
+    assert state.passed, "\n".join(report_lines(s, state))
+    assert runs["n"] == 2
 
 
 def test_alert_scenario_fails_when_the_model_stays_healthy() -> None:
@@ -514,14 +521,11 @@ def test_a_killed_run_leaves_a_marker_that_cleanup_restores(tmp_path: Path) -> N
     def killed(f: Fake, _: list[str]) -> None:
         f.file_issue(
             46,
-            Finding("alert", "sev2", "pilot", "dev", CA, "microsoft.app/containerapps", ("a",)),
+            Finding("alert", "sev1", "pilot", "dev", HM, "microsoft.cloudhealth/healthmodels", ()),
         )
         raise KeyboardInterrupt
 
-    fake.alerts = [
-        {"rule": "/x/alert-pilot-dev-api-5xx", "fired": "t"},
-        {"rule": "", "target": HM, "fired": "t"},
-    ]
+    fake.alerts = [{"rule": "", "target": HM, "fired": "t"}]
     fake.on_opsagent = {"alert-triage": killed}
     runner = _DiesBeforeRestore(s, fake.backends(), "run-k", marker_dir=tmp_path)
     with pytest.raises(KeyboardInterrupt):

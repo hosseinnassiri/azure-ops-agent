@@ -58,7 +58,7 @@ Copy the structure of `workloads/pilot/main.bicep`, which is held to its own des
 - `diagnostics: true`: `diagnosticSettings: [{ workspaceResourceId: <log>.outputs.resourceId }]`
   where the module has it (a Container Apps environment uses `appLogsConfiguration`).
 - `alerts`: one `br/public:avm/res/insights/metric-alert` per entry, off in the sandbox,
-  no action group (the agent polls fired alerts), as pilot's `apiErrors`. Because alerts are
+  no action group (the agent polls fired alerts), as refdata's `apiErrors`. Because alerts are
   off in the sandbox, a wrong `metricName` only fails in dev: use the "Name in REST API"
   from Learn's "Supported metrics for <type>" page, never the portal display name. Known
   good: Container Apps `Requests` (dimension `statusCodeCategory`), `RestartCount`,

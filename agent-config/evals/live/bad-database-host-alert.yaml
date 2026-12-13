@@ -1,15 +1,14 @@
 name: bad-database-host-alert
 description: >
   An incident whose cause is a setting the Bicep owns. The pilot API's PGHOST is pointed at
-  a host that does not exist, so /readyz answers 503 and the 5xx alert fires. The drift scan
-  cannot see this (container env values are on the what-if noise list), so only the alert
-  loop can: alert triage files an issue, its comment links the alert to PGHOST with
-  evidence and ends "Cause in Bicep: yes", and the fix run redeploys main (which has the
-  right host). The app answers /readyz with 200 again afterwards. M7: the health model
-  hm-pilot-dev sees it too: its API entity (5xx signal) and the root turn Unhealthy, the
-  root's Unhealthy alert fires and files its own issue, and the triage comment opens with
-  the health state. Once this passes live, the resource-level 5xx alert is dropped and the
-  scenario waits for the root alert alone.
+  a host that does not exist, so /readyz answers 503, the health model hm-pilot-dev's API
+  entity (5xx signal) and its root turn Unhealthy, and the root's Unhealthy alert fires.
+  The drift scan cannot see this (container env values are on the what-if noise list), so
+  only the alert loop can: alert triage files an issue on the model, its comment opens with
+  the health state, links it to PGHOST with evidence and ends "Cause in Bicep: yes", and
+  the fix run redeploys main (which has the right host). The app answers /readyz with 200
+  again afterwards. Since 2026-12-13 pilot has no resource-level 5xx alert: the root alert
+  is the only one.
 target: pilot/dev
 capture:
   fqdn: containerapp show -g rg-pilot-dev -n ca-pilot-api --query properties.configuration.ingress.fqdn -o tsv
@@ -22,16 +21,12 @@ inject:
   - containerapp update -g rg-pilot-dev -n ca-pilot-api --set-env-vars PGHOST=psql-pilot-dev-missing.postgres.database.azure.com
 steps:
   - wait: 60  # the new revision starts
-  # 5xx from /readyz until the metric alert (more than 5 in 5 minutes) fires.
-  - wait_alert:
-      rule: alert-pilot-dev-api-5xx
-      minutes: 25
-      traffic: {url: "https://{fqdn}/readyz", requests: 20, seconds: 60}
-  # The model evaluates its 5xx signal every 5 minutes (PT5M grain).
+  # 5xx from /readyz until the model's 5xx signal (more than 5 in 5 minutes, PT5M grain)
+  # turns the API entity and the root Unhealthy: about 6 minutes on 2026-12-13.
   - wait_health:
       state: Unhealthy
       entities: [api]
-      minutes: 15
+      minutes: 20
       traffic: {url: "https://{fqdn}/readyz", requests: 20, seconds: 60}
   # The root alert has no rule resource of its own: match the model in its target.
   - wait_alert:
@@ -42,9 +37,7 @@ steps:
 expect:
   issue:
     kind: alert
-    resource: ca-pilot-api
-  also_issues:
-    - {kind: alert, resource: hm-pilot-dev}
+    resource: hm-pilot-dev
   triage:
     cause_in_bicep: true
     mentions_any: [PGHOST]

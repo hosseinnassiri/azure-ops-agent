@@ -420,8 +420,7 @@ class LiveRunner:
                 body={"body": self._fill(" ".join(text.split()))},
             )
         elif step.kind == "alert_triage":
-            self._opsagent(["jobs", "run", "alert-triage"], "alert-triage")
-            st.issue = self._wait_issue()
+            self._alert_triage()
         elif step.kind == "traffic":
             self._traffic(a)
         elif step.kind == "wait_alert":
@@ -430,6 +429,26 @@ class LiveRunner:
             self._wait_health(a)
         elif step.kind == "wait":
             self.b.sleep(float(a.get("seconds", a.get("value", 60))))
+
+    def _alert_triage(self, runs: int = 3) -> None:
+        """``opsagent jobs run alert-triage``, again (a minute later, up to ``runs`` times)
+        while an expected issue is missing. Resource Graph can show an alert to one query
+        and not to the next a few seconds later: on 2026-12-13 the health model alert fired
+        14:18:55, this runner saw it, and the job at 14:19:08 found only the 5xx alert.
+        Live, ``jobs serve`` would pick it up on its next run."""
+        st = self.state
+        also = cast(list[Mapping[str, Any]], self.s.expect.get("also_issues") or [])
+        for run in range(1, runs + 1):
+            self._opsagent(
+                ["jobs", "run", "alert-triage"], "alert-triage" + (f"-{run}" if run > 1 else "")
+            )
+            st.issue = st.issue or self._wait_issue()
+            missing = [w for w in also if self._find_issue(w) is None]
+            if st.issue is not None and not missing:
+                return
+            if run < runs:
+                self.b.log(f"alert-triage: an expected issue is missing, again in 60 s ({run})")
+                self.b.sleep(60)
 
     def _opsagent(self, args: list[str], log_name: str) -> None:
         code = self.b.opsagent(args, log_name)
