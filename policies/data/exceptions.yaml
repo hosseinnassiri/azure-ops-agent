@@ -74,3 +74,13 @@ opsagent_exceptions:
       reason: *poc_reason
       approvedBy: hosseinnassiri
       review_by: "2027-03-31"
+    - type: microsoft.storage/storageaccounts
+      resource_groups: [rg-opsagent]
+      # Added 2026-12-13 for M8 (agent in Azure), chosen by hosseinnassiri in the project
+      # thread (jobs and Neo4j in Azure now, no VNet). Container Apps mounts Azure Files SMB
+      # shares with the account key, so shared key access is on for this account.
+      reason: >-
+        Agent state and Neo4j store on Azure Files for Container Apps without a VNet (about
+        35 CAD a month); shared key access is needed for the SMB mounts.
+      approvedBy: hosseinnassiri
+      review_by: "2027-03-31"

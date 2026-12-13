@@ -8,6 +8,7 @@ param githubSubjectPrefix = readEnvironmentVariable('OPSAGENT_GITHUB_SUBJECT_PRE
 param workloads = []
 param agentPrincipalId = readEnvironmentVariable('OPSAGENT_AGENT_PRINCIPAL_ID', '')
 param adminPrincipalId = readEnvironmentVariable('OPSAGENT_ADMIN_PRINCIPAL_ID', '')
+param agentServiceBusNamespace = readEnvironmentVariable('OPSAGENT_AGENT_SB_NAMESPACE', '')
 param tags = {
   owner: readEnvironmentVariable('OPSAGENT_OWNER', 'TBD') // OPEN: POC team
   costCenter: readEnvironmentVariable('OPSAGENT_COST_CENTER', 'poc')

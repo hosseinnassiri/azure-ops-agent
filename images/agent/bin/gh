@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# gh as the GitHub App (M8): with OPSAGENT_GITHUB_APP_ID set (the agent in Azure), each call
+# gets a current installation token (opsagent_cli.github_app, cached). Without it, as on a
+# PC, the real gh runs with its own sign-in. Sandbox commands never see that variable.
+set -euo pipefail
+if [[ -n "${OPSAGENT_GITHUB_APP_ID:-}" ]]; then
+  GH_TOKEN="$(opsagent-github-token)"
+  export GH_TOKEN
+fi
+exec /usr/bin/gh "$@"

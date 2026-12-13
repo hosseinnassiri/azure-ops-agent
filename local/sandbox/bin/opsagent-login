@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# Signs the sandbox's Azure CLI in as the agent and writes a one-line note to
+# /scratch/login.txt (and stdout). The agent's tools never get the credential itself:
+# - a certificate (sp-opsagent-local on a PC): /run/secrets/azure.pem in a Docker sandbox,
+#   or the path in OPSAGENT_SANDBOX_CERT for a LocalSandbox
+# - a managed identity (the agent in a Container Apps job, M8): IDENTITY_ENDPOINT is set
+# - neither: build, lint and policy checks only
+set -euo pipefail
+cert="${OPSAGENT_SANDBOX_CERT:-/run/secrets/azure.pem}"
+mkdir -p /scratch
+if [[ -f "$cert" && -n "${AZURE_CLIENT_ID:-}" && -n "${AZURE_TENANT_ID:-}" ]]; then
+  az login --service-principal --username "$AZURE_CLIENT_ID" --tenant "$AZURE_TENANT_ID" \
+    --certificate "$cert" --output none
+  note="sandbox: signed in as $AZURE_CLIENT_ID"
+elif [[ -n "${IDENTITY_ENDPOINT:-}" && -n "${AZURE_CLIENT_ID:-}" ]]; then
+  az login --identity --client-id "$AZURE_CLIENT_ID" --output none
+  note="sandbox: signed in as managed identity $AZURE_CLIENT_ID"
+else
+  note="sandbox: no Azure credential; build, lint and policy checks only"
+fi
+if [[ "$note" == *"signed in"* && -n "${AZURE_SUBSCRIPTION_ID:-}" ]]; then
+  az account set --subscription "$AZURE_SUBSCRIPTION_ID"
+fi
+echo "$note" | tee /scratch/login.txt

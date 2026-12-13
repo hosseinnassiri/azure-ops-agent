@@ -7,8 +7,10 @@
 // recorded as an exception in policies/data/exceptions.yaml. The agent's role assignments on
 // these resources are made once by infra/bootstrap, at resource-group scope.
 //
-// Postgres, Neo4j CE and Langfuse run locally in Docker Compose (local/). Hosting them in
-// Azure comes after the POC; see the "Next" section of the plan.
+// The agent itself (M8, agentHosting): Container Apps jobs from agent-config/jobs.yaml, an
+// event job on the agent-triggers queue and Neo4j CE, in the Consumption environment
+// cae-opsagent, as the managed identity id-opsagent (infra/bootstrap). Postgres and Langfuse
+// stay in Docker Compose on the PC (local/).
 targetScope = 'resourceGroup'
 
 metadata name = 'Ops Agent landing zone (rg-opsagent)'
@@ -25,6 +27,21 @@ param modelDeployments array
 @description('Required tags. workload and environment are fixed here.')
 param tags object
 
+@description('Run the agent in Azure (M8): Container Apps environment, jobs, Neo4j and the state share. Needs infra/bootstrap with id-opsagent and the Key Vault secrets of scripts/agent-azure-secrets.sh.')
+param agentHosting bool = false
+
+@description('Agent image (images/agent, pushed by agent-image.yml). The :main tag means every job execution runs the latest main.')
+param agentImage string = 'ghcr.io/hosseinnassiri/opsagent:main'
+
+@description('Neo4j CE image; the same major version as local/docker-compose.yml.')
+param neo4jImage string = 'docker.io/neo4j:5-community'
+
+@description('GitHub App the agent acts as in Azure (pull requests, issues). Empty: GitHub calls fail until it is set.')
+param githubAppId string = ''
+
+@description('Installation of that GitHub App on this repository.')
+param githubAppInstallationId string = ''
+
 var allTags = union(tags, { workload: 'opsagent', environment: 'poc' })
 var suffix = take(uniqueString(resourceGroup().id), 6)
 var names = {
@@ -32,6 +49,9 @@ var names = {
   kv: 'kv-opsagent-${suffix}'
   sb: 'sbns-opsagent-${suffix}'
   foundry: 'aif-opsagent-${suffix}'
+  st: 'stopsagent${suffix}'
+  cae: 'cae-opsagent'
+  neo4j: 'ca-neo4j'
 }
 
 // ---------- Monitoring ----------
@@ -106,6 +126,276 @@ module foundry 'br/public:avm/res/cognitive-services/account:0.19.3' = {
   }
 }
 
+// ---------- The agent in Azure (M8) ----------
+
+// Created by infra/bootstrap, which also lets id-deploy-opsagent assign it (Managed Identity
+// Operator) and gives it the agent's rights plus Service Bus Data Owner on the queue (the
+// event job's scale rule reads the queue length, which needs Manage).
+resource agentId 'Microsoft.ManagedIdentity/userAssignedIdentities@2024-11-30' existing = if (agentHosting) {
+  name: 'id-opsagent'
+  scope: resourceGroup('rg-opsagent-identity')
+}
+
+// Azure Files for what must outlive a job execution: the model-spend ledger and job logs
+// (share opsagent-state) and Neo4j's store (share neo4j-data). Container Apps mounts SMB
+// shares with the account key, so shared key access stays on (exception in exceptions.yaml).
+module st 'br/public:avm/res/storage/storage-account:0.33.4' = if (agentHosting) {
+  params: {
+    name: names.st
+    location: location
+    tags: allTags
+    kind: 'StorageV2'
+    skuName: 'Standard_LRS'
+    allowSharedKeyAccess: true
+    allowBlobPublicAccess: false
+    minimumTlsVersion: 'TLS1_2'
+    publicNetworkAccess: 'Enabled' // exception: no private endpoints in the POC
+    networkAcls: { bypass: 'AzureServices', defaultAction: 'Allow' }
+    fileServices: {
+      shareDeleteRetentionPolicy: { enabled: true, days: 7 }
+      shares: [
+        { name: 'opsagent-state', shareQuota: 5, accessTier: 'TransactionOptimized' }
+        { name: 'neo4j-data', shareQuota: 10, accessTier: 'TransactionOptimized' }
+      ]
+    }
+  }
+}
+
+module cae 'br/public:avm/res/app/managed-environment:0.17.1' = if (agentHosting) {
+  params: {
+    name: names.cae
+    location: location
+    tags: allTags
+    zoneRedundant: false
+    publicNetworkAccess: 'Enabled'
+    appLogsConfiguration: {
+      destination: 'log-analytics'
+      logAnalyticsWorkspaceResourceId: law.outputs.resourceId
+    }
+    workloadProfiles: [{ name: 'Consumption', workloadProfileType: 'Consumption' }]
+    storages: [
+      { name: 'opsagent-state', kind: 'SMB', storageAccountName: st!.outputs.name, accessMode: 'ReadWrite' }
+      { name: 'neo4j-data', kind: 'SMB', storageAccountName: st!.outputs.name, accessMode: 'ReadWrite' }
+    ]
+  }
+}
+
+var agentIdentity = { userAssignedResourceIds: agentHosting ? [agentId.id] : [] }
+
+// Secrets come from the agent Key Vault (scripts/agent-azure-secrets.sh writes them).
+var neo4jSecrets = agentHosting
+  ? [
+      {
+        name: 'neo4j-password'
+        keyVaultUrl: '${kv.outputs.uri}secrets/neo4j-password'
+        identity: agentId.id
+      }
+    ]
+  : []
+
+// What the agent reads on a PC from local/.env (scripts/local-env.sh), for the jobs.
+var agentEnv = agentHosting
+  ? [
+      { name: 'AZURE_CLIENT_ID', value: agentId!.properties.clientId }
+      { name: 'AZURE_TENANT_ID', value: tenant().tenantId }
+      { name: 'AZURE_SUBSCRIPTION_ID', value: subscription().subscriptionId }
+      { name: 'OPSAGENT_FOUNDRY_ENDPOINT', value: 'https://${names.foundry}.openai.azure.com/' }
+      { name: 'OPSAGENT_SERVICEBUS_NAMESPACE', value: '${names.sb}.servicebus.windows.net' }
+      { name: 'OPSAGENT_SERVICEBUS_QUEUE', value: 'agent-triggers' }
+      { name: 'OPSAGENT_KEYVAULT_URI', value: kv.outputs.uri }
+      { name: 'OPSAGENT_LOG_ANALYTICS_WORKSPACE_ID', value: law.outputs.logAnalyticsWorkspaceId }
+      { name: 'OPSAGENT_REGION', value: location }
+      { name: 'OPSAGENT_LOCATION', value: location }
+      { name: 'OPSAGENT_OWNER', value: tags.owner }
+      { name: 'OPSAGENT_COST_CENTER', value: tags.costCenter }
+      { name: 'OPSAGENT_NEO4J_URI', value: 'bolt://${names.neo4j}:7687' }
+      { name: 'OPSAGENT_NEO4J_USER', value: 'neo4j' }
+      { name: 'OPSAGENT_NEO4J_PASSWORD', secretRef: 'neo4j-password' }
+      { name: 'OPSAGENT_TRACING_BACKEND', value: 'none' }
+      { name: 'OPSAGENT_GITHUB_APP_ID', value: githubAppId }
+      { name: 'OPSAGENT_GITHUB_APP_INSTALLATION_ID', value: githubAppInstallationId }
+      { name: 'OPSAGENT_GIT_NAME', value: 'opsagent-bot[bot]' }
+      { name: 'OPSAGENT_GIT_EMAIL', value: 'opsagent-bot[bot]@users.noreply.github.com' }
+      { name: 'OPSAGENT_STATE_DIR', value: '/state' }
+    ]
+  : []
+
+var stateVolume = [{ name: 'state', storageType: 'AzureFile', storageName: 'opsagent-state' }]
+var stateMount = [{ volumeName: 'state', mountPath: '/state' }]
+
+// One job per catalog entry with a cron, so the Bicep can't drift from jobs.yaml.
+var catalog = loadYamlContent('../../agent-config/jobs.yaml').jobs
+var cronJobs = filter(catalog, j => contains(j, 'cron'))
+
+module cronJob 'br/public:avm/res/app/job:0.7.2' = [
+  for j in cronJobs: if (agentHosting) {
+    name: 'job-${j.name}'
+    params: {
+      name: take('caj-opsagent-${j.name}', 32)
+      location: location
+      tags: union(allTags, { job: j.name })
+      environmentResourceId: cae!.outputs.resourceId
+      workloadProfileName: 'Consumption'
+      managedIdentities: agentIdentity
+      triggerType: 'Schedule'
+      scheduleTriggerConfig: { cronExpression: j.cron, parallelism: 1, replicaCompletionCount: 1 }
+      replicaTimeout: j.timeout_minutes * 60
+      replicaRetryLimit: 0
+      secrets: neo4jSecrets
+      volumes: stateVolume
+      containers: [
+        {
+          name: 'agent'
+          image: agentImage
+          args: ['jobs', 'run', j.name]
+          env: agentEnv
+          resources: { cpu: json('1.0'), memory: '2Gi' }
+          volumeMounts: stateMount
+        }
+      ]
+    }
+  }
+]
+
+// Catalog entries with an event: one job drains the agent-triggers queue whenever it holds
+// messages (`opsagent jobs serve --drain` starts the runs the events ask for).
+module eventJob 'br/public:avm/res/app/job:0.7.2' = if (agentHosting) {
+  params: {
+    name: 'caj-opsagent-events'
+    location: location
+    tags: union(allTags, { job: 'events' })
+    environmentResourceId: cae!.outputs.resourceId
+    workloadProfileName: 'Consumption'
+    managedIdentities: agentIdentity
+    triggerType: 'Event'
+    eventTriggerConfig: {
+      parallelism: 1
+      replicaCompletionCount: 1
+      scale: {
+        minExecutions: 0
+        maxExecutions: 1
+        pollingInterval: 60
+        rules: [
+          {
+            name: 'agent-triggers'
+            type: 'azure-servicebus'
+            identity: agentHosting ? agentId.id : ''
+            metadata: {
+              namespace: names.sb
+              queueName: 'agent-triggers'
+              messageCount: '1'
+            }
+          }
+        ]
+      }
+    }
+    replicaTimeout: max(map(filter(catalog, j => contains(j, 'event')), j => j.timeout_minutes)) * 60 + 600
+    replicaRetryLimit: 0
+    secrets: neo4jSecrets
+    volumes: stateVolume
+    containers: [
+      {
+        name: 'agent'
+        image: agentImage
+        args: ['jobs', 'serve', '--drain']
+        env: agentEnv
+        resources: { cpu: json('1.0'), memory: '2Gi' }
+        volumeMounts: stateMount
+      }
+    ]
+  }
+}
+
+// One-off commands in Azure, started by hand (`az containerapp job start`): fill or rebuild
+// the graph in ca-neo4j after it starts empty or loses its store.
+module graphSyncJob 'br/public:avm/res/app/job:0.7.2' = if (agentHosting) {
+  params: {
+    name: 'caj-opsagent-graph-sync'
+    location: location
+    tags: union(allTags, { job: 'graph-sync' })
+    environmentResourceId: cae!.outputs.resourceId
+    workloadProfileName: 'Consumption'
+    managedIdentities: agentIdentity
+    triggerType: 'Manual'
+    manualTriggerConfig: { parallelism: 1, replicaCompletionCount: 1 }
+    replicaTimeout: 3600
+    replicaRetryLimit: 0
+    secrets: neo4jSecrets
+    volumes: stateVolume
+    containers: [
+      {
+        name: 'agent'
+        image: agentImage
+        args: ['graph', 'sync', '--full', '--migrate']
+        env: agentEnv
+        resources: { cpu: json('1.0'), memory: '2Gi' }
+        volumeMounts: stateMount
+      }
+    ]
+  }
+}
+
+// Neo4j CE: one replica that never scales to zero, reachable only inside the environment
+// (internal TCP ingress, bolt://ca-neo4j:7687). Its store is on Azure Files, which Neo4j
+// advises against, so the graph is treated as rebuildable (`opsagent graph sync --full`).
+module neo4j 'br/public:avm/res/app/container-app:0.23.1' = if (agentHosting) {
+  params: {
+    name: names.neo4j
+    location: location
+    tags: allTags
+    environmentResourceId: cae!.outputs.resourceId
+    workloadProfileName: 'Consumption'
+    managedIdentities: agentIdentity
+    ingressExternal: false
+    ingressTransport: 'tcp'
+    ingressTargetPort: 7687
+    exposedPort: 7687
+    ingressAllowInsecure: false
+    scaleSettings: { minReplicas: 1, maxReplicas: 1 }
+    secrets: agentHosting
+      ? [
+          {
+            name: 'neo4j-auth'
+            keyVaultUrl: '${kv.outputs.uri}secrets/neo4j-auth'
+            identity: agentId.id
+          }
+        ]
+      : []
+    volumes: [
+      {
+        name: 'data'
+        storageType: 'AzureFile'
+        storageName: 'neo4j-data'
+        // nobrl: SMB byte-range locks break Neo4j's store locks; uid/gid: the neo4j user.
+        mountOptions: 'nobrl,uid=7474,gid=7474,dir_mode=0750,file_mode=0640'
+      }
+    ]
+    containers: [
+      {
+        name: 'neo4j'
+        image: neo4jImage
+        env: [
+          { name: 'NEO4J_AUTH', secretRef: 'neo4j-auth' }
+          { name: 'NEO4J_server_memory_heap_initial__size', value: '256m' }
+          { name: 'NEO4J_server_memory_heap_max__size', value: '512m' }
+          { name: 'NEO4J_server_memory_pagecache_size', value: '128m' }
+          { name: 'NEO4J_server_default__listen__address', value: '0.0.0.0' }
+        ]
+        resources: { cpu: json('0.5'), memory: '1Gi' }
+        volumeMounts: [{ volumeName: 'data', mountPath: '/data' }]
+        probes: [
+          {
+            type: 'Liveness'
+            tcpSocket: { port: 7687 }
+            initialDelaySeconds: 60
+            periodSeconds: 30
+          }
+        ]
+      }
+    ]
+  }
+}
+
 // ---------- Outputs (copied into local/.env by scripts/local-env.sh) ----------
 
 output keyVaultUri string = kv.outputs.uri
@@ -115,3 +405,4 @@ output foundryEndpoint string = foundry.outputs.endpoint
 output foundryOpenAiEndpoint string = 'https://${names.foundry}.openai.azure.com/'
 output logAnalyticsWorkspaceId string = law.outputs.logAnalyticsWorkspaceId
 output logAnalyticsResourceId string = law.outputs.resourceId
+output agentJobs array = agentHosting ? map(cronJobs, j => take('caj-opsagent-${j.name}', 32)) : []
