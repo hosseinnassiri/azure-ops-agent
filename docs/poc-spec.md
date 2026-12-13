@@ -323,7 +323,7 @@ the platform landing zone phase.
 Started 2026-12-13, so the feedback loop runs with the PC off. The agent runs as Container Apps
 jobs in rg-opsagent (one per cron in `agent-config/jobs.yaml`, plus a Service Bus event job),
 from one image on GHCR whose own container is the sandbox, as the managed identity
-`id-opsagent` and a GitHub App. Neo4j CE follows as one Container App with a nightly dump.
+`id-opsagent` and a GitHub App. Neo4j CE moves with them, as one Container App with a nightly dump.
 Postgres and Langfuse stay local for now, because jobs are one-shot and both cost more than the
 credit leaves room for. Plan, costs and slices: [backlog.md](backlog.md#m8-agent-in-azure-next).
 

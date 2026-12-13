@@ -98,6 +98,9 @@ class Settings(BaseSettings):
     sandbox_ttl_minutes: int = Field(default=60, gt=0)
     # Change runs (M3): code sandbox image (local/sandbox) and whether agent PRs auto-merge.
     sandbox_image: str = "opsagent-sandbox:local"
+    # Where change runs execute: "docker" (one container per run, on a PC) or "local" (the
+    # agent's own container, M8: the agent image in a Container Apps job).
+    sandbox_backend: str = Field(default="docker", pattern="^(docker|local)$")
     change_auto_merge: bool = True
     # Branch a change run starts from (origin/<branch>); PRs always target main.
     change_base: str = "main"

@@ -1,0 +1,68 @@
+name: agent-image
+
+# Agent image (M8): the opsagent CLI on the code sandbox image, for Container Apps jobs.
+# Pull requests build it and run the smoke test; main also pushes it to public GHCR as
+# ghcr.io/<owner>/opsagent:sha-<commit> and :main (deploy-agent-lz pins the sha tag).
+on:
+  pull_request:
+    paths:
+      - packages/**
+      - local/sandbox/**
+      - images/agent/**
+      - pyproject.toml
+      - uv.lock
+      - .github/workflows/agent-image.yml
+  push:
+    branches: [main]
+    paths:
+      - packages/**
+      - local/sandbox/**
+      - images/agent/**
+      - pyproject.toml
+      - uv.lock
+      - .github/workflows/agent-image.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: agent-image-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Image name
+        id: meta
+        run: echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/opsagent" >> "$GITHUB_OUTPUT"
+      # Plain docker build (default driver) so the agent image can build FROM the sandbox
+      # image that was just built, without a registry in between.
+      - name: Build the sandbox image
+        run: docker build -t opsagent-sandbox:ci local/sandbox
+      - name: Build the agent image
+        run: |
+          docker build -f images/agent/Dockerfile --build-arg SANDBOX_IMAGE=opsagent-sandbox:ci \
+            -t opsagent:ci .
+      - name: Smoke test (LocalSandbox, sandbox tools, Bicep MCP, CLI)
+        run: |
+          docker run --rm --entrypoint python -v "$PWD/images/agent/smoke.py:/smoke.py:ro" \
+            opsagent:ci /smoke.py
+      - name: Entrypoint clones the repo, starts OPA and runs the CLI
+        run: docker run --rm opsagent:ci jobs --help
+      - uses: docker/login-action@v4
+        if: github.event_name != 'pull_request'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Push (main only)
+        if: github.event_name != 'pull_request'
+        run: |
+          for tag in "sha-${GITHUB_SHA}" main; do
+            docker tag opsagent:ci "${{ steps.meta.outputs.image }}:$tag"
+            docker push "${{ steps.meta.outputs.image }}:$tag"
+          done

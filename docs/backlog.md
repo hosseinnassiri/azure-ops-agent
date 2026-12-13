@@ -373,7 +373,8 @@ Decisions in this plan (change them in review):
   Log Analytics through the environment
 - **Neo4j CE as one Container App** (`ca-neo4j`, 0.5 vCPU, 1 GiB, one replica, internal TCP
   ingress, data on Azure Files) with a nightly `neo4j-admin database dump` to Blob. Treated as
-  rebuildable: `opsagent graph sync --full` restores estate nodes. Comes after the jobs
+  rebuildable: `opsagent graph sync --full` restores estate nodes. Moves in December with the
+  jobs (aramis, 2026-12-13, accepting the budget risk); its billing is checked a few days in
 - **Postgres and Langfuse stay off in Azure for now.** Jobs are one-shot, so in-memory
   checkpoints are enough; traces from Azure runs go nowhere until a later slice (token use is
   still in the ledger, and job logs in Log Analytics). Local runs keep Langfuse
@@ -396,7 +397,9 @@ GiB-seconds:
 Slices:
 - [ ] 1. Agent image and sandbox without Docker: `LocalSandbox`, Bicep MCP as a child process,
   OPA in the entrypoint, Dockerfile, CI build and push to GHCR. Offline gate and one
-  `opsagent change --no-pr` inside the image on aramis's PC
+  `opsagent change --no-pr` inside the image on aramis's PC. Code in PR 94:
+  `OPSAGENT_SANDBOX_BACKEND=local`, `images/agent/` (Dockerfile, entrypoint, smoke test),
+  `local/sandbox/bin/opsagent-login` (certificate or managed identity), `agent-image.yml`
 - [ ] 2. Identity and GitHub App: `id-opsagent` and its roles in bootstrap; GitHub App
   created by aramis (one manual step), key in Key Vault, token minting in the image
 - [ ] 3. Jobs in Azure: `cae-opsagent`, Azure Files state, the cron jobs and the Service Bus

@@ -210,9 +210,12 @@ class McpStdioClient:
 
 def sandbox_bicep_mcp(container: str, docker: str = "docker") -> McpStdioClient:
     """The Bicep MCP server inside a run's sandbox container."""
-    return McpStdioClient(
-        command=docker, args=["exec", "-i", "--workdir", WORKSPACE, container, SERVER]
-    )
+    return bicep_mcp_client([docker, "exec", "-i", "--workdir", WORKSPACE, container, SERVER])
+
+
+def bicep_mcp_client(argv: Sequence[str]) -> McpStdioClient:
+    """The Bicep MCP server started by ``argv`` (a sandbox's ``stdio_command(SERVER)``)."""
+    return McpStdioClient(command=argv[0], args=list(argv[1:]))
 
 
 def make_mcp_tools(

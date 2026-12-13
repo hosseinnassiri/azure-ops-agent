@@ -15,6 +15,8 @@ from opsagent_tools import (
     ChangeContext,
     ChangeWorkspace,
     DockerSandbox,
+    LocalPaths,
+    LocalSandbox,
     SandboxSpec,
     make_change_tools,
     make_design_tools,
@@ -101,6 +103,93 @@ def test_upload_and_download(tmp_path: Path) -> None:
         _spec(tmp_path), runner=FakeDocker(rc=1, stderr=b"cat: x: No such file or directory")
     ).download_files(["/workspace/x"])
     assert missing[0].error == "file_not_found"
+
+
+def test_docker_stdio_command_execs_in_the_container(tmp_path: Path) -> None:
+    sbx = DockerSandbox(_spec(tmp_path))
+    assert sbx.stdio_command("/opt/opsagent/bin/bicep-mcp") == [
+        "docker",
+        "exec",
+        "-i",
+        "--workdir",
+        "/workspace",
+        "opsagent-sbx-20261206-2100-ab12",
+        "/opt/opsagent/bin/bicep-mcp",
+    ]
+
+
+# --- local sandbox (M8: the agent's own container) -------------------------------------------
+
+
+def _local(tmp_path: Path, login: str = "echo signed-in") -> LocalSandbox:
+    (tmp_path / "wt").mkdir()
+    (tmp_path / "pol").mkdir()
+    (tmp_path / "wt" / "main.bicep").write_text("param x int")
+    paths = LocalPaths(
+        workspace=tmp_path / "root" / "workspace",
+        policies=tmp_path / "root" / "policies",
+        scratch=tmp_path / "root" / "scratch",
+        login=login,
+    )
+    return LocalSandbox(_spec(tmp_path), paths)
+
+
+def test_local_sandbox_links_the_run_and_signs_in(tmp_path: Path) -> None:
+    (tmp_path / "root" / "workspace").mkdir(parents=True)  # the image's empty /workspace
+    with _local(tmp_path) as sbx:
+        ws = sbx.paths.workspace
+        assert ws.is_symlink()
+        assert ws.resolve() == (tmp_path / "wt").resolve()
+        assert sbx.paths.policies.resolve() == (tmp_path / "pol").resolve()
+        out = sbx.execute("pwd; cat main.bicep; echo $OPSAGENT_RUN_ID $AZURE_CLIENT_ID")
+        assert out.exit_code == 0
+        assert "param x int" in out.output
+        assert "20261206-2100-ab12 cid" in out.output
+    assert not ws.exists()
+
+
+def test_local_sandbox_hides_the_agents_secrets(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("GH_TOKEN", "secret-token")
+    monkeypatch.setenv("IDENTITY_ENDPOINT", "http://localhost:42356/msi/token")
+    with _local(tmp_path) as sbx:
+        out = sbx.execute("env")
+    assert "secret-token" not in out.output
+    assert "IDENTITY_ENDPOINT=http://localhost:42356/msi/token" in out.output
+    assert f"AZURE_CONFIG_DIR={tmp_path / 'root' / 'scratch' / 'azure'}" in out.output
+
+
+def test_local_sandbox_failed_sign_in_stops_the_run(tmp_path: Path) -> None:
+    with pytest.raises(RuntimeError, match="sign-in failed"):
+        _local(tmp_path, login="echo no such identity; exit 1").start()
+
+
+def test_local_sandbox_timeout_and_exit_codes(tmp_path: Path) -> None:
+    with _local(tmp_path) as sbx:
+        assert sbx.execute("exit 3").exit_code == 3
+        slow = sbx.execute("sleep 5", timeout=1)
+        assert slow.exit_code == 124
+        assert "timed out" in slow.output
+        big = sbx.execute("head -c 40000 /dev/zero | tr '\\0' x")
+        assert big.truncated
+
+
+def test_local_sandbox_files_and_stdio(tmp_path: Path) -> None:
+    with _local(tmp_path) as sbx:
+        ws = sbx.paths.workspace
+        up = sbx.upload_files([(str(ws / "workloads" / "a b" / "x.bicep"), b"param y int")])
+        assert up[0].error is None
+        assert (tmp_path / "wt" / "workloads" / "a b" / "x.bicep").read_bytes() == b"param y int"
+        down = sbx.download_files([str(ws / "main.bicep"), str(ws / "nope")])
+        assert down[0].content == b"param x int"
+        assert down[1].error == "file_not_found"
+        assert sbx.stdio_command("/opt/opsagent/bin/bicep-mcp") == [
+            "env",
+            "-C",
+            str(ws),
+            "/opt/opsagent/bin/bicep-mcp",
+        ]
 
 
 # --- sandbox tools -------------------------------------------------------------------------

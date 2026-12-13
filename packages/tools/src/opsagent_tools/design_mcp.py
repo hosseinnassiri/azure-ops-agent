@@ -15,6 +15,8 @@ its tools changes this file, not the prompts or the OPA allow list. Azure MCP Se
 its tools with or without the ``azmcp_`` prefix depending on the version; both are matched.
 """
 
+from collections.abc import Sequence
+
 from langchain_core.tools import BaseTool
 
 from opsagent_tools.bicep_mcp import WORKSPACE, McpStdioClient, make_mcp_tools
@@ -49,11 +51,14 @@ AZURE_MCP_CALL_TIMEOUT = 90
 
 def sandbox_azure_mcp(container: str, docker: str = "docker") -> McpStdioClient:
     """The Azure MCP Server (design tools only) inside a run's sandbox container."""
-    return McpStdioClient(
-        command=docker,
-        args=["exec", "-i", "--workdir", WORKSPACE, container, AZURE_MCP_SERVER],
-        call_timeout=AZURE_MCP_CALL_TIMEOUT,
+    return azure_mcp_client(
+        [docker, "exec", "-i", "--workdir", WORKSPACE, container, AZURE_MCP_SERVER]
     )
+
+
+def azure_mcp_client(argv: Sequence[str]) -> McpStdioClient:
+    """The Azure MCP Server started by ``argv`` (a sandbox's ``stdio_command(...)``)."""
+    return McpStdioClient(command=argv[0], args=list(argv[1:]), call_timeout=AZURE_MCP_CALL_TIMEOUT)
 
 
 def learn_mcp(url: str = LEARN_MCP_URL) -> McpStdioClient:

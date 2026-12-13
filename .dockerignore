@@ -1,0 +1,12 @@
+# Build context for images/agent/Dockerfile is the repo root: only pyproject, uv.lock and
+# packages/ are copied, but keep secrets and bulky local state out of the context anyway.
+**/.venv
+**/__pycache__
+.git
+.opsagent
+local/.env
+local/*.pem
+**/*.pem
+**/.pytest_cache
+**/node_modules
+local/secrets

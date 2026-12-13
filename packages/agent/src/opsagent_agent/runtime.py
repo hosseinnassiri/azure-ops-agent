@@ -37,13 +37,19 @@ from opsagent_core.interfaces import Tracer
 from opsagent_graph.store import Neo4jGraph, open_driver
 from opsagent_graph.sync.azure import ResourceGraph, credential
 from opsagent_tools import (
+    AZURE_MCP_SERVER,
+    BICEP_MCP_SERVER,
     ChangeContext,
     ChangeWorkspace,
     DockerSandbox,
+    LocalSandbox,
     McpError,
     McpStdioClient,
+    Sandbox,
     SandboxSpec,
     arm_client,
+    azure_mcp_client,
+    bicep_mcp_client,
     learn_mcp,
     make_azure_mcp_tools,
     make_azure_tools,
@@ -53,8 +59,6 @@ from opsagent_tools import (
     make_graph_tools,
     make_health_tools,
     make_learn_mcp_tools,
-    sandbox_azure_mcp,
-    sandbox_bicep_mcp,
     teardown_sandbox,
 )
 
@@ -68,7 +72,7 @@ SKILLS = "/workspace/agent-config/skills/"
 class ChangeSession:
     """One change run: its worktree, its sandbox and the context its tools share."""
 
-    sandbox: DockerSandbox
+    sandbox: Sandbox
     ctx: ChangeContext
 
 
@@ -114,7 +118,7 @@ def open_sandbox(
     *,
     keep: bool = False,
     scratch_branch: bool = False,
-) -> Generator[tuple[ChangeWorkspace, DockerSandbox]]:
+) -> Generator[tuple[ChangeWorkspace, Sandbox]]:
     """Worktree of origin/<change_base> on agent/<run_id> and a sandbox container on it,
     signed in as sp-opsagent-local when local/.env has its certificate. ``scratch_branch``
     deletes the local branch afterwards (runs that never push)."""
@@ -129,7 +133,10 @@ def open_sandbox(
             env=sandbox_env(settings),
             image=settings.sandbox_image,
         )
-        with DockerSandbox(spec) as sandbox:
+        sandbox: Sandbox = (
+            LocalSandbox(spec) if settings.sandbox_backend == "local" else DockerSandbox(spec)
+        )
+        with sandbox:
             yield ws, sandbox
     finally:
         if not keep:
@@ -248,7 +255,7 @@ def _bicep_mcp_tools(
     if not settings.bicep_mcp:
         notes.append("Bicep MCP server off: OPSAGENT_BICEP_MCP is false")
         return []
-    client = sandbox_bicep_mcp(change.sandbox.spec.container, change.sandbox.spec.docker)
+    client = bicep_mcp_client(change.sandbox.stdio_command(BICEP_MCP_SERVER))
     try:
         client.start()
     except McpError as exc:
@@ -282,7 +289,7 @@ def _design_mcp_tools(
     if not settings.azure_mcp:
         notes.append("Azure MCP Server off: OPSAGENT_AZURE_MCP is false")
     else:
-        client = sandbox_azure_mcp(change.sandbox.spec.container, change.sandbox.spec.docker)
+        client = azure_mcp_client(change.sandbox.stdio_command(AZURE_MCP_SERVER))
         if _start_mcp(client, "Azure MCP Server", stack, notes, "rebuild the sandbox image"):
             tools += make_azure_mcp_tools(client)
     if not settings.learn_mcp_url:
