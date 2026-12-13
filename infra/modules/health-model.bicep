@@ -42,7 +42,7 @@ param unhealthyAlertSeverity severity = 'Sev1'
 @description('Severity of the root alert when the workload is Degraded. Empty: no alert.')
 param degradedAlertSeverity severity = ''
 
-@description('Action groups for the root alerts. The API needs at least one, so empty means no alerts.')
+@description('More action groups for the root alerts, in this resource group or readable by the deploy identity.')
 param actionGroupIds string[] = []
 
 @export()
@@ -87,6 +87,23 @@ type entitySpec = {
 
 var authName = 'health-reader'
 
+var alertsOn = !empty(unhealthyAlertSeverity) || !empty(degradedAlertSeverity)
+
+// The API needs an action group on each alert, and linking one in another resource group
+// needs actionGroups/read there, which deploy identities don't have (2026-12-12). So the
+// model brings its own group with no receivers: the governance alert processing rule adds
+// ag-opsagent to every fired alert, which is how the agent hears about it.
+module alertGroup 'br/public:avm/res/insights/action-group:0.8.0' = if (alertsOn) {
+  params: {
+    name: 'ag-${name}'
+    groupShortName: take(replace(name, '-', ''), 12)
+    location: 'global'
+    tags: tags
+  }
+}
+
+var alertGroupIds = concat(alertsOn ? [alertGroup!.outputs.resourceId] : [], actionGroupIds)
+
 resource model 'Microsoft.CloudHealth/healthmodels@2026-11-01' = {
   name: name
   location: location
@@ -117,15 +134,15 @@ resource root 'Microsoft.CloudHealth/healthmodels/entities@2026-11-01' = {
     displayName: rootDisplayName
     canvasPosition: { x: 0, y: 0 }
     alerts: {
-      unhealthy: empty(unhealthyAlertSeverity) || empty(actionGroupIds) ? null : {
+      unhealthy: empty(unhealthyAlertSeverity) ? null : {
         severity: unhealthyAlertSeverity
         description: '${rootDisplayName} is unhealthy (health model ${name}).'
-        actionGroupIds: actionGroupIds
+        actionGroupIds: alertGroupIds
       }
-      degraded: empty(degradedAlertSeverity) || empty(actionGroupIds) ? null : {
+      degraded: empty(degradedAlertSeverity) ? null : {
         severity: degradedAlertSeverity
         description: '${rootDisplayName} is degraded (health model ${name}).'
-        actionGroupIds: actionGroupIds
+        actionGroupIds: alertGroupIds
       }
     }
   }
