@@ -206,8 +206,10 @@ vending identity, `id-vend`, the built-in Role Based Access Control Administrato
 condition that limits it to service principals and a short list of allowed roles, plus Resource
 Policy Contributor. The subscription has 50 of Azure credit a month and a spending limit that
 disables it when the credit runs out, so the POC is sized to stay under that: a subscription
-budget with alerts at 50, 80 and 100%, a `rg-sandbox` budget of 3, and vended landing zone budgets
-that add up to at most 40. The credit is for dev and test use, so pilot's prd is a rehearsal
+budget with alerts at 50, 80 and 100% (and a forecast alert at 90 and 100%), a `rg-opsagent` budget of 20
+for the agent's Foundry tokens, a `rg-sandbox` budget of 3, and vended landing zone budgets
+that add up to at most 40. The agent also caps its own model spend: every run has a token and
+cost budget, and no run starts once the month's runs reach 15 (`opsagent_agent.budget`). The credit is for dev and test use, so pilot's prd is a rehearsal
 stage, not a production workload.
 
 **Gates in the POC.** Dev and test deploy without a pause once the sandbox, what-if and OPA checks

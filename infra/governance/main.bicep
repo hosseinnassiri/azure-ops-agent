@@ -5,7 +5,7 @@
 targetScope = 'subscription'
 
 metadata name = 'Ops Agent governance (subscription)'
-metadata description = 'Allowed locations, required and inherited tags, Key Vault RBAC, sandbox cost guard, budgets, and the agent\'s event triggers.'
+metadata description = 'Allowed locations, required and inherited tags, Key Vault RBAC, sandbox cost guard, budgets (subscription actual and forecast, agent LZ, sandbox), and the agent\'s event triggers.'
 
 param location string
 
@@ -31,6 +31,10 @@ param sandboxResourceGroup string = 'rg-sandbox'
 
 @description('Resource types rg-sandbox may not contain. Defaults to the list the OPA sandbox cost rules use, so both stay in step.')
 param sandboxDeniedTypes array = loadYamlContent('../../policies/data/config.yaml', '$.opsagent_config.sandbox.denied_types')
+
+@description('Monthly budget for the agent landing zone (rg-opsagent: Foundry model tokens, Key Vault, Service Bus, Log Analytics). Billed counterpart of the agent\'s own monthly model cap (OPSAGENT_BUDGET_MONTHLY_MODEL_COST), which acts in time; this one shows what Azure actually billed.')
+@minValue(1)
+param agentBudget int
 
 @description('Who gets budget alerts.')
 param budgetContactEmails array
@@ -164,6 +168,38 @@ module subscriptionBudgetAlerts 'br/public:avm/res/consumption/budget:0.3.8' = {
     startDate: budgetStartDate
     thresholds: [50, 80, 100]
     contactEmails: budgetContactEmails
+    location: location
+  }
+}
+
+// Forecast: warns early in the month when the run rate would exceed the credit, before the
+// actual-spend thresholds above fire. Separate budget because thresholdType is per budget.
+module subscriptionForecastAlerts 'br/public:avm/res/consumption/budget:0.3.8' = {
+  name: 'gov-budget-subscription-forecast'
+  params: {
+    name: 'budget-opsagent-subscription-forecast'
+    amount: subscriptionBudget
+    category: 'Cost'
+    resetPeriod: 'Monthly'
+    startDate: budgetStartDate
+    thresholdType: 'Forecasted'
+    thresholds: [90, 100]
+    contactEmails: budgetContactEmails
+    location: location
+  }
+}
+
+module agentBudgetAlerts 'br/public:avm/res/consumption/budget:0.3.8' = {
+  name: 'gov-budget-agent'
+  params: {
+    name: 'budget-opsagent-agent'
+    amount: agentBudget
+    category: 'Cost'
+    resetPeriod: 'Monthly'
+    startDate: budgetStartDate
+    thresholds: [50, 80, 100]
+    contactEmails: budgetContactEmails
+    resourceGroupFilter: [agentResourceGroup]
     location: location
   }
 }

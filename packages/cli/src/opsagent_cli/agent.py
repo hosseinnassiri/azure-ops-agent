@@ -43,9 +43,10 @@ def _setup_error(exc: Exception) -> bool:
         return True
     from psycopg_pool import PoolTimeout  # noqa: PLC0415
 
+    from opsagent_agent.budget import BudgetExceededError  # noqa: PLC0415
     from opsagent_agent.models import ModelConfigError  # noqa: PLC0415
 
-    return isinstance(exc, ModelConfigError | PoolTimeout)
+    return isinstance(exc, ModelConfigError | PoolTimeout | BudgetExceededError)
 
 
 def load_local_env(root: Path) -> None:
@@ -110,6 +111,11 @@ def run_turn(
     }
     if change_session is not None:
         change_session.ctx.trace_url = rt.tracer.trace_url(run_id)
+    meter = getattr(rt, "meter", None)
+    if meter is not None:
+        meter.run_id, meter.trigger = run_id, trigger
+        if change_session is None:
+            meter.start_turn()
     payload: Any = {"messages": [{"role": "user", "content": text}]}
     while True:
         for update in rt.graph.stream(payload, config, stream_mode="updates"):
@@ -123,6 +129,8 @@ def run_turn(
     messages = cast(list[Any], state.values.get("messages") or [])
     last: Any = messages[-1] if messages else None
     answer = str(getattr(last, "text", "") or last.content) if last is not None else ""
+    if meter is not None:
+        typer.secho(f"usage: {meter.summary()}", fg=typer.colors.BRIGHT_BLACK, err=True)
     url = rt.tracer.trace_url(run_id)
     return answer + (f"\n\ntrace: {url}" if url else "")
 
