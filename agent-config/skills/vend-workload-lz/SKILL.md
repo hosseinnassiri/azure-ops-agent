@@ -32,7 +32,7 @@ Limits live in `policies/data/config.yaml` under `vending` and are checked by
    `snet-pe` (private endpoints) out of each.
 5. **App roles.** Default `['Key Vault Secrets User']`. Allowed: Key Vault Secrets User,
    Key Vault Crypto User, AcrPull, Monitoring Metrics Publisher, Storage Blob Data
-   Contributor. Anything else needs a human change (id-vend cannot grant it).
+   Contributor, Azure Service Bus Data Sender, Azure Service Bus Data Receiver. Anything else needs a human change (id-vend cannot grant it).
 6. **Cost guard.** Copy `deniedResourceTypes` from pilot's file exactly; you may add types,
    never remove one.
 7. Keep the `readEnvironmentVariable(...)` lines for location, owner, costCenter,

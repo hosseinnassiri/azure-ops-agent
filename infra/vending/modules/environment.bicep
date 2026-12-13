@@ -46,6 +46,8 @@ var sandboxGrantable = [
   '4633458b-17de-408a-b874-0445c86b69e6' // Key Vault Secrets User
   '7f951dda-4ed3-4680-a7ca-43fe172d538d' // AcrPull
   'ba92f5b4-2d11-453d-a403-e96b0029c9fe' // Storage Blob Data Contributor
+  '69a216fc-b8fb-44d8-bc22-1f3c2cd27a39' // Azure Service Bus Data Sender
+  '4f6d3b9b-027b-4f4c-9142-0e5a2a2247e0' // Azure Service Bus Data Receiver
 ]
 var roles = isSandbox ? filter(appRoleIds, r => contains(sandboxGrantable, r)) : appRoleIds
 

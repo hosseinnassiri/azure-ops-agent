@@ -98,6 +98,9 @@ opsagent_config:
       - AcrPull
       - Monitoring Metrics Publisher
       - Storage Blob Data Contributor
+      # Web-queue-worker workloads (Service Bus Basic queue, M6 multi-tier run 2026-12-13).
+      - Azure Service Bus Data Sender
+      - Azure Service Bus Data Receiver
     # Cost guard: every landing zone denies at least these resource types.
     denied_types_baseline:
       - microsoft.compute/virtualmachines

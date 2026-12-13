@@ -52,7 +52,7 @@ CI, in the agent's sandbox and in `deploy-vending`. Only humans change them.
 | Budget per environment | 1 to 25 a month |
 | All landing zone budgets together | at most 40 (50 credit minus the sandbox's 10) |
 | VNet ranges | one /24 per environment from 10.100.0.0/16, no overlaps |
-| App identity roles | Key Vault Secrets User, Key Vault Crypto User, AcrPull, Monitoring Metrics Publisher, Storage Blob Data Contributor |
+| App identity roles | Key Vault Secrets User, Key Vault Crypto User, AcrPull, Monitoring Metrics Publisher, Storage Blob Data Contributor, Azure Service Bus Data Sender, Azure Service Bus Data Receiver |
 | Cost guard | VMs, scale sets, AKS, Azure Firewall, Application Gateway, VPN/ER gateways, NAT Gateway, Bastion always denied |
 
 `id-vend`'s RBAC Administrator role carries an ABAC condition (`infra/bootstrap`): it can only
