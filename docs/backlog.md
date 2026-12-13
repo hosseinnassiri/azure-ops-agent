@@ -300,8 +300,11 @@ Slice 3, prove it and spread it:
   alert-triage job a few seconds later did not see the root alert yet (Resource Graph), so
   the step now runs the job again while an expected issue is missing. The run took 72 min,
   37 of them a wait that outlived the agent's redeploy: waits now end by the clock
-- [ ] Pilot's resource-level 5xx alert dropped; the scenario waits for the root alert alone
-  (follow-up PR). Live re-run pending. The stack detaches the old rule, so
+- [x] Pilot's resource-level 5xx alert dropped; the scenario waits for the root alert alone
+  (PR 86). Live re-run 2026-12-13 18:05 UTC PASS: root Unhealthy after about 8 minutes, root
+  alert fired, triage led with the health state, the agent's redeploy fixed it. The restore
+  took 59 minutes: a `gh` call that had done its work did not return, so az and gh now run
+  without pipes, with telemetry off, and a timeout kills the process tree. The stack detaches the old rule, so
   `alert-pilot-<env>-api-5xx` is deleted by hand in each environment after deploy
 - [x] `opsagent build`: the `build-from-design` skill adds a model to every new workload from
   `design.yaml` (one entity per component, Resource Health, the component's listed alerts as

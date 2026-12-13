@@ -375,16 +375,9 @@ Runner = Callable[[Sequence[str], str | None], subprocess.CompletedProcess[str]]
 
 def _gh_run(cwd: Path) -> Runner:
     def run(cmd: Sequence[str], stdin: str | None) -> subprocess.CompletedProcess[str]:
-        return subprocess.run(  # noqa: S603 - gh with list arguments
-            list(cmd),
-            cwd=cwd,
-            input=stdin,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            check=False,
-            timeout=120,
-        )
+        from opsagent_tools.proc import run_cli  # noqa: PLC0415
+
+        return run_cli(cmd, stdin=stdin, cwd=cwd, timeout=120)
 
     return run
 

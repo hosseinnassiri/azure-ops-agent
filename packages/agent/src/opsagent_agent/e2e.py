@@ -720,7 +720,7 @@ class LiveRunner:
     # ----- restore -----
 
     def _restore(self) -> None:
-        st, note = self.state, self.state.restore_notes.append
+        st, note = self.state, self._note
         tag = f"Closed by live scenario `{self.s.name}` (run `{st.run_id}`)."
         for number in sorted(set(st.pull_requests + st.other_pull_requests)):
             try:
@@ -806,7 +806,7 @@ class LiveRunner:
         return False, "not run"
 
     def _close_issue(self, tag: str) -> None:
-        st, note = self.state, self.state.restore_notes.append
+        st, note = self.state, self._note
         issues = ([st.issue] if st.issue else []) + st.also_issues
         for issue in issues:
             try:
@@ -826,6 +826,12 @@ class LiveRunner:
                 note(f"closed issue #{issue.number}")
             except Exception as exc:
                 note(f"issue #{issue.number}: could not close ({exc})")
+
+    def _note(self, msg: str) -> None:
+        """A restore note, also logged as it happens: the report alone could not say where
+        a 59-minute restore went (2026-12-13)."""
+        self.state.restore_notes.append(msg)
+        self.b.log(f"restore: {msg}")
 
     def _comment(self, number: int, text: str) -> None:
         self.b.gh(
