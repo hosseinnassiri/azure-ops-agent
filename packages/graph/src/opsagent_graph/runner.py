@@ -13,7 +13,7 @@ from typing import Any
 
 from opsagent_graph.model import GraphBatch
 from opsagent_graph.store import GraphWriter
-from opsagent_graph.sync import bicep, policy, resource_graph
+from opsagent_graph.sync import bicep, health, policy, resource_graph
 
 log = logging.getLogger(__name__)
 
@@ -83,6 +83,16 @@ def sync_policy(writer: GraphWriter, query: QueryFn, *, report: SyncReport) -> N
     report.add(policy.SOURCE, batch)
     # Always reconcile: a missing edge means the resource is compliant again.
     writer.reconcile(source=policy.SOURCE, seen_at=ts, labels=["PolicyAssignment"])
+
+
+def sync_health_models(
+    writer: GraphWriter, query: QueryFn, arm_get: health.ArmGet, *, report: SyncReport
+) -> None:
+    batch = health.fetch(query, arm_get)
+    ts = writer.write(batch, source=health.SOURCE)
+    report.add(health.SOURCE, batch)
+    # Always reconcile: a model or entity that is gone takes its node and edges with it.
+    writer.reconcile(source=health.SOURCE, seen_at=ts, labels=["HealthModel"])
 
 
 def resource_group_names(query: QueryFn) -> list[str]:

@@ -349,13 +349,18 @@ def _alert_fake(
     return fake, b, calls
 
 
-UNHEALTHY = {
+UNHEALTHY: dict[str, Any] = {
     "model": "hm-pilot-dev",
     "found": True,
     "state": "Unhealthy",
     "not_healthy": [{"name": "api", "state": "Unhealthy"}],
 }
-HEALTHY = {"model": "hm-pilot-dev", "found": True, "state": "Healthy", "not_healthy": []}
+HEALTHY: dict[str, Any] = {
+    "model": "hm-pilot-dev",
+    "found": True,
+    "state": "Healthy",
+    "not_healthy": [],
+}
 TRIAGE = (
     "### Ops Agent triage (run `t`)\n\n"
     "Health model hm-pilot-dev: Unhealthy; api Unhealthy (api-5xx=41).\n\n"
