@@ -4,13 +4,14 @@ restores. The scenarios themselves run against Azure with ``opsagent e2e run``."
 
 import json
 from collections.abc import Callable, Mapping, Sequence
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
 from opsagent_agent.e2e import (
+    AGENT_REDEPLOY_CHECK,
     LIVE_DIR,
     Backends,
     LiveRunner,
@@ -94,6 +95,11 @@ class Fake:
         self.dispatched: list[Mapping[str, Any]] = []
         self.http: list[int] = []
         self.alerts: list[dict[str, Any]] = []
+        # Waits end by this clock; sleep moves it on.
+        self.clock = datetime(2026, 12, 7, 16, 0, tzinfo=UTC)
+
+    def sleep(self, seconds: float) -> None:
+        self.clock += timedelta(seconds=seconds)
 
     def file_issue(self, number: int, f: Finding) -> None:
         self.issues[number] = {
@@ -174,8 +180,8 @@ class Fake:
             gh=self.gh,
             http_get=http_get,
             fired_alerts=lambda: self.alerts,
-            sleep=lambda _: None,
-            now=lambda: datetime(2026, 12, 7, 16, 0, tzinfo=UTC),
+            sleep=self.sleep,
+            now=lambda: self.clock,
             log=lambda _: None,
         )
 
@@ -642,6 +648,39 @@ def test_no_extra_redeploy_after_the_agent_redeployed_main() -> None:
     assert not fake.dispatched
     assert "redeploy of pilot/dev skipped: the agent's redeploy passed" in state.restore_notes
     assert any(line.startswith("  time: ") for line in report_lines(s, state))
+
+
+def test_the_redeploy_wait_ends_at_its_limit_even_when_calls_are_slow() -> None:
+    fake = Fake()
+    gh = fake.gh
+
+    def slow_gh(path: str, *args: str, body: Mapping[str, Any] | None = None) -> Any:
+        fake.clock += timedelta(seconds=90)  # every GitHub call takes 90 seconds
+        return gh(path, *args, body=body)
+
+    fake.gh = slow_gh  # type: ignore[method-assign]
+
+    def scan(f: Fake, _: list[str]) -> None:
+        if 15 not in f.issues:
+            f.file_issue(
+                15, drift(CA, ("properties.configuration.ingress.allowInsecure",), security=True)
+            )
+
+    def fix(f: Fake, _: list[str]) -> None:
+        f.comment(
+            15, "### Ops Agent fix run `r`\n\nSecurity.\n\nRedeploy of dev started from main."
+        )
+        f.runs.append({"status": "in_progress", "html_url": "u"})
+
+    fake.on_opsagent = {"scan": scan, "fix": fix}
+    s = SCENARIOS["insecure-ingress-is-reverted"]
+    state = LiveRunner(s, fake.backends(), "r").run()
+    after = next(t for p, t in state.timings if p == "after")
+    limit = float(cast(Mapping[str, Any], s.expect["after"]).get("minutes", 30)) * 60
+    assert after <= limit + 120 + 30  # one slow call and one sleep past the limit at most
+    check = next(c for c in state.checks if c.name == AGENT_REDEPLOY_CHECK)
+    assert not check.ok
+    assert "in_progress" in check.detail
 
 
 def test_an_unhealthy_baseline_stops_the_run_before_the_fault() -> None:

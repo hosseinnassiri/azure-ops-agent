@@ -456,7 +456,7 @@ class LiveRunner:
         if not (rule or target):
             raise LiveScenarioError("wait_alert needs a rule or a target")
         what = rule or f"on {target}"
-        deadline = time.monotonic() + float(a.get("minutes", 20)) * 60
+        deadline = self._deadline(float(a.get("minutes", 20)))
         traffic = cast(Mapping[str, Any] | None, a.get("traffic"))
         while True:
             for alert in self.b.fired_alerts():
@@ -467,7 +467,7 @@ class LiveRunner:
                 if hit_rule or hit_target:
                     self.b.log(f"alert fired: {what} ({alert.get('rule')}) at {alert.get('fired')}")
                     return
-            if time.monotonic() > deadline:
+            if self.b.now() > deadline:
                 raise RuntimeError(f"alert {what} did not fire in {a.get('minutes', 20)} min")
             if traffic:  # keep the errors coming while the metric alert evaluates
                 self._traffic(traffic)
@@ -487,10 +487,9 @@ class LiveRunner:
             st.checks.append(Check(name, False, "no health_state backend"))
             return
         traffic = cast(Mapping[str, Any] | None, a.get("traffic"))
-        # Each poll waits at least 30 seconds (or one traffic burst), so polls bound the time.
-        polls = max(1, int(minutes * 2))
+        deadline = self._deadline(minutes)
         detail = ""
-        for poll in range(1, polls + 1):
+        while True:
             h: Mapping[str, Any] = {}
             try:
                 h = self.b.health_state(self.s.workload, self.s.environment)
@@ -505,7 +504,7 @@ class LiveRunner:
                     self.b.log(f"health: {detail}")
                     st.checks.append(Check(name, True, detail))
                     return
-            if poll == polls:
+            if self.b.now() > deadline:
                 break
             if traffic:
                 self._traffic(traffic)
@@ -550,6 +549,12 @@ class LiveRunner:
                 return issue
             self.b.sleep(10)
         return None
+
+    def _deadline(self, minutes: float) -> datetime:
+        """Waits end by the clock, not by a count of polls. On 2026-12-13 the redeploy wait
+        ended about 37 minutes after its run completed; the console had no times to say
+        why, so the CLI now stamps each line and a wait can no longer outgrow its limit."""
+        return self.b.now() + timedelta(minutes=minutes)
 
     def _fill(self, text: str) -> str:
         return PLACEHOLDER.sub(lambda m: self.state.values.get(m.group(1), m.group(0)), text)
@@ -671,7 +676,9 @@ class LiveRunner:
         """The newest redeploy.yml run started since ``since`` (default: the fault), until
         it completes. Polls every 30 seconds."""
         when = (since or self.state.started).strftime("%Y-%m-%dT%H:%M:%SZ")
-        for _ in range(max(1, int(minutes * 2))):
+        deadline = self._deadline(minutes)
+        status = "no run yet"
+        while True:
             raw = cast(
                 Mapping[str, Any],
                 self.b.gh(
@@ -682,9 +689,14 @@ class LiveRunner:
             runs = cast(list[Mapping[str, Any]], raw.get("workflow_runs") or [])
             if runs and runs[0].get("status") == "completed":
                 conclusion = str(runs[0].get("conclusion"))
+                self.b.log(f"redeploy {conclusion}: {runs[0].get('html_url')}")
                 return conclusion == "success", f"{conclusion}: {runs[0].get('html_url')}"
+            if runs and str(runs[0].get("status")) != status:
+                status = str(runs[0].get("status"))
+                self.b.log(f"redeploy {status}: {runs[0].get('html_url')}")
+            if self.b.now() > deadline:
+                return False, f"redeploy not completed after {minutes:.0f} min ({status})"
             self.b.sleep(30)
-        return False, f"no completed redeploy run after {minutes:.0f} min"
 
     # ----- restore -----
 
