@@ -32,6 +32,8 @@ resource root 'Microsoft.CloudHealth/healthmodels/entities@2026-11-01' = {
   name: modelName
   properties: {
     displayName: displayName
+    // Set, so what-if doesn't show the service default as a change.
+    impact: 'Standard'
     canvasPosition: { x: 0, y: 0 }
     alerts: {
       unhealthy: empty(unhealthyAlertSeverity) ? null : {

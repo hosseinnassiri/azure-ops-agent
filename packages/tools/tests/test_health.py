@@ -52,6 +52,16 @@ class FakeArm:
 
     def post(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
         self.posts.append((path, body))
+        if "/getDataAnnotations" in path:
+            return {
+                "annotations": [
+                    {
+                        "createdAt": "2026-12-12T03:50:00Z",
+                        "description": "Deployed stk-pilot-dev (pilot-dev) at abc1234",
+                        "annotationDetails": {"event": "deploy", "commit": "abc1234"},
+                    }
+                ]
+            }
         return {
             "history": [
                 {
@@ -78,6 +88,14 @@ def test_reports_root_state_and_unhealthy_entities() -> None:
     assert out["root_history"] == [
         {"at": "2026-12-12T04:00:00Z", "from": "Healthy", "to": "Unhealthy"}
     ]
+    assert out["annotations"] == [
+        {
+            "at": "2026-12-12T03:50:00Z",
+            "description": "Deployed stk-pilot-dev (pilot-dev) at abc1234",
+            "details": {"event": "deploy", "commit": "abc1234"},
+        }
+    ]
+    assert arm.posts[1][0].startswith(f"{BASE}/entities/hm-pilot-dev/getDataAnnotations")
     path, body = arm.posts[0]
     assert path.startswith(f"{BASE}/entities/hm-pilot-dev/getHistory")
     assert body["startAt"].startswith("2026-12-11T05:00")
@@ -102,6 +120,7 @@ def test_history_failure_keeps_the_state() -> None:
     out = read_health_state(arm.get, boom, SUB, "pilot", "dev")
     assert out["state"] == "Unhealthy"
     assert "403" in out["root_history_error"]
+    assert "403" in out["annotations_error"]
 
 
 def test_tool_is_read_only_json() -> None:

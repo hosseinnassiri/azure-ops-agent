@@ -153,6 +153,12 @@ opsagent_config:
       - {type: "microsoft.insights/diagnosticsettings", path: "properties.logAnalyticsDestinationType"}
       - {type: "microsoft.insights/diagnosticsettings", path: "properties.logs.**"}
       - {type: "microsoft.insights/diagnosticsettings", path: "properties.metrics.**"}
+      # Health model entities (M7, PR 84 what-if 2026-12-13): live state the service writes.
+      # Signal definitions, thresholds and impact stay checked.
+      - {type: "microsoft.cloudhealth/healthmodels/entities", path: "properties.healthState"}
+      - {type: "microsoft.cloudhealth/healthmodels/entities", path: "properties.signalGroups.azureResource.signals.*.status*"}
+      - {type: "microsoft.cloudhealth/healthmodels/entities", path: "properties.signalGroups.azureResource.resourceHealth.status*"}
+      - {type: "microsoft.cloudhealth/healthmodels/entities", path: "properties.signalGroups.azureResource.resourceHealth.signalName"}
     # Drift on these properties weakens security (WAF Security pillar): the finding is
     # flagged "security", labelled security, and its fix run restores main (redeploy); it
     # never keeps the live value. Same glob rules as noise_properties.

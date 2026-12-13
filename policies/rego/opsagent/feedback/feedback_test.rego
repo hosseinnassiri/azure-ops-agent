@@ -121,3 +121,17 @@ test_whole_network_acls_change_is_security if {
 	some f in fs
 	f.security
 }
+
+# M7: health model entities carry live state that is never drift; their signals stay checked.
+test_health_entity_state_is_noise if {
+	ent := "/subscriptions/s/resourceGroups/rg-pilot-dev/providers/Microsoft.CloudHealth/healthmodels/hm-pilot-dev/entities/api"
+	fs := feedback.findings with input as scan("dev", [{"changeType": "Modify", "resourceId": ent, "resourceType": "Microsoft.CloudHealth/healthmodels/entities", "properties": [
+		"properties.healthState",
+		"properties.signalGroups.azureResource.resourceHealth.signalName",
+		"properties.signalGroups.azureResource.resourceHealth.status",
+		"properties.signalGroups.azureResource.signals.0.status",
+		"properties.signalGroups.azureResource.signals.1.evaluationRules.unhealthyRule.threshold",
+	]}])
+	some f in fs
+	f.properties == ["properties.signalGroups.azureResource.signals.1.evaluationRules.unhealthyRule.threshold"]
+}

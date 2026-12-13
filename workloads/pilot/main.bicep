@@ -326,7 +326,9 @@ module sandboxHealthReader 'br/public:avm/res/authorization/role-assignment/rg-s
   }
 }
 
-// Root -> API -> Key Vault, Container Apps environment, PostgreSQL. Metric signals: 2 on the
+// Root -> API -> Key Vault, PostgreSQL. No entity for the Container Apps environment:
+// Resource Health doesn't cover Container Apps (422) and it has no metric, so it stayed
+// Unknown (2026-12-13). Metric signals: 2 on the
 // API, 1 on PostgreSQL (dev only), so 3 in dev and 2 in test and prd. Key Vault and the
 // database are Limited: the API keeps serving /healthz without them, and db-schedule stops
 // the dev database every night, which must not page anyone.
@@ -364,12 +366,6 @@ var healthEntities = concat(
       signals: apiSignals
     }
     {
-      name: 'environment'
-      displayName: 'Container Apps environment'
-      parent: 'api'
-      resourceId: resourceId('Microsoft.App/managedEnvironments', names.cae)
-    }
-    {
       name: 'key-vault'
       displayName: 'Key Vault'
       parent: 'api'
@@ -403,7 +399,7 @@ var healthEntities = concat(
 
 module healthModel '../../infra/modules/health-model.bicep' = if (deployHealthModel) {
   // After the resources it watches, so the first evaluation finds them.
-  dependsOn: [api, kv, cae, pg]
+  dependsOn: [api, kv, pg]
   params: {
     name: names.hm
     location: location

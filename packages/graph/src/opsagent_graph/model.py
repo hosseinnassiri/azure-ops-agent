@@ -22,6 +22,7 @@ NODE_KEYS: dict[str, str] = {
     "Run": "id",
     "Episode": "id",
     "Lesson": "id",
+    "HealthModel": "id",
 }
 
 REL_TYPES: frozenset[str] = frozenset(
@@ -34,6 +35,7 @@ REL_TYPES: frozenset[str] = frozenset(
         "NON_COMPLIANT_WITH",
         "CHANGED_BY",
         "LEARNED",
+        "WATCHES",
     }
 )
 

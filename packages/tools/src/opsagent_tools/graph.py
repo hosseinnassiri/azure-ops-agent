@@ -44,6 +44,14 @@ RETURN r.id AS id, r.name AS name, r.type AS type, r.resourceGroup AS resourceGr
        e.key AS environment, s.name AS stack
 """
 
+# Health models (M7) whose entities watch any of the resources.
+_WATCHED = """
+MATCH (h:HealthModel)-[w:WATCHES]->(r:Resource)
+WHERE r.id IN $ids
+RETURN r.id AS resource, h.name AS model, w.entity AS entity, w.impact AS impact,
+       w.state AS state
+"""
+
 _SIMILAR = """
 CALL db.index.vector.queryNodes('episode_embedding', $k, $vector) YIELD node, score
 OPTIONAL MATCH (node)-[:LEARNED]->(l:Lesson)
@@ -63,6 +71,7 @@ def impact_of(reader: GraphReader, resource_id: str, hops: int = 2) -> dict[str,
         return {"resource": None, "error": f"no resource with id {rid} in the graph"}
     edges = reader.query(_IMPACT.format(hops=hops), {"id": rid})
     nodes = sorted({e["from"] for e in edges} | {e["to"] for e in edges} | {rid})
+    watched = reader.query(_WATCHED, {"ids": nodes})
     return {
         "resource": found[0],
         "hops": hops,
@@ -75,6 +84,14 @@ def impact_of(reader: GraphReader, resource_id: str, hops: int = 2) -> dict[str,
             {"from": e["from"], "to": e["to"], "via": e.get("via")}
             for e in sorted(edges, key=lambda e: (e["from"], e["to"]))
         ],
+        # Health model entities that watch these resources: a change here shows up there.
+        "health_entities": sorted(
+            (
+                {k: w.get(k) for k in ("resource", "model", "entity", "impact", "state")}
+                for w in watched
+            ),
+            key=lambda w: (str(w["model"]), str(w["entity"])),
+        ),
     }
 
 
@@ -97,9 +114,11 @@ def make_graph_tools(reader: GraphReader, embedder: Embedder | None = None) -> l
         JSON. Nodes: Resource (id = lower-case Azure resource ID, name, type, resourceGroup,
         location, sku, workload, environment), ResourceGroup, Subscription, Workload,
         Environment (key 'workload/env'), BicepFile (path), BicepModule (key
-        'avm/...@version'), DeploymentStack, PolicyAssignment, Run, Episode, Lesson.
-        Relationships: CONTAINS, DEPENDS_ON {via}, PART_OF, DEFINED_IN, USES_MODULE,
-        NON_COMPLIANT_WITH, CHANGED_BY, LEARNED. Write clauses are rejected."""
+        'avm/...@version'), DeploymentStack, PolicyAssignment, Run, Episode, Lesson,
+        HealthModel (id, name, workload, environment, state). Relationships: CONTAINS,
+        DEPENDS_ON {via}, PART_OF, DEFINED_IN, USES_MODULE, NON_COMPLIANT_WITH, CHANGED_BY,
+        LEARNED, WATCHES {entity, impact, state} (HealthModel to Resource). Write clauses
+        are rejected."""
         try:
             return _json(reader.query(cypher, params or {}))
         except ValueError as exc:
@@ -107,8 +126,10 @@ def make_graph_tools(reader: GraphReader, embedder: Embedder | None = None) -> l
 
     def impact_of_tool(resource_id: str, hops: int = 2) -> str:
         """Show what a resource depends on and what depends on it, within 1 to 3 hops
-        of DEPENDS_ON, with the property each dependency comes from. Use before any change
-        to judge its blast radius. resource_id is the full Azure resource ID."""
+        of DEPENDS_ON, with the property each dependency comes from, and the health model
+        entities that watch any of them (so you know which entity a change can turn red).
+        Use before any change to judge its blast radius. resource_id is the full Azure
+        resource ID."""
         try:
             return _json(impact_of(reader, resource_id, hops))
         except ValueError as exc:

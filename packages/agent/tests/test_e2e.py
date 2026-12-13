@@ -293,52 +293,120 @@ def test_security_drift_is_restored_and_the_rescan_closes_the_issue() -> None:
     assert fake.az_calls[-1][-2:] == ["--allow-insecure", "false"]
 
 
-def test_alert_scenario_waits_for_the_alert_and_reads_the_triage() -> None:
+HM = "/subscriptions/s/resourceGroups/rg-pilot-dev/providers/Microsoft.CloudHealth/healthmodels/hm-pilot-dev"
+
+
+def _alert(resource: str, rtype: str, rule: str) -> Finding:
+    return Finding(
+        kind="alert",
+        klass="sev2",
+        workload="pilot",
+        environment="dev",
+        resource_id=resource,
+        resource_type=rtype,
+        properties=(rule,),
+    )
+
+
+def _alert_fake(
+    health: list[dict[str, Any]], triage_text: str
+) -> tuple[Fake, Backends, dict[str, int]]:
     fake = Fake()
     fake.az_out["containerapp show"] = "ca.example.io"
-    fake.http = [200] + [503] * 40 + [200]  # baseline, traffic, after
+    fake.http = [200] + [503] * 60 + [200]  # baseline, traffic (3 waits), after
 
     def triage(f: Fake, _: list[str]) -> None:
-        f.issues[16] = {}
-        f.file_issue(
-            16,
-            Finding(
-                kind="alert",
-                klass="sev2",
-                workload="pilot",
-                environment="dev",
-                resource_id=CA,
-                resource_type="microsoft.app/containerapps",
-                properties=("alert-pilot-dev-api-5xx",),
-            ),
-        )
-        f.comment(
-            16,
-            "### Ops Agent triage (run `t`)\n\n1. PGHOST points at a missing host.\n\nCause in Bicep: yes",
-        )
+        f.file_issue(16, _alert(CA, "microsoft.app/containerapps", "alert-pilot-dev-api-5xx"))
+        f.file_issue(17, _alert(HM, "microsoft.cloudhealth/healthmodels", "hm-pilot-dev"))
+        f.comment(16, triage_text)
         f.comment(
             16, "### Ops Agent fix run `r3`\n\nRestored.\n\nRedeploy of dev started from main."
         )
+        f.comment(17, "### Ops Agent fix run `r4`\n\nSee #16.\n\nPull request: x/pull/44")
+        f.pulls[44] = {"state": "open", "head": {"ref": "agent/x"}}
         f.runs.append({"status": "completed", "conclusion": "success", "html_url": "u"})
 
-    calls = {"n": 0}
+    calls = {"alerts": 0, "health": 0}
 
     def alerts() -> list[dict[str, Any]]:
-        calls["n"] += 1
-        return (
-            []
-            if calls["n"] < 3
-            else [{"rule": "/x/metricAlerts/alert-pilot-dev-api-5xx", "fired": "t"}]
-        )
+        calls["alerts"] += 1
+        if calls["alerts"] < 3:
+            return []
+        fired = [{"rule": "/x/metricAlerts/alert-pilot-dev-api-5xx", "target": CA, "fired": "t"}]
+        if calls["alerts"] >= 4:
+            fired.append({"rule": "", "target": HM.lower(), "fired": "t"})
+        return fired
+
+    def health_state(workload: str, env: str) -> dict[str, Any]:
+        assert (workload, env) == ("pilot", "dev")
+        calls["health"] += 1
+        return health[min(calls["health"], len(health)) - 1]
 
     fake.on_opsagent = {"alert-triage": triage}
     b = fake.backends()
     b.fired_alerts = alerts
+    b.health_state = health_state
+    return fake, b, calls
+
+
+UNHEALTHY: dict[str, Any] = {
+    "model": "hm-pilot-dev",
+    "found": True,
+    "state": "Unhealthy",
+    "not_healthy": [{"name": "api", "state": "Unhealthy"}],
+}
+HEALTHY: dict[str, Any] = {
+    "model": "hm-pilot-dev",
+    "found": True,
+    "state": "Healthy",
+    "not_healthy": [],
+}
+TRIAGE = (
+    "### Ops Agent triage (run `t`)\n\n"
+    "Health model hm-pilot-dev: Unhealthy; api Unhealthy (api-5xx=41).\n\n"
+    "1. PGHOST points at a missing host.\n\nCause in Bicep: yes"
+)
+
+
+def test_alert_scenario_waits_for_the_alert_health_model_and_triage() -> None:
+    fake, b, calls = _alert_fake([HEALTHY, UNHEALTHY], TRIAGE)
     s = SCENARIOS["bad-database-host-alert"]
     state = LiveRunner(s, b, "run-4").run()
     assert state.passed, "\n".join(report_lines(s, state))
-    assert calls["n"] == 3
+    assert calls["health"] == 2
+    names = [c.name for c in state.checks]
+    assert "health model root is Unhealthy, ['api'] not Healthy" in names
+    assert "a alert issue on hm-pilot-dev was filed" in names
+    assert "triage opens with the health model, mentions Unhealthy" in names
     assert fake.az_calls[-1][-1] == "PGHOST=ca.example.io"  # restore uses the captured value
+    # both issues closed, the health issue's PR too
+    assert fake.issues[16]["state"] == "closed"
+    assert fake.issues[17]["state"] == "closed"
+    assert fake.pulls[44]["state"] == "closed"
+
+
+def test_alert_scenario_fails_when_the_model_stays_healthy() -> None:
+    triage = TRIAGE.replace("Health model hm-pilot-dev: Unhealthy;", "No health model.")
+    triage = triage.replace("api Unhealthy", "api")
+    _, b, _ = _alert_fake([HEALTHY], triage)
+    s = SCENARIOS["bad-database-host-alert"]
+    state = LiveRunner(s, b, "run-5").run()
+    assert not state.passed
+    failed = {c.name for c in state.checks if not c.ok}
+    assert failed == {
+        "health model root is Unhealthy, ['api'] not Healthy",
+        "triage opens with the health model, mentions Unhealthy",
+    }
+
+
+def test_wait_alert_needs_a_rule_or_a_target(tmp_path: Path) -> None:
+    body = (REPO / LIVE_DIR / "bad-database-host-alert.yaml").read_text(encoding="utf-8")
+    path = tmp_path / "x.yaml"
+    path.write_text(body.replace("target: hm-pilot-dev", "minutes_only: 1"), encoding="utf-8")
+    fake, b, _ = _alert_fake([UNHEALTHY], TRIAGE)
+    state = LiveRunner(load_live_scenario(path), b, "run-6").run()
+    assert any("wait_alert needs a rule or a target" in e for e in state.errors)
+    assert fake.issues == {} or all(i["state"] == "closed" for i in fake.issues.values())
 
 
 def test_a_failing_step_still_restores() -> None:
@@ -444,7 +512,10 @@ def test_a_killed_run_leaves_a_marker_that_cleanup_restores(tmp_path: Path) -> N
         )
         raise KeyboardInterrupt
 
-    fake.alerts = [{"rule": "/x/alert-pilot-dev-api-5xx", "fired": "t"}]
+    fake.alerts = [
+        {"rule": "/x/alert-pilot-dev-api-5xx", "fired": "t"},
+        {"rule": "", "target": HM, "fired": "t"},
+    ]
     fake.on_opsagent = {"alert-triage": killed}
     runner = _DiesBeforeRestore(s, fake.backends(), "run-k", marker_dir=tmp_path)
     with pytest.raises(KeyboardInterrupt):

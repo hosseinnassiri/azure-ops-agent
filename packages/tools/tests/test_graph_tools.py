@@ -30,6 +30,17 @@ class FakeReader:
                 {"direction": "depended_on_by", "from": PE, "to": KV, "via": "pls"},
                 {"direction": "depended_on_by", "from": PE, "to": VNET, "via": "subnet"},
             ]
+        if "WATCHES" in cypher:
+            assert KV in p["ids"]
+            return [
+                {
+                    "resource": KV,
+                    "model": "hm-pilot-dev",
+                    "entity": "key-vault",
+                    "impact": "Limited",
+                    "state": "Healthy",
+                }
+            ]
         if "queryNodes" in cypher:
             return [{"id": "e1", "summary": "fixed kv firewall", "score": 0.9, "lessons": ["x"]}]
         return [{"n": 1}]
@@ -51,6 +62,15 @@ def test_impact_of_shapes_the_subgraph() -> None:
     assert out["depended_on_by"] == [PE]
     assert out["depends_on"] == []
     assert set(out["nodes"]) == {KV, PE, VNET}
+    assert out["health_entities"] == [
+        {
+            "resource": KV,
+            "model": "hm-pilot-dev",
+            "entity": "key-vault",
+            "impact": "Limited",
+            "state": "Healthy",
+        }
+    ]
 
 
 def test_impact_of_validates_hops_and_unknown_resources() -> None:

@@ -59,6 +59,14 @@ def migrations(embedding_dimensions: int = DEFAULT_EMBEDDING_DIMENSIONS) -> list
                 vector.format(name="lesson_embedding", label="Lesson", dims=embedding_dimensions),
             ),
         ),
+        Migration(
+            4,
+            "health models (M7)",
+            (
+                "CREATE CONSTRAINT healthmodel_id_unique IF NOT EXISTS "
+                "FOR (n:HealthModel) REQUIRE n.id IS UNIQUE",
+            ),
+        ),
     ]
 
 

@@ -50,6 +50,12 @@ param apiErrorThreshold int = 5
 @minValue(1)
 param replicaRestartThreshold int = 3
 
+@description('Azure Monitor health model hm-<workload>-<env> (M7), read by the vended identity id-<workload>-<env>-health (Reader on the group). About 0.30 USD a month per metric signal; Resource Health signals are free.')
+param healthModelEnabled bool = true
+
+@description('Deploy the health model in sandbox runs too (the run creates its own identity and gives it Reader in rg-sandbox).')
+param healthModelInSandbox bool = true
+
 @description('Required tags. workload and environment are added from the parameters.')
 param tags object
 
@@ -77,6 +83,8 @@ var names = {
   cae: 'cae-${workloadName}-${envKey}'
   app: isSandbox ? 'ca-${workloadName}-${envKey}' : 'ca-${workloadName}-api'
   auth: 'auth-${workloadName}-${envKey}-${suffix}'
+  hm: 'hm-${workloadName}-${envKey}'
+  healthId: 'id-${workloadName}-${envKey}-health'
 }
 
 resource vendedId 'Microsoft.ManagedIdentity/userAssignedIdentities@2024-11-30' existing = if (!isSandbox) {
@@ -270,5 +278,90 @@ module apiReplicaRestarts 'br/public:avm/res/insights/metric-alert:0.4.1' = if (
   }
 }
 
+// ---------- Health model (M7) ----------
+
+var deployHealthModel = healthModelEnabled && (!isSandbox || healthModelInSandbox)
+
+resource vendedHealthId 'Microsoft.ManagedIdentity/userAssignedIdentities@2024-11-30' existing = if (deployHealthModel && !isSandbox) {
+  name: names.healthId
+}
+
+module sandboxHealthId 'br/public:avm/res/managed-identity/user-assigned-identity:0.6.0' = if (deployHealthModel && isSandbox) {
+  params: {
+    name: names.healthId
+    location: location
+    tags: allTags
+  }
+}
+
+module sandboxHealthReader 'br/public:avm/res/authorization/role-assignment/rg-scope:0.1.1' = if (deployHealthModel && isSandbox) {
+  params: {
+    principalId: sandboxHealthId!.outputs.principalId
+    principalType: 'ServicePrincipal'
+    roleDefinitionIdOrName: 'acdd72a7-3385-48ef-bd42-f606fba81ae7' // Reader
+    description: '${workloadName} sandbox health model identity'
+  }
+}
+
+// Root -> api -> log. Metric signals are the api's two design alerts (5xx, restarts): 2 per
+// environment. No entity for the Container Apps environment: Resource Health doesn't cover
+// Container Apps (422) and it has no metric, so it would stay Unknown (2026-12-13). The
+// workspace is Limited: the API serves without it. Resource IDs from names, so
+// `bicep snapshot` can count the signals.
+var healthEntities = [
+  {
+    name: 'api'
+    displayName: 'API (${names.app})'
+    resourceId: resourceId('Microsoft.App/containerApps', names.app)
+    signals: [
+      {
+        name: 'api-5xx'
+        displayName: 'API 5xx responses (5 min)'
+        metricNamespace: 'Microsoft.App/containerApps'
+        metricName: 'Requests'
+        aggregationType: 'Total'
+        dimensionFilter: 'statusCodeCategory eq \'5xx\''
+        dataUnit: 'Count'
+        degraded: { operator: 'GreaterThan', threshold: 0 }
+        unhealthy: { operator: 'GreaterThan', threshold: apiErrorThreshold }
+      }
+      {
+        name: 'api-restarts'
+        displayName: 'API replica restarts (5 min)'
+        metricNamespace: 'Microsoft.App/containerApps'
+        metricName: 'RestartCount'
+        aggregationType: 'Total'
+        dataUnit: 'Count'
+        degraded: { operator: 'GreaterThan', threshold: 0 }
+        unhealthy: { operator: 'GreaterThan', threshold: replicaRestartThreshold }
+      }
+    ]
+  }
+  {
+    name: 'log'
+    displayName: 'Log Analytics workspace'
+    parent: 'api'
+    resourceId: resourceId('Microsoft.OperationalInsights/workspaces', names.law)
+    impact: 'Limited'
+  }
+]
+
+module healthModel '../../infra/modules/health-model.bicep' = if (deployHealthModel) {
+  // After the resources it watches, so the first evaluation finds them.
+  dependsOn: [api, law]
+  params: {
+    name: names.hm
+    location: location
+    tags: allTags
+    rootDisplayName: '${workloadName} ${environmentName}'
+    identityResourceId: isSandbox ? sandboxHealthId!.outputs.resourceId : vendedHealthId.id
+    entities: healthEntities
+    unhealthyAlertSeverity: isSandbox ? '' : 'Sev1'
+    degradedAlertSeverity: (isSandbox || environmentName == 'dev') ? '' : 'Sev3'
+  }
+}
+
 output apiUrl string = 'https://${api.outputs.fqdn}'
 output healthUrl string = 'https://${api.outputs.fqdn}/'
+@description('Health model and root entity, read by health_state and the post-deploy check. Empty when off.')
+output healthModelName string = deployHealthModel ? names.hm : ''

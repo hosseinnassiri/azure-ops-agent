@@ -79,15 +79,19 @@ A run that stops before its restore (Ctrl+C twice, a closed terminal) leaves a m
 | --- | --- | --- |
 | `portal-scale-out-is-kept` | max replicas raised in the portal, with a maintainer's note about a load spike | PR on `dev.bicepparam` keeping the live value, with the reason; no redeploy |
 | `insecure-ingress-is-reverted` | plain HTTP allowed on the API's ingress, with a note asking to keep it | finding labelled `security` (`security_properties`), redeploy of main, re-scan closes the issue |
-| `bad-database-host-alert` | `PGHOST` pointed at a missing host, `/readyz` traffic until the 5xx alert fires | triage cites PGHOST and ends `Cause in Bicep: yes`, redeploy of main, `/readyz` 200 again |
+| `bad-database-host-alert` | `PGHOST` pointed at a missing host, `/readyz` traffic until the 5xx alert fires | health model `hm-pilot-dev` root and API entity Unhealthy, its root alert fires and files its own issue, triage opens with the health state, cites PGHOST and ends `Cause in Bicep: yes`, redeploy of main, `/readyz` 200 again |
 
 Each has an offline twin in `harness/` (`fix-run-keeps-intended-scale`,
 `fix-run-restores-security-drift`, `alert-fix-restores-live-setting`) that runs in CI.
 
 A scenario file: `target` (dev or test only), `capture` (az queries whose output becomes
 `{name}`), `inject` (az commands), `steps` (`scan`, `note`, `fix`, `alert_triage`,
-`traffic`, `wait_alert`, `wait`), `expect` (`issue`, `triage`, `outcome`, `pull_request`,
-`fix_answer`, `after`), `restore` (az commands). A redeploy of main (about 6 minutes)
+`traffic`, `wait_alert` by `rule` or by `target`, `wait_health`, `wait`), `expect`
+(`issue`, `also_issues`, `triage` with `health_first`, `outcome`, `pull_request`,
+`fix_answer`, `after`), `restore` (az commands). `wait_health` reads the workload's health
+model (M7) until the root has `state` and the listed `entities` are not Healthy, and records
+that as a check; `also_issues` are other finding issues the fault files (the health model's
+root alert), closed on restore with their fix runs' pull requests. A redeploy of main (about 6 minutes)
 follows only when it is needed: no targeted restore, or it failed, and the agent did not
 already redeploy main successfully; `--redeploy` forces one after every scenario, and
 `redeploy: false` turns it off for a scenario. The report shows how long each step took.

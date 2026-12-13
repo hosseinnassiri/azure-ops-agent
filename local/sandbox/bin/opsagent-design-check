@@ -7,7 +7,8 @@
 #
 # Conformance (M6 slice 2): once the workload is built, the same run checks that what is built
 # follows the design (opsagent.conformance): the landing zone request's environments, budgets
-# and app roles, and per environment the resource types, SKUs and autoStop tags of a
+# and app roles, and per environment the resource types, SKUs, autoStop tags and health model
+# (M7) of a
 # `bicep snapshot` of workloads/<name>/<env>.bicepparam. --design-only skips it (design runs:
 # a revised design is not built yet). --build-pending still runs it but reports its denies as
 # warnings: CI passes it when the design changed after the last build commit (a design pull
@@ -84,12 +85,17 @@ if (( ! design_only )) && [[ -f "$wl_dir/landing-zone.bicepparam" || -f "$wl_dir
         # A nested deployment with a loop over a value known only at deploy time is not
         # expanded (pilot's database firewall rules). Its own top-level, unconditional resource
         # types are taken from the compiled template instead.
-        bicep build-params "$p" --stdout 2>/dev/null | jq '.templateJson | fromjson' > "$out/template.json" || echo '{}' > "$out/template.json"
-        b=$(jq --slurpfile t "$out/template.json" '
+        bicep build-params "$p" --stdout 2>/dev/null > "$out/params.json" || echo '{}' > "$out/params.json"
+        jq '.templateJson // "{}" | fromjson' "$out/params.json" > "$out/template.json" 2>/dev/null || echo '{}' > "$out/template.json"
+        # M7: a parameter file that turns the health model off (healthModelEnabled = false)
+        # makes its absence a warning, not a deny.
+        hm_off=$(jq '(.parametersJson // "{}" | fromjson | .parameters.healthModelEnabled.value) == false' "$out/params.json" 2>/dev/null || echo false)
+        b=$(jq --slurpfile t "$out/template.json" --argjson hmoff "${hm_off:-false}" '
           def res: if type == "object" then [.[]] else (. // []) end;
           ([.diagnostics[]? | strings | select(test("NestedDeploymentShortCircuited"))
             | capture("Microsoft\\.Resources/deployments'"'"', (?<n>.*)\\)\\]'"'"' at line") | .n]) as $names
           | {
+              health_model_off: $hmoff,
               resources: [.predictedResources[] | {type, name, sku: (.sku.name? // .properties.sku.name? // null), tags: (.tags // {})}
                 + (if (.type | ascii_downcase) == "microsoft.cloudhealth/healthmodels/entities"
                    then {signals: {metric: (.properties.signalGroups.azureResource.signals // [] | length),

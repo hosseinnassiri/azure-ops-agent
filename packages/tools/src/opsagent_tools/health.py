@@ -137,6 +137,23 @@ def read_health_state(
             ][-50:]
         except Exception as exc:  # history is extra context; the state still answers
             out["root_history_error"] = str(exc)[:300]
+        # Deploys annotate the root (deploy-rg-stack), so a state change can be read
+        # against the deploy that preceded it.
+        try:
+            notes = post(
+                f"{base}/entities/{name}/getDataAnnotations?api-version={API_VERSION}",
+                {"startAt": start.isoformat(), "endAt": end.isoformat()},
+            )
+            out["annotations"] = [
+                {
+                    "at": a.get("createdAt"),
+                    "description": a.get("description"),
+                    "details": a.get("annotationDetails") or {},
+                }
+                for a in _objs(notes.get("annotations"))
+            ][-20:]
+        except Exception as exc:
+            out["annotations_error"] = str(exc)[:300]
     return out
 
 
@@ -145,7 +162,9 @@ def make_health_tools(get: ArmGet, post: ArmPost | None, subscription_id: str) -
         """Current health of a workload environment from its Azure Monitor health model
         hm-<workload>-<environment>: the root state (Healthy, Degraded, Unhealthy or
         Unknown), every entity that is not Healthy with the signals that make it so (Resource
-        Health, metrics), and the root's state changes over the last ``hours`` (1 to 720).
+        Health, metrics), and the root's state changes and deploy annotations (commit, run)
+        over the last ``hours`` (1 to 720). Signals use 5-minute windows: a fixed fault
+        shows for 5 to 10 more minutes.
         Start alert triage and post-deploy checks here; Unknown right after a deploy is
         normal for about 15 minutes. Read-only."""
         return json.dumps(

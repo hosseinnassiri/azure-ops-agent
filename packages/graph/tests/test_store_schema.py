@@ -97,5 +97,10 @@ def test_migrations_cover_every_label_and_vector_index() -> None:
 def test_migrate_skips_applied_versions(make_driver: Any) -> None:
     driver = make_driver(rows=[{"version": 1}, {"version": 2}])
     applied = migrate(driver)  # type: ignore[arg-type]
-    assert applied == [3]
-    assert not any("REQUIRE n.id IS UNIQUE" in q for q, _ in driver.calls)
+    assert applied == [3, 4]
+    # migration 1's constraints are not re-run; 4 adds only the HealthModel one
+    unique = [q for q, _ in driver.calls if "REQUIRE n.id IS UNIQUE" in q]
+    assert unique == [
+        "CREATE CONSTRAINT healthmodel_id_unique IF NOT EXISTS "
+        "FOR (n:HealthModel) REQUIRE n.id IS UNIQUE"
+    ]
