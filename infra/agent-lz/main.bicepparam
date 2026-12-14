@@ -30,12 +30,12 @@ param modelDeployments = [
   }
 ]
 
-// M8 agent in Azure. Turn on after the bootstrap made id-opsagent and
-// scripts/agent-azure-secrets.sh wrote the Neo4j secrets (docs/backlog.md, M8 rollout).
-param agentHosting = false
+// M8 agent in Azure, on since 2026-12-14 (bootstrap made id-opsagent and
+// scripts/agent-azure-secrets.sh wrote the Neo4j secrets and the App key; docs/backlog.md M8).
+param agentHosting = true
 // GitHub App opsagent-bot (settings page: App ID; installation: the number in its URL).
-param githubAppId = ''
-param githubAppInstallationId = ''
+param githubAppId = '6203168'
+param githubAppInstallationId = '192593715'
 
 param tags = {
   owner: readEnvironmentVariable('OPSAGENT_OWNER', 'TBD') // OPEN: POC team
