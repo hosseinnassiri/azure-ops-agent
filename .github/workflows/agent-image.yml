@@ -66,3 +66,12 @@ jobs:
             docker tag opsagent:ci "${{ steps.meta.outputs.image }}:$tag"
             docker push "${{ steps.meta.outputs.image }}:$tag"
           done
+      - name: Container Apps can pull it anonymously (main only)
+        if: github.event_name != 'pull_request'
+        run: |
+          docker logout ghcr.io || true
+          ref="${{ steps.meta.outputs.image }}:sha-${GITHUB_SHA}"
+          if ! docker manifest inspect "$ref" > /dev/null; then
+            echo "::error::$ref is not public. Make the opsagent package public once: GitHub > Packages > opsagent > Package settings > Change visibility"
+            exit 1
+          fi

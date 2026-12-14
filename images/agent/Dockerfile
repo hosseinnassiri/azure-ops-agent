@@ -14,6 +14,12 @@ FROM ${UV_IMAGE} AS uv
 
 FROM ${SANDBOX_IMAGE}
 
+# The source label links the GHCR package to this repository on its first push, which lets
+# the workflow's GITHUB_TOKEN create it and makes it public like the repo (as pilot-api).
+LABEL org.opencontainers.image.source="https://github.com/hosseinnassiri/azure-ops-agent" \
+      org.opencontainers.image.description="Ops Agent CLI with its sandbox tools (M8)" \
+      org.opencontainers.image.licenses="MIT"
+
 # GitHub CLI: change and fix runs open pull requests and issues with it.
 RUN curl -fsSLo /usr/share/keyrings/githubcli-archive-keyring.gpg \
       https://cli.github.com/packages/githubcli-archive-keyring.gpg \
