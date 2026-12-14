@@ -34,7 +34,7 @@ providers=(
   Microsoft.AlertsManagement Microsoft.App Microsoft.CloudHealth Microsoft.CognitiveServices Microsoft.Consumption Microsoft.DBforPostgreSQL
   Microsoft.EventGrid Microsoft.Insights Microsoft.KeyVault Microsoft.ManagedIdentity Microsoft.Network
   Microsoft.Logic Microsoft.OperationalInsights
-  Microsoft.PolicyInsights Microsoft.ResourceHealth Microsoft.ServiceBus
+  Microsoft.PolicyInsights Microsoft.ResourceHealth Microsoft.ServiceBus Microsoft.Storage
 )
 for ns in "${providers[@]}"; do
   if [[ $(az provider show --namespace "$ns" --query registrationState -o tsv 2>/dev/null) != Registered ]]; then
