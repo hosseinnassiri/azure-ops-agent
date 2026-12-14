@@ -10,7 +10,10 @@ param modelDeployments = [
   {
     name: 'gpt-5.4'
     model: { format: 'OpenAI', name: 'gpt-5.4', version: '2026-03-05' }
-    sku: { name: 'GlobalStandard', capacity: 50 }
+    // 200K tokens a minute (was 50K): a build run's late calls carry ~50K tokens of context,
+    // so at 50K every retry 429'd (docjobs build, 2026-12-13). No fixed cost; spend is capped
+    // by the per-run and monthly token budgets (PR 91).
+    sku: { name: 'GlobalStandard', capacity: 200 }
     versionUpgradeOption: 'NoAutoUpgrade'
   }
   {
