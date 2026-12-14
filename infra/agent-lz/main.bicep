@@ -249,7 +249,7 @@ module cronJob 'br/public:avm/res/app/job:0.7.2' = [
           image: agentImage
           args: ['jobs', 'run', j.name]
           env: agentEnv
-          resources: { cpu: json('1.0'), memory: '2Gi' }
+          resources: { cpu: '1.0', memory: '2Gi' } // avm/res/app/job types cpu as a string
           volumeMounts: stateMount
         }
       ]
@@ -299,7 +299,7 @@ module eventJob 'br/public:avm/res/app/job:0.7.2' = if (agentHosting) {
         image: agentImage
         args: ['jobs', 'serve', '--drain']
         env: agentEnv
-        resources: { cpu: json('1.0'), memory: '2Gi' }
+        resources: { cpu: '1.0', memory: '2Gi' } // avm/res/app/job types cpu as a string
         volumeMounts: stateMount
       }
     ]
@@ -328,7 +328,7 @@ module graphSyncJob 'br/public:avm/res/app/job:0.7.2' = if (agentHosting) {
         image: agentImage
         args: ['graph', 'sync', '--full', '--migrate']
         env: agentEnv
-        resources: { cpu: json('1.0'), memory: '2Gi' }
+        resources: { cpu: '1.0', memory: '2Gi' } // avm/res/app/job types cpu as a string
         volumeMounts: stateMount
       }
     ]
