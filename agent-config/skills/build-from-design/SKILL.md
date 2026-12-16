@@ -56,7 +56,11 @@ Copy the structure of `workloads/pilot/main.bicep`, which is held to its own des
 - `auto_stop: true`: add `autoStop: 'true'` to that module's tags in dev, e.g.
   `tags: union(allTags, environmentName == 'dev' ? { autoStop: 'true' } : {})`.
 - `diagnostics: true`: `diagnosticSettings: [{ workspaceResourceId: <log>.outputs.resourceId }]`
-  where the module has it (a Container Apps environment uses `appLogsConfiguration`).
+  where the module has it. A Container Apps environment uses
+  `appLogsConfiguration: { destination: 'azure-monitor' }` plus a diagnostic setting with
+  `logAnalyticsDestinationType: 'Dedicated'` and the ContainerAppConsoleLogs and
+  ContainerAppSystemLogs categories, as in pilot. Never `destination: 'log-analytics'`: AVM
+  workspaces turn local auth off, so that feed is silently dropped.
 - `alerts`: one `br/public:avm/res/insights/metric-alert` per entry, off in the sandbox,
   no action group (the agent polls fired alerts), as refdata's `apiErrors`. Because alerts are
   off in the sandbox, a wrong `metricName` only fails in dev: use the "Name in REST API"

@@ -121,10 +121,19 @@ module cae 'br/public:avm/res/app/managed-environment:0.17.1' = {
     location: location
     tags: allTags
     zoneRedundant: false
-    appLogsConfiguration: {
-      destination: 'log-analytics'
-      logAnalyticsWorkspaceResourceId: law.outputs.resourceId
-    }
+    // azure-monitor, not log-analytics: the workspace has local (shared key) auth off, which
+    // silently drops the classic log-analytics feed. Logs land in ContainerAppConsoleLogs and
+    // ContainerAppSystemLogs (resource-specific tables, columns without _s suffixes).
+    appLogsConfiguration: { destination: 'azure-monitor' }
+    diagnosticSettings: [
+      {
+        name: 'to-law'
+        workspaceResourceId: law.outputs.resourceId
+        logAnalyticsDestinationType: 'Dedicated'
+        logCategoriesAndGroups: [{ category: 'ContainerAppConsoleLogs' }, { category: 'ContainerAppSystemLogs' }]
+        metricCategories: []
+      }
+    ]
     workloadProfiles: [
       {
         name: environmentSkuName

@@ -47,7 +47,8 @@ def make_azure_tools(
         def log_query(query: str, hours: int = 24, workspace_id: str = "") -> str:
             """Run a KQL query on a Log Analytics workspace over the last ``hours`` (1 to
             168). Default: the agent's own workspace. A workload's app logs
-            (ContainerAppConsoleLogs_CL, ContainerAppSystemLogs_CL) are in its own workspace
+            (ContainerAppConsoleLogs, ContainerAppSystemLogs; columns Log, ContainerAppName,
+            RevisionName, no _s suffixes) are in its own workspace
             log-<workload>-<env>: pass its customer ID (Resource Graph:
             resources | where type =~ 'microsoft.operationalinsights/workspaces' | project
             name, properties.customerId)."""
