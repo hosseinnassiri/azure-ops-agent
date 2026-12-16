@@ -18,7 +18,9 @@
 # .NET 10 runtime for the Bicep MCP server (a framework-dependent .NET tool).
 FROM mcr.microsoft.com/dotnet/runtime:10.0-noble AS dotnet
 
-FROM ubuntu:24.04
+# Ubuntu from Microsoft's Docker Hub mirror: same image, no Docker Hub pull limits (CI runners
+# share IPs and get 429s from auth.docker.io).
+FROM mcr.microsoft.com/mirror/docker/library/ubuntu:24.04
 
 ARG BICEP_VERSION=v0.49.2
 ARG OPA_VERSION=1.23.0
@@ -38,6 +40,9 @@ ENV DEBIAN_FRONTEND=noninteractive \
     DOTNET_CLI_TELEMETRY_OPTOUT=1 \
     AZURE_MCP_COLLECT_TELEMETRY=false \
     PATH=/opt/opsagent/bin:$PATH
+
+# Retry apt downloads: Ubuntu's mirrors briefly serve mismatched indexes while they sync.
+RUN echo 'Acquire::Retries "5";' > /etc/apt/apt.conf.d/80-retries
 
 # python3 is needed by the agent's file tools (deepagents reads files with a small script).
 RUN apt-get update \
