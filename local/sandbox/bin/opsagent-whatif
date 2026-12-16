@@ -9,11 +9,15 @@ tpl=${1:?template}; params=${2:?params}
 if [[ "$params" == *landing-zone.bicepparam ]]; then exec opsagent-lz-sandbox whatif "$params"; fi
 rg=${OPSAGENT_SANDBOX_RG:-rg-sandbox}
 policies=${OPSAGENT_POLICIES:-/opt/opsagent/policies}
-out=/scratch/whatif; mkdir -p "$out"
+# One folder and one deployment name per parameter file: the verifier runs the dev, test and
+# prd what-ifs at the same time, and a shared /scratch/whatif let them overwrite each
+# other's params.json ("Unable to parse parameter", params.json.raw missing).
+name=$(basename "$params" .bicepparam)
+out=/scratch/whatif/$name; mkdir -p "$out"
 if ! err=$(opsagent-params "$params" "$out/params.json" 2>&1); then
   jq -n --arg e "$err" '{passed: false, failed_step: "parameters", error: $e}'; exit 1
 fi
-if ! err=$(az deployment group what-if --resource-group "$rg" --name "whatif-$OPSAGENT_RUN_ID" \
+if ! err=$(az deployment group what-if --resource-group "$rg" --name "whatif-$OPSAGENT_RUN_ID-$name" \
     --template-file "$tpl" --parameters "@$out/params.json" --no-pretty-print 2>&1 >"$out/whatif.json"); then
   jq -n --arg e "${err:0:4000}" '{passed: false, failed_step: "whatif", error: $e}'; exit 1
 fi
