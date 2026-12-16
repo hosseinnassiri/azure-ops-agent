@@ -73,6 +73,9 @@ type metricSignal = {
 
 @export()
 type entitySpec = {
+  @description('Entity name: 3 to 260 letters, digits or hyphens, not starting or ending with a hyphen (Microsoft.CloudHealth rejects \'sb\').')
+  @minLength(3)
+  @maxLength(260)
   name: string
   displayName: string
   @description('Parent entity name. Empty: the root.')
