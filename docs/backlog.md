@@ -427,6 +427,6 @@ owner):
 4. PR: in `infra/agent-lz/main.bicepparam` set `agentHosting = true` and the App ID and
    installation ID; deploy-agent-lz deploys on merge
 5. Stop `opsagent jobs serve` on the PC, so no job runs twice; check the first runs in Log
-   Analytics (`ContainerAppConsoleLogs_CL`) and the job execution history
+   Analytics (`ContainerAppConsoleLogs`) and the job execution history
 6. Fill the graph: `az containerapp job start -g rg-opsagent -n caj-opsagent-graph-sync`
    (`opsagent graph sync --full --migrate` against `ca-neo4j`; also the way to rebuild it)
