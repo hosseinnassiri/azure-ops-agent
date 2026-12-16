@@ -591,7 +591,7 @@ var healthEntities = [
     ]
   }
   {
-    name: 'sb'
+    name: 'servicebus' // health model entity names need 3+ characters
     displayName: 'Service Bus queue'
     parent: 'api'
     resourceId: resourceId('Microsoft.ServiceBus/namespaces', names.sb)
