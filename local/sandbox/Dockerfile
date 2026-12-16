@@ -18,7 +18,9 @@
 # .NET 10 runtime for the Bicep MCP server (a framework-dependent .NET tool).
 FROM mcr.microsoft.com/dotnet/runtime:10.0-noble AS dotnet
 
-FROM ubuntu:24.04
+# Microsoft's mirror of the Docker Hub image: shared CI runners hit Docker Hub's anonymous
+# rate limit (429 on auth.docker.io).
+FROM mcr.microsoft.com/mirror/docker/library/ubuntu:24.04
 
 ARG BICEP_VERSION=v0.49.2
 ARG OPA_VERSION=1.23.0
@@ -38,6 +40,10 @@ ENV DEBIAN_FRONTEND=noninteractive \
     DOTNET_CLI_TELEMETRY_OPTOUT=1 \
     AZURE_MCP_COLLECT_TELEMETRY=false \
     PATH=/opt/opsagent/bin:$PATH
+
+# Retry apt downloads: the Ubuntu mirrors briefly serve a new index before its packages
+# (404 / "Mirror sync in progress?") while publishing updates.
+RUN echo 'Acquire::Retries "5";' > /etc/apt/apt.conf.d/80-retries
 
 # python3 is needed by the agent's file tools (deepagents reads files with a small script).
 RUN apt-get update \
