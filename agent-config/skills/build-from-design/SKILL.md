@@ -99,12 +99,14 @@ Copy the structure of `workloads/pilot/main.bicep`, which is held to its own des
 
 - **Health model (M7).** Every workload gets `infra/modules/health-model.bicep` as module
   `healthModel`, copied from pilot's "Health model" section: parameters `healthModelEnabled`
-  and `healthModelInSandbox` (both `true` by default), names `hm: 'hm-<name>-<envKey>'` and
+  and `healthModelInSandbox` (both `true` by default) (keep it in the sandbox: docjobs turned it off there and
+  a bad entity name only failed in dev), names `hm: 'hm-<name>-<envKey>'` and
   `healthId: 'id-<name>-<envKey>-health'`, the vended health identity as `existing` (a
   sandbox run creates its own and gives it Reader, as pilot does), `unhealthyAlertSeverity`
   `Sev1` (none in the sandbox), `degradedAlertSeverity` `Sev3` in test and prd only, and the
   output `healthModelName`. Entities, from design.yaml:
-  - One entity per component, `name` = the component's name, `resourceId` built with
+  - One entity per component, `name` = the component's name (at least 3 characters: the
+    API rejects `sb`, so use e.g. `servicebus`), `resourceId` built with
     `resourceId('<type>', names.<x>)` from names, never a module output (the conformance
     check counts signals on `bicep snapshot`).
   - Parent: the component that serves users (usually the API) has no parent (the root);
