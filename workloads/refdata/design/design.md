@@ -173,6 +173,29 @@ Retail pricing source: Azure Retail Prices API, `canadacentral`, USD, retrieved 
 - Alert triage uses Azure Monitor signals and Log Analytics queries for first response.
 - Monthly JSON refresh should be tracked as an application release so the updated file is auditable through deployment history.
 
+## Custom domain (optional)
+
+The API can be served on a custom domain, such as a free DuckDNS name (`refdata.duckdns.org`),
+with a free Container Apps managed certificate. DuckDNS has A, AAAA and one TXT record per
+name and no CNAME, so the domain uses the A-record route: the A record points at the
+Container Apps environment's IP and the certificate is validated over HTTP. DuckDNS serves a
+name's TXT record for every name under it, so `asuid.<domain>` answers with it.
+
+1. Read the environment's IP and verification ID (deploy outputs `environmentIp` and
+   `domainVerificationId`, or `az containerapp env show -g rg-refdata-<env> -n cae-refdata-<env>
+   --query "{ip:properties.staticIp, txt:properties.customDomainConfiguration.customDomainVerificationId}"`).
+2. In DuckDNS, set the name's IPv4 to that IP and its TXT record to the verification ID:
+   `https://www.duckdns.org/update?domains=<name>&token=<token>&ip=<ip>&txt=<id>`.
+   The IP doesn't change while the environment exists, so nothing has to keep it updated.
+3. Set `customDomainName` in `<env>.bicepparam` and deploy. This adds the hostname and issues
+   the certificate (a few minutes).
+4. Set `customDomainBound = true` and deploy again. The API then answers on
+   `https://<domain>/` (output `customDomainUrl`); the generated `*.azurecontainerapps.io` name
+   keeps working and stays what the smoke test calls.
+
+The app has to stay reachable from the internet for renewals (scale to zero is fine). One
+DuckDNS name points at one environment, so each environment needs its own name.
+
 # Open questions
 
 1. Should the monthly JSON refresh come from a rebuilt image, or will the team later require a separate content source?

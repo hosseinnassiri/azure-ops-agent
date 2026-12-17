@@ -56,6 +56,12 @@ param healthModelEnabled bool = true
 @description('Deploy the health model in sandbox runs too (the run creates its own identity and gives it Reader in rg-sandbox).')
 param healthModelInSandbox bool = true
 
+@description('Custom domain for the API, such as refdata.duckdns.org. Empty means none. Before setting it, the domain\'s DNS needs an A record to the environment\'s IP (output environmentIp) and a TXT record at asuid.<domain> with output domainVerificationId. The free managed certificate is validated over HTTP, so no CNAME is needed (DuckDNS has none). Ignored in sandbox runs.')
+param customDomainName string = ''
+
+@description('Serve the custom domain over HTTPS with its managed certificate. Leave false on the first deploy with a new customDomainName: that deploy adds the hostname and issues the certificate, which needs the hostname on the app first. Set true afterwards.')
+param customDomainBound bool = false
+
 @description('Required tags. workload and environment are added from the parameters.')
 param tags object
 
@@ -85,7 +91,13 @@ var names = {
   auth: 'auth-${workloadName}-${envKey}-${suffix}'
   hm: 'hm-${workloadName}-${envKey}'
   healthId: 'id-${workloadName}-${envKey}-health'
+  cert: 'mc-${workloadName}-${envKey}-api'
 }
+
+var useCustomDomain = !empty(customDomainName) && !isSandbox
+// By ID, not a symbolic reference: the certificate depends on the app (the hostname has to be
+// on the app before Azure issues it), so a reference back would be a cycle.
+var certificateId = resourceId('Microsoft.App/managedEnvironments/managedCertificates', names.cae, names.cert)
 
 resource vendedId 'Microsoft.ManagedIdentity/userAssignedIdentities@2024-11-30' existing = if (!isSandbox) {
   name: names.id
@@ -156,6 +168,15 @@ module api 'br/public:avm/res/app/container-app:0.23.1' = {
     ingressExternal: true
     ingressTargetPort: apiPort
     ingressAllowInsecure: false
+    customDomains: useCustomDomain
+      ? [
+          {
+            name: customDomainName
+            bindingType: customDomainBound ? 'SniEnabled' : 'Disabled'
+            certificateId: customDomainBound ? certificateId : null
+          }
+        ]
+      : []
     scaleSettings: {
       minReplicas: 0
       maxReplicas: 1
@@ -215,6 +236,25 @@ module api 'br/public:avm/res/app/container-app:0.23.1' = {
         ]
       }
     ]
+  }
+}
+
+// Free managed certificate for the custom domain (DigiCert, renewed by Azure). HTTP validation:
+// the domain's A record points at the environment and the app must stay reachable from the
+// internet, which scale-to-zero allows (a request wakes it).
+resource caeExisting 'Microsoft.App/managedEnvironments@2025-01-01' existing = {
+  name: names.cae
+}
+
+resource apiCertificate 'Microsoft.App/managedEnvironments/managedCertificates@2025-01-01' = if (useCustomDomain) {
+  parent: caeExisting
+  name: names.cert
+  location: location
+  tags: allTags
+  dependsOn: [api]
+  properties: {
+    subjectName: customDomainName
+    domainControlValidation: 'HTTP'
   }
 }
 
@@ -371,6 +411,12 @@ module healthModel '../../infra/modules/health-model.bicep' = if (deployHealthMo
 }
 
 output apiUrl string = 'https://${api.outputs.fqdn}'
+@description('Custom domain URL, empty when none or not bound yet.')
+output customDomainUrl string = useCustomDomain && customDomainBound ? 'https://${customDomainName}/' : ''
+@description('IP address for the custom domain\'s A record.')
+output environmentIp string = cae.outputs.?staticIp ?? ''
+@description('Value for the custom domain\'s TXT record at asuid.<domain>.')
+output domainVerificationId string = cae.outputs.domainVerificationId
 output healthUrl string = 'https://${api.outputs.fqdn}/'
 @description('Health model and root entity, read by health_state and the post-deploy check. Empty when off.')
 output healthModelName string = deployHealthModel ? names.hm : ''
