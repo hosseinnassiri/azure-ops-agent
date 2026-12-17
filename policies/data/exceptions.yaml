@@ -41,6 +41,13 @@ opsagent_exceptions:
         Root entity of the M7 health model, split from health-model.bicep so ARM validates it
         after the model's action group exists. No AVM module for Microsoft.CloudHealth.
       approvedBy: hosseinnassiri
+    - type: microsoft.app/managedenvironments/managedcertificates
+      path: workloads/refdata/main.bicep
+      reason: >-
+        Free managed certificate for a workload's custom domain (refdata, PR 110). The AVM
+        managed-environment module (0.17) only takes uploaded or Key Vault certificates, and
+        no AVM module covers managedCertificates (checked 2026-12-17).
+      approvedBy: hosseinnassiri
   # - type: microsoft.example/widgets
   #   path: workloads/pilot/main.bicep
   #   reason: No AVM module exists yet (tracked in Azure/bicep-registry-modules#1234)
