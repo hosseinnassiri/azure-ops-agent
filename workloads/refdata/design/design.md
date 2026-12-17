@@ -173,6 +173,18 @@ Retail pricing source: Azure Retail Prices API, `canadacentral`, USD, retrieved 
 - Alert triage uses Azure Monitor signals and Log Analytics queries for first response.
 - Monthly JSON refresh should be tracked as an application release so the updated file is auditable through deployment history.
 
+## Entra ID sign-in
+
+Built-in Container Apps authentication (Easy Auth) is on in every environment: anonymous
+requests get 401. The API validates bearer tokens for its app registration, so there is no
+client secret to store or rotate.
+
+1. Create the registration once: `scripts/register-api-app.sh refdata` (prints the client ID).
+2. Set `authClientId` to that ID in `dev`, `test` and `prd.bicepparam` and deploy. Until then
+   sign-in stays on and nothing gets in.
+3. Call the API with a token:
+   `curl -H "Authorization: Bearer $(az account get-access-token --resource api://<client id> --query accessToken -o tsv)" https://<host>/`
+
 ## Custom domain (optional)
 
 The API can be served on a custom domain, such as a free DuckDNS name (`refdata.duckdns.org`),

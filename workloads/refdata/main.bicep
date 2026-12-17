@@ -56,6 +56,9 @@ param healthModelEnabled bool = true
 @description('Deploy the health model in sandbox runs too (the run creates its own identity and gives it Reader in rg-sandbox).')
 param healthModelInSandbox bool = true
 
+@description('Application (client) ID of the API\'s Entra app registration (scripts/register-api-app.sh). Callers send a bearer token for api://<id>. Empty: sign-in is still on and every request gets 401, until the registration exists.')
+param authClientId string = ''
+
 @description('Custom domain for the API, such as refdata.duckdns.org. Empty means none. Before setting it, the domain\'s DNS needs an A record to the environment\'s IP (output environmentIp) and a TXT record at asuid.<domain> with output domainVerificationId. The free managed certificate is validated over HTTP, so no CNAME is needed (DuckDNS has none). Ignored in sandbox runs.')
 param customDomainName string = ''
 
@@ -168,6 +171,33 @@ module api 'br/public:avm/res/app/container-app:0.23.1' = {
     ingressExternal: true
     ingressTargetPort: apiPort
     ingressAllowInsecure: false
+    // Entra ID sign-in (Easy Auth): no anonymous calls. The API takes bearer tokens for its app
+    // registration, so no client secret is needed. Probes go to the container directly.
+    authConfig: {
+      platform: {
+        enabled: true
+      }
+      globalValidation: {
+        unauthenticatedClientAction: 'Return401'
+      }
+      identityProviders: {
+        azureActiveDirectory: empty(authClientId)
+          ? {}
+          : {
+              enabled: true
+              registration: {
+                clientId: authClientId
+                openIdIssuer: '${environment().authentication.loginEndpoint}${tenant().tenantId}/v2.0'
+              }
+              validation: {
+                allowedAudiences: [
+                  'api://${authClientId}'
+                  authClientId
+                ]
+              }
+            }
+      }
+    }
     customDomains: useCustomDomain
       ? [
           {
