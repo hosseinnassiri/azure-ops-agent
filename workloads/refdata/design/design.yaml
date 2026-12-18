@@ -54,7 +54,7 @@ components:
     purpose: Shared Container Apps environment for the API in each workload environment
     sku: {dev: Consumption, test: Consumption, prd: Consumption}
     auth: managed-identity
-    public: false
+    public: true
     diagnostics: true
     alerts: []
     no_alerts_reason: Container Apps environments have no failure metric; the api 5xx and restart alerts cover the app.

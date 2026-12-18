@@ -136,6 +136,10 @@ module cae 'br/public:avm/res/app/managed-environment:0.17.1' = {
     location: location
     tags: allTags
     zoneRedundant: false
+    // The AVM module defaults to Disabled, which turns away all internet traffic (403 "public
+    // network access on this managed environment is disabled"). The API is public behind Entra
+    // sign-in, and the managed certificate is validated over HTTP from the internet.
+    publicNetworkAccess: 'Enabled'
     // azure-monitor, not log-analytics: the workspace has local (shared key) auth off, which
     // silently drops the classic log-analytics feed. Logs land in ContainerAppConsoleLogs and
     // ContainerAppSystemLogs (resource-specific tables, columns without _s suffixes).
