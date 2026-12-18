@@ -173,6 +173,14 @@ Retail pricing source: Azure Retail Prices API, `canadacentral`, USD, retrieved 
 - Alert triage uses Azure Monitor signals and Log Analytics queries for first response.
 - Monthly JSON refresh should be tracked as an application release so the updated file is auditable through deployment history.
 
+## API and data refresh
+
+The API is `workloads/refdata/app` (FastAPI, port 8080), image `ghcr.io/hosseinnassiri/refdata-api:<app/VERSION>`
+built by deploy-workloads before dev. The reference data is `app/src/refdata_api/data/reference.json`,
+bundled in the image. Monthly refresh: edit the file, set its `version` (for example `2027-01`), bump
+`app/VERSION`, merge. Endpoints: `/healthz`, `/version`, `/v1/datasets`, `/v1/datasets/{name}`,
+`/v1/datasets/{name}/{key}`.
+
 ## Entra ID sign-in
 
 Built-in Container Apps authentication (Easy Auth) is on in every environment: anonymous

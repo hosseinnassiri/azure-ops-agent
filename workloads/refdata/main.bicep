@@ -21,11 +21,11 @@ param runId string = ''
 
 param location string = resourceGroup().location
 
-@description('Container image for the API.')
-param apiImage string = 'mcr.microsoft.com/k8se/quickstart:latest'
+@description('Container image for the API (workloads/refdata/app, built by deploy-workloads). The tag is app/VERSION.')
+param apiImage string = 'ghcr.io/hosseinnassiri/refdata-api:${trim(loadTextContent('app/VERSION'))}'
 
 @description('Port the API container listens on.')
-param apiPort int = 80
+param apiPort int = 8080
 
 @description('Log Analytics workspace SKU from the approved design.')
 param logSkuName string
@@ -251,7 +251,7 @@ module api 'br/public:avm/res/app/container-app:0.23.1' = {
           {
             type: 'Liveness'
             httpGet: {
-              path: '/'
+              path: '/healthz'
               port: apiPort
             }
             initialDelaySeconds: 5
@@ -261,7 +261,7 @@ module api 'br/public:avm/res/app/container-app:0.23.1' = {
           {
             type: 'Readiness'
             httpGet: {
-              path: '/'
+              path: '/healthz'
               port: apiPort
             }
             initialDelaySeconds: 3
