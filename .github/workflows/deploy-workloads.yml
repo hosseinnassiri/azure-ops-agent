@@ -41,6 +41,7 @@ jobs:
       dev: ${{ steps.w.outputs.dev }}
       test: ${{ steps.w.outputs.test }}
       prd: ${{ steps.w.outputs.prd }}
+      images: ${{ steps.w.outputs.images }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -67,10 +68,94 @@ jobs:
             done | jq -R . | jq -sc .)
             echo "$env=$list" | tee -a "$GITHUB_OUTPUT"
           done
+          # Workloads with their own app (workloads/<name>/app/Dockerfile) get an image build first.
+          images=$(for n in $names; do
+            [[ -f ".github/workflows/deploy-$n.yml" ]] && continue
+            [[ -f "workloads/$n/app/Dockerfile" ]] && echo "$n"
+          done | jq -R . | jq -sc .)
+          echo "images=$images" | tee -a "$GITHUB_OUTPUT"
+
+  # Same steps as deploy-pilot's image job: tests, VERSION check, build on pull requests, push
+  # ghcr.io/<owner>/<workload>-api:<VERSION> after merge (skipped when that tag exists).
+  image:
+    needs: detect
+    if: needs.detect.outputs.images != '[]'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        workload: ${{ fromJSON(needs.detect.outputs.images) }}
+    defaults:
+      run:
+        working-directory: workloads/${{ matrix.workload }}/app
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+      - name: Tests
+        run: uv sync --locked && uv run pytest
+      - name: Image name and version
+        id: meta
+        env:
+          WORKLOAD: ${{ matrix.workload }}
+        run: |
+          version=$(tr -d '[:space:]' < VERSION)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::app/VERSION must be x.y.z, got '$version'"; exit 1; }
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/$WORKLOAD-api"
+          grep -q "$image:" ../main.bicep \
+            || { echo "::error::main.bicep's apiImage default does not point at $image"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+      - name: App changes bump VERSION (pull requests)
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git cat-file -e "$BASE:./VERSION" 2>/dev/null || exit 0  # new app
+          changed=$(git diff --name-only "$BASE" HEAD -- . ':!VERSION' ':!tests' ':!*.md')
+          if [[ -n "$changed" ]] && git diff --quiet "$BASE" HEAD -- VERSION; then
+            echo "::error::app changed but app/VERSION did not; bump it so the new image gets a new tag:"
+            echo "$changed"
+            exit 1
+          fi
+      - name: Tag already published?
+        id: exists
+        run: |
+          if docker manifest inspect "${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.version }}" > /dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.version }} is already published"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        if: github.event_name != 'pull_request' && steps.exists.outputs.exists != 'true'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Build (and push after merge)
+        uses: docker/build-push-action@v7
+        with:
+          context: workloads/${{ matrix.workload }}/app
+          build-args: APP_VERSION=${{ steps.meta.outputs.version }}
+          push: ${{ github.event_name != 'pull_request' && steps.exists.outputs.exists != 'true' }}
+          tags: |
+            ${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.version }}
+            ${{ steps.meta.outputs.image }}:sha-${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
 
   dev:
-    needs: detect
-    if: needs.detect.outputs.dev != '[]'
+    needs: [detect, image]
+    # image is skipped when no workload has an app; a failed image build stops the deploy.
+    if: ${{ !failure() && !cancelled() && needs.detect.outputs.dev != '[]' }}
     strategy:
       fail-fast: false
       matrix:

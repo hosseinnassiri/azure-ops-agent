@@ -17,6 +17,8 @@ infra/**/*.json
 !infra/**/bicepconfig.json
 workloads/**/*.json
 !workloads/**/bicepconfig.json
+# App data files bundled into workload images (not Bicep output)
+!workloads/*/app/src/**/*.json
 .scratch/
 # Local stack: generated secrets and the agent's certificate
 local/.env
