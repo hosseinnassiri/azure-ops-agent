@@ -1,0 +1,38 @@
+{
+  "version": "2026-12",
+  "datasets": {
+    "provinces": {
+      "description": "Canadian provinces and territories (ISO 3166-2:CA).",
+      "key": "code",
+      "records": [
+        {"code": "AB", "name": "Alberta", "capital": "Edmonton"},
+        {"code": "BC", "name": "British Columbia", "capital": "Victoria"},
+        {"code": "MB", "name": "Manitoba", "capital": "Winnipeg"},
+        {"code": "NB", "name": "New Brunswick", "capital": "Fredericton"},
+        {"code": "NL", "name": "Newfoundland and Labrador", "capital": "St. John's"},
+        {"code": "NS", "name": "Nova Scotia", "capital": "Halifax"},
+        {"code": "NT", "name": "Northwest Territories", "capital": "Yellowknife"},
+        {"code": "NU", "name": "Nunavut", "capital": "Iqaluit"},
+        {"code": "ON", "name": "Ontario", "capital": "Toronto"},
+        {"code": "PE", "name": "Prince Edward Island", "capital": "Charlottetown"},
+        {"code": "QC", "name": "Quebec", "capital": "Quebec City"},
+        {"code": "SK", "name": "Saskatchewan", "capital": "Regina"},
+        {"code": "YT", "name": "Yukon", "capital": "Whitehorse"}
+      ]
+    },
+    "currencies": {
+      "description": "Common currencies (ISO 4217).",
+      "key": "code",
+      "records": [
+        {"code": "CAD", "name": "Canadian dollar", "minor_units": 2},
+        {"code": "USD", "name": "US dollar", "minor_units": 2},
+        {"code": "EUR", "name": "Euro", "minor_units": 2},
+        {"code": "GBP", "name": "Pound sterling", "minor_units": 2},
+        {"code": "JPY", "name": "Japanese yen", "minor_units": 0},
+        {"code": "CHF", "name": "Swiss franc", "minor_units": 2},
+        {"code": "AUD", "name": "Australian dollar", "minor_units": 2},
+        {"code": "MXN", "name": "Mexican peso", "minor_units": 2}
+      ]
+    }
+  }
+}
