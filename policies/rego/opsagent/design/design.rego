@@ -292,6 +292,32 @@ deny contains msg if {
 	)
 }
 
+# Every metric alert is billed too: the first live build (refdata, 2026-12-19 cost check)
+# priced its alerts at 0, and two alerts per environment cost about 1.07 CAD a month
+# ("Alerts/Health Metric Monitored"). monthly_cost must cover the component's own price plus
+# design.alert_monthly_cost for each alert it lists (alerts are deployed in every environment).
+alert_cost := object.get(object.get(cfg, "design", {}), "alert_monthly_cost", 0)
+
+deny contains msg if {
+	alert_cost > 0
+	some c in components
+	n := count(object.get(c, "alerts", []))
+	n > 0
+	some e in comp_envs(c)
+	p := price(c, e)
+	valid_price(p)
+	base := expected_cost(p)
+	v := cost(c, e)
+	is_number(v)
+	v >= base * 0.9
+	want := base + (n * alert_cost)
+	v < want * 0.9
+	msg := sprintf(
+		"component '%s' %s monthly_cost %v leaves out its %d alert(s) at %v a month each: at least %v",
+		[c.name, e, v, n, alert_cost, round(want * 100) / 100],
+	)
+}
+
 # Fewer than 730 hours a month only for a server that db-schedule really stops: PostgreSQL
 # Flexible Server, in dev, with auto_stop (the build tags it autoStop=true). Decided
 # 2026-12-10: new workloads keep PostgreSQL in dev only, stopped at night.

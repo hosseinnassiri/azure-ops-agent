@@ -79,6 +79,11 @@ opsagent_config:
   # Workload landing zone vending (M4, infra/vending). Checked by opsagent.vending on every
   # workloads/<name>/landing-zone.bicepparam, in CI, in the agent's sandbox and in
   # deploy-vending. Defaults proposed 2026-12-06; change them here.
+  # Workload design rules (opsagent.design).
+  design:
+    # Monthly cost of one metric alert in the billing currency (CAD), measured on refdata
+    # 2026-12-19: two alerts per environment ~1.07 a month.
+    alert_monthly_cost: 0.55
   vending:
     environments: [dev, test, prd]
     # Names that would collide with the platform's own resource groups and identities.

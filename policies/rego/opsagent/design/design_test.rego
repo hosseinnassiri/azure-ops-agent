@@ -30,7 +30,7 @@ good := {
 			"diagnostics": true,
 			"alerts": ["HTTP 5xx above 5 in 5 minutes"],
 			"depends_on": ["kv"],
-			"monthly_cost": {"dev": 0, "test": 0, "prd": 0.5},
+			"monthly_cost": {"dev": 0.55, "test": 0.55, "prd": 1.1},
 			"pricing": {
 				"dev": {"unit_price": 0.000024, "unit": "consumption", "usage": 0},
 				"test": {"unit_price": 0.000024, "unit": "consumption", "usage": 0},
@@ -46,7 +46,7 @@ good := {
 			"public": true,
 			"diagnostics": true,
 			"alerts": ["availability below 99.9%"],
-			"monthly_cost": {"dev": 0.1, "test": 0.1, "prd": 0.1},
+			"monthly_cost": {"dev": 0.65, "test": 0.65, "prd": 0.65},
 			"pricing": {
 				"dev": {"unit_price": 0.1, "unit": "month"},
 				"test": {"unit_price": 0.1, "unit": "month"},
@@ -78,8 +78,8 @@ test_good_design_passes if {
 
 test_estimate_per_environment if {
 	e := design.estimate with input as {"path": path, "design": good}
-	e.dev == 0.1
-	e.prd == 0.6
+	round(e.dev * 100) == 120
+	round(e.prd * 100) == 175
 }
 
 test_wrong_path if {
@@ -123,7 +123,7 @@ test_own_landing_zone_not_counted_twice if {
 test_estimate_over_budget if {
 	d := json.patch(good, [{"op": "replace", "path": "/components/0/monthly_cost/dev", "value": 5}])
 	some msg in denies(d)
-	contains(msg, "dev estimate 5.1 a month is over its budget of 3")
+	contains(msg, "dev estimate 5.65 a month is over its budget of 3")
 }
 
 test_missing_cost if {
@@ -230,15 +230,18 @@ test_component_in_some_environments_only if {
 		"module": "br/public:avm/res/db-for-postgre-sql/flexible-server",
 		"environments": ["dev"], "sku": {"dev": "Standard_B1ms"}, "auth": "entra",
 		"public": true, "diagnostics": true, "alerts": ["cpu above 80%"],
-		"monthly_cost": {"dev": 2, "prd": 99},
+		"monthly_cost": {"dev": 2.4, "prd": 99},
 		"pricing": {"dev": {"unit_price": 0.0185, "unit": "hour", "hours": 100}},
 		"auto_stop": true,
 	}
-	d := json.patch(good, [{"op": "add", "path": "/components/-", "value": db}])
+	d := json.patch(good, [
+		{"op": "add", "path": "/components/-", "value": db},
+		{"op": "replace", "path": "/environments/0/budget", "value": 5},
+	])
 	count(denies(d)) == 0
 	e := design.estimate with input as {"path": path, "design": d}
-	e.dev == 2.1
-	e.prd == 0.6
+	round(e.dev * 100) == 360
+	e.prd == 1.75
 }
 
 test_component_environment_must_exist if {
@@ -268,9 +271,12 @@ test_hourly_price_must_reach_the_estimate if {
 }
 
 test_monthly_price_times_quantity if {
-	d := json.patch(good, [{"op": "replace", "path": "/components/1/pricing/dev", "value": {"unit_price": 0.1, "unit": "month", "quantity": 5}}])
+	d := json.patch(good, [
+		{"op": "replace", "path": "/components/1/pricing/dev", "value": {"unit_price": 0.1, "unit": "month", "quantity": 5}},
+		{"op": "replace", "path": "/components/1/monthly_cost/dev", "value": 0.4},
+	])
 	some msg in denies(d)
-	contains(msg, "'kv' dev monthly_cost 0.1 is below")
+	contains(msg, "'kv' dev monthly_cost 0.4 is below")
 }
 
 test_fewer_hours_need_the_dev_stop_schedule if {
@@ -287,5 +293,19 @@ test_consumption_needs_usage if {
 
 test_consumption_cost_follows_price_times_usage if {
 	d := json.patch(good, [{"op": "replace", "path": "/components/0/pricing/prd/usage", "value": 100000}])
-	"component 'api' prd monthly_cost 0.5 is below its retail price: 2.4e-05 a consumption gives 2.4 a month" in denies(d)
+	"component 'api' prd monthly_cost 1.1 is below its retail price: 2.4e-05 a consumption gives 2.4 a month" in denies(d)
+}
+
+test_alerts_are_priced if {
+	d := json.patch(good, [{"op": "replace", "path": "/components/1/monthly_cost/dev", "value": 0.1}])
+	"component 'kv' dev monthly_cost 0.1 leaves out its 1 alert(s) at 0.55 a month each: at least 0.65" in denies(d)
+}
+
+test_no_alerts_no_alert_cost if {
+	d := json.patch(good, [
+		{"op": "replace", "path": "/components/1/alerts", "value": []},
+		{"op": "add", "path": "/components/1/no_alerts_reason", "value": "probe covers it"},
+		{"op": "replace", "path": "/components/1/monthly_cost/dev", "value": 0.1},
+	])
+	count(denies(d)) == 0
 }

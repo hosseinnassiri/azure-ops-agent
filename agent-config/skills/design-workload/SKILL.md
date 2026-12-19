@@ -52,7 +52,10 @@ Merging the design PR is the sign-off. Nothing is deployed until then.
    app does there (for example in-memory or read-only) and list it under not_followed. Consumption tiers that scale to zero cost
    what is left after the free grant: `pricing.<env>.usage` is the billed units a month after
    the grant (0 when it stays inside it) and design_check checks monthly_cost >= unit_price
-   x usage; write the usage behind it in design.md (requests, vCPU-seconds, GB a day). Price
+   x usage; write the usage behind it in design.md (requests, vCPU-seconds, GB a day). Every
+   metric alert costs about 0.55 a month (measured on refdata): a component's monthly_cost
+   is its price plus 0.55 per entry in `alerts`, and design_check denies less. Keep alerts
+   few. Price
    every component in one `azure_retail_prices` call (a list of queries). Budgets: dev 3, test 2, prd 2 by
    default, raised only as far as the estimate needs plus about 30% headroom, each at most 25,
    and every landing zone together within 40 (read `workloads/*/landing-zone.bicepparam`).
@@ -84,9 +87,9 @@ requirements:
 assumptions:
   - No traffic outside business hours, so scale to zero is acceptable
 environments:                      # each becomes rg-shop-<env> with this monthly budget
-  - {name: dev, budget: 10}        # all landing zones together stay within 40 (pilot has 26)
+  - {name: dev, budget: 12}        # all landing zones together stay within 40
   - {name: test, budget: 2}
-  - {name: prd, budget: 2}
+  - {name: prd, budget: 4}
 app_roles: []                      # roles the app identity gets (vending list only)
 components:
   - name: log
@@ -113,7 +116,7 @@ components:
     diagnostics: true
     alerts: ["HTTP 5xx above 5 in 5 minutes", "replica restarts above 3 in 15 minutes"]
     depends_on: [log, db]
-    monthly_cost: {dev: 0, test: 0, prd: 1.5}
+    monthly_cost: {dev: 1.1, test: 1.1, prd: 2.6}   # price x usage + 2 alerts x 0.55
     pricing:
       dev: {unit_price: 0.000024, unit: consumption, usage: 0}      # vCPU-seconds billed after the free 180,000
       test: {unit_price: 0.000024, unit: consumption, usage: 0}
