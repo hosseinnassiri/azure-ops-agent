@@ -119,6 +119,26 @@ def test_scan_reports_each_environment_and_isolates_failures() -> None:
     assert seen[1]["policy_states"][0]["resourceId"] == KV
 
 
+def test_stopped_server_skips_drift_without_an_error() -> None:
+    def whatif(t: ScanTarget) -> dict[str, Any]:
+        raise RuntimeError(
+            "DeploymentWhatIfResourceError: ServerStoppedError - Server 'psql-pilot-dev' is "
+            "in 'Stopped' state."
+        )
+
+    report = run_scan(
+        "s3",
+        [ScanTarget("pilot", "dev")],
+        whatif=whatif,
+        policy_states=lambda groups: [],
+        resource_groups=lambda: {"rg-pilot-dev"},
+        evaluate=lambda i: [],
+    )
+    assert report.errors == []
+    assert report.notes == ["pilot-dev: a server is stopped, drift not checked"]
+    assert report.scanned == {("compliance", "pilot", "dev")}
+
+
 def test_failed_policy_states_keep_compliance_issues_open() -> None:
     def broken(groups: Any) -> list[dict[str, Any]]:
         raise RuntimeError("throttled")
