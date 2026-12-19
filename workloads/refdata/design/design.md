@@ -1,6 +1,6 @@
 # Summary
 
-Internal reference-data API for one team, hosted on Azure Container Apps in `canadacentral` across dev, test, and prd. The API uses Microsoft Entra ID authentication, serves a monthly refreshed JSON reference file, and sends diagnostics to a small Log Analytics workspace with basic alerts. Estimated monthly cost is about **$0 per environment** while usage stays within the free grants; the main trade-off is cold starts and no private networking in this POC.
+Internal reference-data API for one team, hosted on Azure Container Apps in `canadacentral` across dev, test, and prd. The API uses Microsoft Entra ID authentication, serves a monthly refreshed JSON reference file, and sends diagnostics to a small Log Analytics workspace with basic alerts. Estimated monthly cost is about **1.1 per environment**, all of it the API's two metric alerts (usage stays within the free grants; measured 2026-12-19 at about 1 a month per environment); the main trade-off is cold starts and no private networking in this POC.
 
 # Requirements and assumptions
 
@@ -139,16 +139,16 @@ Retail pricing source: Azure Retail Prices API, `canadacentral`, USD, retrieved 
 |---|---|---:|---|
 | dev | Log Analytics | $0.00 | 0 GB billed after free grant |
 | dev | Container Apps environment | $0.00 | Consumption environment, no separate meter used |
-| dev | API container app | $0.00 | 0 billed vCPU-seconds, 0 billed GiB-seconds, 0 billed requests after free grants |
-| dev | **Total** | **$0.00** | vs `$2` budget |
+| dev | API container app | $1.10 | 0 billed vCPU-seconds, GiB-seconds and requests after free grants; 2 metric alerts at 0.55 |
+| dev | **Total** | **$1.10** | vs `$2` budget |
 | test | Log Analytics | $0.00 | 0 GB billed after free grant |
 | test | Container Apps environment | $0.00 | Consumption environment, no separate meter used |
-| test | API container app | $0.00 | 0 billed vCPU-seconds, 0 billed GiB-seconds, 0 billed requests after free grants |
-| test | **Total** | **$0.00** | vs `$2` budget |
+| test | API container app | $1.10 | 0 billed vCPU-seconds, GiB-seconds and requests after free grants; 2 metric alerts at 0.55 |
+| test | **Total** | **$1.10** | vs `$2` budget |
 | prd | Log Analytics | $0.00 | 0 GB billed after free grant |
 | prd | Container Apps environment | $0.00 | Consumption environment, no separate meter used |
-| prd | API container app | $0.00 | 0 billed vCPU-seconds, 0 billed GiB-seconds, 0 billed requests after free grants |
-| prd | **Total** | **$0.00** | vs `$2` budget |
+| prd | API container app | $1.10 | 0 billed vCPU-seconds, GiB-seconds and requests after free grants; 2 metric alerts at 0.55 |
+| prd | **Total** | **$1.10** | vs `$2` budget |
 
 ## Main cost drivers
 - The largest future cost driver is keeping a warm replica in prd; always-on replicas would add idle vCPU-second and GiB-second charges.

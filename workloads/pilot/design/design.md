@@ -20,9 +20,9 @@ reduced to one API, with no VNet, private endpoints or Front Door.
 | log | Log Analytics (PerGB2018, 0.05 GB a day cap) | 0 | 0 | 0 |
 | kv | Key Vault standard, RBAC | 0.1 | 0.1 | 0.1 |
 | cae | Container Apps environment (Consumption) | 0 | 0 | 0 |
-| api | Container App, 0.25 vCPU, 0 to 3 replicas | 0 | 0 | 0 |
+| api | Container App, 0.25 vCPU, 0 to 3 replicas (+1 metric alert, 0.55) | 0.55 | 0.55 | 0.55 |
 | db | PostgreSQL Flexible Server B1ms, 32 GB, dev only, stopped nights and weekends (db-schedule) | 9.5 | | |
-| **Total** | | **9.6** | **0.1** | **0.1** |
+| **Total** | | **10.15** | **0.65** | **0.65** |
 | **Budget** | | 20 | 3 | 3 |
 
 ## Well-Architected decisions

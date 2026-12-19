@@ -87,7 +87,7 @@ components:
     diagnostics: true              # console and system logs through cae
     alerts: ["HTTP 5xx above the threshold in 5 minutes, as the health model's api-5xx signal (root alert hm-pilot-<env> Unhealthy)"]
     depends_on: [cae, kv, db]
-    monthly_cost: {dev: 0, test: 0, prd: 0}
+    monthly_cost: {dev: 0.55, test: 0.55, prd: 0.55}
     pricing:
       dev: {unit_price: 0.000024, unit: consumption, usage: 0}   # per vCPU-second; scales to zero, within the 180,000 free
       test: {unit_price: 0.000024, unit: consumption, usage: 0}
