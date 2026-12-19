@@ -36,6 +36,9 @@ param agentHosting = true
 // GitHub App opsagent-bot (settings page: App ID; installation: the number in its URL).
 param githubAppId = '6203168'
 param githubAppInstallationId = '192593715'
+// Monthly model-spend cap for the Azure jobs: 8 CAD while December is over budget (aramis,
+// 2026-12-19); back to 15 in January.
+param monthlyModelCost = '8'
 
 param tags = {
   owner: readEnvironmentVariable('OPSAGENT_OWNER', 'TBD') // OPEN: POC team
