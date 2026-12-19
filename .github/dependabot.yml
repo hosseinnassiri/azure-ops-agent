@@ -14,9 +14,14 @@ updates:
     schedule:
       interval: monthly
     open-pull-requests-limit: 2
+    # Only move uv.lock inside the ranges in pyproject.toml. The default strategy widens caps
+    # such as `mcp>=1.20,<2` (mcp 2.x has a new client API), which broke PR 117. A major
+    # version that needs code changes is a deliberate PR: raise the cap by hand.
+    versioning-strategy: lockfile-only
     groups:
       python:
         patterns: ["*"]
+        update-types: [minor, patch]
   - package-ecosystem: docker
     directory: /local/sandbox
     schedule:
