@@ -1,0 +1,26 @@
+# Monthly, grouped version updates: one PR per ecosystem. Bicep CLI, OPA and the MCP servers
+# are pinned by hand in several files; bump those with .claude/skills/bump-tool-versions.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]
+  - package-ecosystem: uv
+    directory: /
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 2
+    groups:
+      python:
+        patterns: ["*"]
+  - package-ecosystem: docker
+    directory: /local/sandbox
+    schedule:
+      interval: monthly
+    groups:
+      images:
+        patterns: ["*"]

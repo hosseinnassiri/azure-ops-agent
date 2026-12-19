@@ -1,0 +1,26 @@
+{
+  "mcpServers": {
+    "microsoft-learn": {
+      "type": "http",
+      "url": "https://learn.microsoft.com/api/mcp"
+    },
+    "azure": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["-y", "@azure/mcp@4.0.0-beta.14", "server", "start", "--read-only"],
+      "env": {
+        "AZURE_MCP_COLLECT_TELEMETRY": "false"
+      }
+    },
+    "bicep": {
+      "type": "stdio",
+      "command": "bash",
+      "args": ["scripts/mcp/bicep.sh"]
+    },
+    "neo4j": {
+      "type": "stdio",
+      "command": "bash",
+      "args": ["scripts/mcp/neo4j.sh"]
+    }
+  }
+}
