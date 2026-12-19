@@ -348,7 +348,8 @@ module graphSyncJob 'br/public:avm/res/app/job:0.7.2' = if (agentHosting) {
   }
 }
 
-// Neo4j CE: one replica that never scales to zero, reachable only inside the environment
+// Neo4j CE: at most one replica, scaled to zero when no Bolt connection is open (decided
+// 2026-12-19: an always-on replica cost ~0.9 CAD a day idle), reachable only inside the environment
 // (internal TCP ingress, bolt://ca-neo4j:7687). Its store is on Azure Files, which Neo4j
 // advises against, so the graph is treated as rebuildable (`opsagent graph sync --full`).
 module neo4j 'br/public:avm/res/app/container-app:0.23.1' = if (agentHosting) {
@@ -364,7 +365,12 @@ module neo4j 'br/public:avm/res/app/container-app:0.23.1' = if (agentHosting) {
     ingressTargetPort: 7687
     exposedPort: 7687
     ingressAllowInsecure: false
-    scaleSettings: { minReplicas: 1, maxReplicas: 1 }
+    // A TCP rule wakes it on the first Bolt connection (cold start about a minute).
+    scaleSettings: {
+      minReplicas: 0
+      maxReplicas: 1
+      rules: [{ name: 'bolt-connections', tcp: { metadata: { concurrentConnections: '10' } } }]
+    }
     secrets: agentHosting
       ? [
           {
