@@ -448,3 +448,110 @@ Status 2026-12-19 (rollout done 2026-12-16, PRs 95 to 106):
   Foundry spend before the move
 - Not done: an M5 live e2e scenario against the Azure jobs, and the slice 1 `opsagent change
   --no-pr` trial inside the image on the PC (fix runs in Azure cover the same path)
+
+## M9 On-demand AKS cluster (January 2027)
+Planned 2026-12-19, to start once the January credit resets. aramis wants a small AKS cluster
+to try things on. An always-on cluster does not fit the 50 a month credit (one node, its load
+balancer and public IP come to about 100 CAD a month at 730 hours), so this is an on-demand
+cluster: it runs only while someone uses it and is stopped the rest of the time. The agent
+designs and builds it like any other workload (`opsagent design`, then `opsagent build`), so
+the milestone also proves that the design flow handles a container platform and not only
+PaaS services. Dev only; no test or prd environment.
+
+Facts this plan rests on (checked 2026-12-19; prices are Linux pay-as-you-go retail prices
+in CAD for Canada Central, from the Azure retail prices API, before tax):
+- The AKS control plane is free on the Free tier (no uptime SLA, fine for a lab cluster)
+- [AKS does not support B-series VMs for system node pools](https://learn.microsoft.com/azure/aks/use-system-pools)
+  and asks for at least 2 vCPU and 4 GB. A one-node cluster therefore needs a D-class node,
+  not a B2s (0.0664 an hour, user pools only). Cheapest eligible sizes: Standard_D2pls_v6
+  (2 vCPU, 4 GB, Arm64) at 0.0988 an hour, Standard_D2als_v6 (2 vCPU, 4 GB, x64) at 0.1283
+- With `outboundType: loadBalancer` (the default) AKS adds a Standard Load Balancer with an
+  outbound rule (0.0358 an hour, about 26 a month while rules exist) and a Standard public IP
+  (0.0072 an hour, about 5.3 a month, billed as long as it exists). A NAT gateway would cost
+  more, so the load balancer stays
+- `az aks stop` stops the control plane and the nodes and keeps the cluster state;
+  Microsoft says a stopped cluster accrues no cluster charges. What the docs do not say is
+  whether the load balancer rules, the public IP and any OS disk in the node resource group
+  keep billing while it is stopped. That decides the stopped cost (see below), so slice 1
+  measures it before anything else
+- AKS puts its nodes, load balancer and IP in a second resource group (the node resource
+  group, `MC_...` by default) that the AKS resource provider creates and owns. Today's
+  budgets, tag audit and drift scan only look at `rg-<workload>-<env>`
+- The vending cost guard denies `microsoft.containerservice/managedclusters` and virtual
+  machine scale sets in every landing zone (`denied_types_baseline` in
+  `policies/data/config.yaml`), and the sandbox denies them too. The landing zone envelope is
+  already at 39 of 40 (M6 multi-tier run)
+
+Cost estimate for one node (to confirm in slice 1 against Cost Management):
+- Running: node 0.10 (Arm64) or 0.13 (x64), plus load balancer 0.036 and IP 0.007, so about
+  0.14 to 0.17 an hour. 20 hours a month is about 3 to 3.5; 40 hours about 6 to 7
+- Stopped: at least the public IP (about 5.3 a month). If the OS disk is kept, a 30 GB
+  managed disk adds about 7.6 (P4). If the load balancer keeps its outbound rule while the
+  cluster is stopped, add about 26, which would break the plan; then the fallback is to
+  delete the cluster's stack when idle and redeploy it on demand (about 10 minutes, nothing
+  billed while deleted, everything is in Git)
+- Planning figure for the environment budget: 10 a month (stopped cost plus about 20 running
+  hours), if slice 1 confirms that the load balancer stops billing
+
+Decisions in this plan (change them in review):
+- **Workload `lab`, dev only**, vended like any other: `rg-lab-dev`, its deploy identity and
+  budget. The cluster is `aks-lab-dev` with the node resource group named
+  `rg-lab-dev-aks-nodes` (`nodeResourceGroup`) and locked to read-only
+  (`nodeResourceGroupProfile.restrictionLevel: ReadOnly`), so only AKS changes it
+- **Free tier, one system node pool, one node, no autoscaler.** Default size
+  Standard_D2pls_v6 (Arm64, cheapest) unless the workloads to run need x64 images, then
+  Standard_D2als_v6. 30 GB managed OS disk (these sizes have no local disk for an ephemeral
+  OS disk). Azure CNI Overlay, so the landing zone needs no VNet range from the pool beyond
+  one /24
+- **Entra ID with Azure RBAC for Kubernetes, local accounts disabled**, workload identity
+  and the OIDC issuer on. The API server stays public, restricted to authorized IP ranges
+  (aramis's IP and the GitHub runners are the open question), because a private cluster
+  needs a private DNS zone and a way in (VPN or Bastion) that the credit cannot carry
+- **Auto-stop like the dev Postgres**: the cluster carries `autoStop=true` and the design
+  prices it with an `hours` value. `db-schedule` becomes a general dev schedule that also
+  runs `az aks stop` on tagged clusters at 01:00 UTC every night. Unlike the database it is
+  never started by the morning cron: a cluster starts only on request (`workflow_dispatch`
+  with `action: start` and a cluster name, or the agent through a new `start_environment`
+  request), and the nightly stop catches any cluster left running
+- **Deploys and scans tolerate a stopped cluster**: `deploy-rg-stack` starts a stopped
+  tagged cluster before the what-if (as it does for Postgres) and stops it again after the
+  deploy if it was stopped before; the drift scan treats a stopped cluster like a stopped
+  server (noted as skipped, issues stay open)
+- **Cost guard exception, not a baseline change**: `lab`'s landing zone request lifts the
+  `managedclusters` and scale set denies for `rg-lab-dev` only, through an entry in
+  `policies/data/exceptions.yaml` with a reason and aramis as approver. The baseline and the
+  sandbox keep denying them; the sandbox check for this workload is what-if only (the
+  existing "what-if only" rule for slow or costly resources)
+- **Budgets see the node resource group**: the `lab` dev budget filters on both
+  `rg-lab-dev` and `rg-lab-dev-aks-nodes`, and the cost rules (`opsagent.design` and the
+  cost review) add the node resource group's actual cost to the environment
+- **One alert**, node not ready while the cluster is running (0.55 a month like other
+  metric alerts), plus Container Insights off (Log Analytics ingestion from a cluster is the
+  usual hidden cost); diagnostics send the API server audit log only, under the 0.1 GB daily
+  cap
+
+Slices:
+- [ ] 1. Measure before building (about 2 CAD): deploy one throwaway Free tier cluster with
+  one Standard_D2pls_v6 node from the PC (owner-run, not by the agent), stop it, and read the
+  node resource group and Cost Management after 24 hours stopped. Record what bills while
+  stopped (load balancer rules, IP, OS disk) and the start and stop times, then delete it.
+  If the load balancer keeps billing, switch the idle mode to "delete the stack" before slice
+  2 (see `docs/open-decisions.md`)
+- [ ] 2. Make room and allow it: free budget in the envelope (see open decisions), the
+  `exceptions.yaml` entry for `rg-lab-dev`, `opsagent.design` and the `design-workload`
+  skill learn the AKS rules above (no B-series system pool, Free tier, `auto_stop`, node
+  resource group cost), and the AVM module `avm/res/container-service/managed-cluster`
+  pinned to an exact version in the design catalog
+- [ ] 3. Schedule and pipeline: dev schedule stops tagged clusters nightly and starts one on
+  request; `deploy-rg-stack` start-and-restore; drift scan skip for a stopped cluster;
+  budget filter on the node resource group in vending
+- [ ] 4. Agent run: `opsagent design "a small AKS cluster for experiments, dev only, run on
+  demand"` gives a design PR that passes `opsagent.design`; after merge, `opsagent build lab`
+  vends the landing zone and deploys the cluster to dev with no manual Bicep edits. Add the
+  request to `agent-config/evals/designs.yaml`
+- [ ] 5. After two weeks of use, compare the actual cost (both resource groups) with the
+  design's estimate and adjust the `hours` value or the budget
+
+Done when: the agent designs and deploys `aks-lab-dev` from one request, the cluster stops
+every night on its own and starts only on request, and its stopped cost is confirmed at or
+under the design's estimate.
