@@ -613,7 +613,7 @@ How the article maps to this repo:
 | Sandbox with credential proxy | LocalSandbox in the job container; tokens minted per run by `opsagent-github-token` | have |
 
 Decisions in this plan (change them in review):
-- **Durable state in Azure Cosmos DB for NoSQL, serverless**, in rg-opsagent, Entra-only
+- **Durable state in Azure Cosmos DB for NoSQL, serverless** (decided by aramis 2026-12-19), in rg-opsagent, Entra-only
   (local auth off), `id-opsagent` as Data Contributor. LangChain's `langchain-azure-cosmosdb`
   package has a LangGraph checkpointer (`CosmosDBSaverSync`) and store (`CosmosDBStore`) with
   managed identity
