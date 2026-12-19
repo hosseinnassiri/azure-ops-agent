@@ -299,6 +299,9 @@ The web chat (Agent Chat UI) talks to the same API, using the LangGraph streamin
 | M5 Promotion, feedback loop and review | 10 to 12 | Feedback loop live: scan, alert triage, fix runs; all 3 live e2e scenarios pass (2026-12-10). Rollback, prd approval in chat, issue commands, reflection open |
 | M6 Architecture to deployment | after M5 | Design and build built: `opsagent design` ran live on the PC (dry run), `opsagent build` and the conformance check not run live yet; evals and live end to end open |
 | M7 Health models | after M6 | Planned 2026-12-12 |
+| M8 Agent in Azure | after M7 | Done 2026-12-19: jobs and Neo4j run in Azure with the PC off |
+| M9 On-demand AKS cluster | January 2027 | Planned 2026-12-19 |
+| M10 Persistent agent | after M9 | Planned 2026-12-19 |
 
 The plan is 12 weeks for 2 to 3 engineers. The first gate (week 6) proves the agent understands the subscription before it gets any write path. The second gate (week 10) proves it can ship a change to dev and vend a landing zone. The review (week 12) checks promotion to prd and the feedback loop against the success criteria. Week numbers are estimates.
 
@@ -325,7 +328,18 @@ jobs in rg-opsagent (one per cron in `agent-config/jobs.yaml`, plus a Service Bu
 from one image on GHCR whose own container is the sandbox, as the managed identity
 `id-opsagent` and a GitHub App. Neo4j CE moves with them, as one Container App with its store on Azure Files, treated as rebuildable.
 Postgres and Langfuse stay local for now, because jobs are one-shot and both cost more than the
-credit leaves room for. Plan, costs and slices: [backlog.md](backlog.md#m8-agent-in-azure-next).
+credit leaves room for. Plan, costs and slices: [backlog.md](backlog.md#m8-agent-in-azure-done).
+
+### M10 Persistent agent
+
+Planned 2026-12-19. The agent becomes persistent in LangChain's four senses: it works toward
+goals that outlast a run (`agent-config/goals.yaml`, measured by code), stays on and resumes
+long-lived threads when anything wakes it (Azure events, GitHub comments, chat, its own
+scheduled follow-ups), learns from past runs (Episodes, Lessons, delayed outcomes, a weekly
+learning PR), and works across people and surfaces (GitHub first, then web chat, with roles in
+OPA). It also closes the open M5 items for issue commands, prd approval outside the CLI and
+reflection. Design: [architecture.md](architecture.md#persistent-agent-m10-planned); slices:
+[backlog.md](backlog.md#m10-persistent-agent-planned).
 
 ### M6 Architecture to deployment
 
