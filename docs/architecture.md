@@ -228,7 +228,7 @@ configuration, not code, because the LLM, tracing, graph and sandbox sit behind 
 then, schedules and alert handling run only while your machine is on: alerts wait in the Service
 Bus queue.
 
-**Neo4j on Container Apps (for the move to Azure).** It works for this scale, with limits. Run one replica that never scales to zero, and keep its data on an Azure Files volume, because Container Apps has no managed-disk mounts. Neo4j advises against network file systems for its store, so treat the graph as rebuildable: estate nodes come back from Azure and Git with a full sync, and a nightly neo4j-admin dump to Blob Storage protects Episodes and Lessons. If the graph becomes critical, move it to a VM or AKS with a managed disk. An always-on replica costs more than the 50 credit leaves room for, which is one more reason to start locally.
+**Neo4j on Container Apps (for the move to Azure).** It works for this scale, with limits. Run at most one replica, scaled to zero by a TCP rule when no Bolt connection is open (2026-12-19: an always-on replica cost about 0.9 CAD a day idle; the first connection after idle waits about a minute), and keep its data on an Azure Files volume, because Container Apps has no managed-disk mounts. Neo4j advises against network file systems for its store, so treat the graph as rebuildable: estate nodes come back from Azure and Git with a full sync, and a nightly neo4j-admin dump to Blob Storage protects Episodes and Lessons. If the graph becomes critical, move it to a VM or AKS with a managed disk. An always-on replica costs more than the 50 credit leaves room for, which is one more reason to start locally.
 
 ## Agent topology
 
