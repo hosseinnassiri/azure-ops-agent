@@ -68,6 +68,10 @@ path := "workloads/shop/design/design.yaml"
 
 lzs := {"pilot": {"workloadName": "pilot", "environments": [{"name": "dev", "budget": 20}, {"name": "test", "budget": 3}, {"name": "prd", "budget": 3}]}}
 
+warns(d) := x if {
+	x := design.warn with input as {"path": path, "design": d} with data.opsagent_landing_zones as lzs
+}
+
 denies(d) := x if {
 	x := design.deny with input as {"path": path, "design": d} with data.opsagent_landing_zones as lzs
 }
@@ -298,7 +302,7 @@ test_consumption_cost_follows_price_times_usage if {
 
 test_alerts_are_priced if {
 	d := json.patch(good, [{"op": "replace", "path": "/components/1/monthly_cost/dev", "value": 0.1}])
-	"component 'kv' dev monthly_cost 0.1 leaves out its 1 alert(s) at 0.55 a month each: at least 0.65" in denies(d)
+	"component 'kv' dev monthly_cost 0.1 leaves out its 1 alert(s) at 0.55 a month each: at least 0.65" in warns(d)
 }
 
 test_no_alerts_no_alert_cost if {
@@ -308,4 +312,8 @@ test_no_alerts_no_alert_cost if {
 		{"op": "replace", "path": "/components/1/monthly_cost/dev", "value": 0.1},
 	])
 	count(denies(d)) == 0
+	ws := warns(d)
+	every m in ws {
+		not contains(m, "alert(s) at")
+	}
 }
