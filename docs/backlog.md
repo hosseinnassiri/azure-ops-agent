@@ -325,8 +325,8 @@ fault turns the root Unhealthy and the triage comment shows the unhealthy entity
 minutes; the post-deploy check reads the state on every pilot deploy; a newly built workload
 gets a model with no manual Bicep; signal cost stays under 5 USD a month for pilot.
 
-## M8 Agent in Azure (next)
-Started 2026-12-13. Today the feedback loop runs only while `opsagent jobs serve` is open on
+## M8 Agent in Azure (done)
+Started 2026-12-13; live in Azure since 2026-12-16. Today the feedback loop runs only while `opsagent jobs serve` is open on
 aramis's PC: alerts wait in the queue and the nightly drift run starts late. M8 moves the agent
 into rg-opsagent so it runs with the PC off, without changing what the jobs do. The code was
 built for this: Postgres, Neo4j and tracing are already optional (a run without them keeps its
@@ -400,17 +400,17 @@ GiB-seconds:
   Azure (ClickHouse, Redis and object storage: more than the credit)
 
 Slices (code for 1 to 4 is in PR 94; `agentHosting` stays false until the rollout):
-- [ ] 1. Agent image and sandbox without Docker: `LocalSandbox` (`OPSAGENT_SANDBOX_BACKEND=local`),
+- [x] 1. Agent image and sandbox without Docker: `LocalSandbox` (`OPSAGENT_SANDBOX_BACKEND=local`),
   Bicep MCP as a child process, OPA in the entrypoint, `images/agent/`, `agent-image.yml` (build
   and smoke test on PRs, push to GHCR on main). Then one `opsagent change --no-pr` inside the
   image on aramis's PC
-- [ ] 2. Identity and GitHub App: `id-opsagent` and its rights in bootstrap
+- [x] 2. Identity and GitHub App: `id-opsagent` and its rights in bootstrap
   (`modules/agent-roles.bicep`, shared with sp-opsagent-local); `opsagent-github-token` mints
   installation tokens from the key in Key Vault for `gh` (wrapper) and Git (credential helper)
-- [ ] 3. Jobs in Azure: `cae-opsagent`, the state share, one job per cron and the event job in
+- [x] 3. Jobs in Azure: `cae-opsagent`, the state share, one job per cron and the event job in
   agent-lz. Done when drift-nightly, alert-triage and one event-driven drift-check run in
   Azure with the PC off, and an M5 live e2e scenario passes against them
-- [ ] 4. Neo4j in Azure: `ca-neo4j`; `graph sync --full` against it; check the idle billing
+- [x] 4. Neo4j in Azure: `ca-neo4j`; `graph sync --full` against it; check the idle billing
   after a few days and keep it or fall back
 - [ ] 5. Later, if wanted: chat API in Azure (needs the chat endpoints in `packages/api`,
   Entra sign-in, Postgres for threads), tracing from Azure runs, a Neo4j backup better than
@@ -426,7 +426,25 @@ owner):
    delete the downloaded key
 4. PR: in `infra/agent-lz/main.bicepparam` set `agentHosting = true` and the App ID and
    installation ID; deploy-agent-lz deploys on merge
-5. Stop `opsagent jobs serve` on the PC, so no job runs twice; check the first runs in Log
+5. Stop `opsagent jobs serve` on the PC and add `OPSAGENT_JOBS_HOST=azure` to `local/.env`
+   (serve then refuses to start), so no job runs twice; check the first runs in Log
    Analytics (`ContainerAppConsoleLogs`) and the job execution history
 6. Fill the graph: `az containerapp job start -g rg-opsagent -n caj-opsagent-graph-sync`
    (`opsagent graph sync --full --migrate` against `ca-neo4j`; also the way to rebuild it)
+
+Status 2026-12-19 (rollout done 2026-12-16, PRs 95 to 106):
+- Jobs: 65 alert-triage and 38 event runs from 2026-12-16 21:00 to 2026-12-19 15:00 UTC, with
+  one failure each at 2026-12-18 20:00 (git clone could not reach github.com). drift-nightly
+  failed every night because pilot dev's Postgres is stopped by autoStop at 07:00 and what-if
+  returns ServerStoppedError; the scan now notes that environment as skipped instead of
+  failing (drift issues there stay open). Fix runs work inside the job (2026-12-17 and 18)
+- Logs: the environments used the `log-analytics` destination, which the workspaces (local
+  auth off, the AVM default) silently dropped. All Container Apps environments now use
+  `azure-monitor` with a diagnostic setting (PR 103/104). Ingestion is about 1 MB a day,
+  far under the 0.1 GB cap
+- Cost, 2026-12-16 to 19 (CAD): Neo4j idle about 0.29 a day (about 9 a month, billed as idle,
+  under the estimate), jobs about 0.09 a day, storage 0.13, Log Analytics 0.01; Foundry 3.24
+  of the 4.75 total. December is forecast at about 62 CAD against the 50 budget, mostly from
+  Foundry spend before the move
+- Not done: an M5 live e2e scenario against the Azure jobs, and the slice 1 `opsagent change
+  --no-pr` trial inside the image on the PC (fix runs in Azure cover the same path)

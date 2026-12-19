@@ -35,6 +35,7 @@ from opsagent_cli.agent import (
     AutoReject,
     change_failed,
     fail,
+    load_local_env,
     load_settings,
     new_run_id,
     run_change,
@@ -400,6 +401,14 @@ def serve(
     from opsagent_agent.jobs import CATALOG, CronError, Scheduler, load_jobs  # noqa: PLC0415
 
     root = Path(os.getcwd())
+    load_local_env(root)
+    if not drain and os.environ.get("OPSAGENT_JOBS_HOST", "local") == "azure":
+        fail(
+            RuntimeError(
+                "the jobs run in Azure (OPSAGENT_JOBS_HOST=azure), so serving them here would "
+                "run each one twice; use `opsagent jobs run <name>` for a one-off run"
+            )
+        )
     try:
         jobs = load_jobs(root / CATALOG)
     except (OSError, CronError) as exc:

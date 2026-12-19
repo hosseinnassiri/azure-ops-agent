@@ -111,6 +111,11 @@ Evaluate = Callable[[Mapping[str, Any]], list[dict[str, Any]]]
 Execute = Callable[[str, int], Any]
 
 
+# What-if error code when a stopped server (e.g. a Postgres flexible server stopped by the
+# autoStop schedule) blocks it.
+STOPPED_SERVER = "ServerStoppedError"
+
+
 @dataclass
 class ScanReport:
     scan_id: str
@@ -164,7 +169,14 @@ def run_scan(
                 )
         except Exception as exc:
             drift_ok = False
-            report.errors.append(f"{t.workload}-{t.environment} what-if: {exc}")
+            if STOPPED_SERVER in str(exc):
+                # A database stopped on purpose (autoStop) can't be what-iffed: skip drift for
+                # that environment (its drift issues stay open) instead of failing the scan.
+                report.notes.append(
+                    f"{t.workload}-{t.environment}: a server is stopped, drift not checked"
+                )
+            else:
+                report.errors.append(f"{t.workload}-{t.environment} what-if: {exc}")
         scan_input = {
             "workload": t.workload,
             "environment": t.environment,

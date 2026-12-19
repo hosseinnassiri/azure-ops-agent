@@ -129,6 +129,21 @@ def test_jobs_serve_rejects_unknown_jobs(monkeypatch: pytest.MonkeyPatch, tmp_pa
     assert "unknown jobs" in result.output
 
 
+def test_jobs_serve_refuses_when_jobs_run_in_azure(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    (tmp_path / "agent-config").mkdir()
+    (tmp_path / "agent-config" / "jobs.yaml").write_text(
+        "jobs:\n  - name: alert-triage\n    cron: '* * * * *'\n"
+    )
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("OPSAGENT_JOBS_HOST", "azure")
+    monkeypatch.setattr(feedback, "_launch", _no_launch)
+    result = runner.invoke(main.app, ["jobs", "serve", "--once"])
+    assert result.exit_code != 0
+    assert "run in Azure" in result.output
+
+
 def _no_launch(_job: Job, _log: Path, _args: Sequence[str]) -> Any:
     raise AssertionError("not started in this test")
 
