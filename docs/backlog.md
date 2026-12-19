@@ -555,3 +555,194 @@ Slices:
 Done when: the agent designs and deploys `aks-lab-dev` from one request, the cluster stops
 every night on its own and starts only on request, and its stopped cost is confirmed at or
 under the design's estimate.
+
+## M10 Persistent agent (planned)
+Planned 2026-12-19, from LangChain's
+[Building persistent agents](https://www.langchain.com/blog/building-persistent-agents).
+aramis wants the agent to be persistent in the article's four senses: it works toward goals
+that outlast any single run; it is always on, wakes when something happens and picks up where
+it left off; it gets better over time by learning from past runs; and it is multiplayer and
+multi-surface, working inside the systems people already use.
+
+The article's own answer is LangSmith Agent Server and Managed Agents. Those are paid
+products, and the project already chose self-hosting with no LangSmith licence
+(`architecture.md`). So M10 builds the same pieces from what rg-opsagent already runs
+(Container Apps jobs, the `agent-triggers` Service Bus queue, Key Vault, Neo4j, the GitHub
+App) plus one cheap store, keeping the article's main rule: the agent loop (the "brain") is
+separate from the sandbox (the "hands"), and all state lives outside the process and outside
+any one surface.
+
+Facts this plan rests on (checked 2026-12-19 in the code):
+- Always-on is half done. Crons and Azure events already wake the agent in Azure (M5, M8:
+  `agent-config/jobs.yaml`, `caj-opsagent-events` drains `agent-triggers`). The agent cannot
+  wake itself, and nothing from GitHub or chat wakes it
+- Runs in Azure do not survive. `opsagent_agent.runtime` uses `PostgresSaver` and
+  `PostgresStore` only when `OPSAGENT_POSTGRES_URI` is set; Postgres stayed on the PC in M8,
+  so every Azure job keeps its checkpoints in memory and loses them when it ends. A paused
+  run (for example a prd approval) cannot be resumed later
+- Learning is designed but not built. Neo4j has `Episode` and `Lesson` nodes with vector
+  indexes and the `similar_episodes` tool reads them, but no code writes them (backlog M5:
+  "Reflection: Episodes and Lessons, weekly skill proposals" is open). Traces go to Langfuse
+  only on the PC; Azure runs leave only Log Analytics console logs
+- There are no goals: jobs react to findings and alerts, but nothing states a target or
+  measures progress toward it
+- Surfaces are the CLI and GitHub issues the agent writes. `packages/api` has only probes, the
+  GitHub App has no webhook, and the `/fix`, `/explain`, `/close` issue commands (FR-20) and
+  prd approval in chat (FR-14) are open
+- Governance is already strong and stays the base: OPA authz middleware on every tool, token
+  and monthly cost caps (`TokenBudgetMiddleware`, ledger), the sandbox, PRs for every change,
+  GitHub environments for prd
+
+How the article maps to this repo:
+
+| Article | Here | Status |
+| --- | --- | --- |
+| Harness (Deep Agents: summarization, offload, skills, middleware, subagents) | `opsagent_agent` on deepagents | have |
+| Threads, runs, durable checkpoints | LangGraph checkpointer and store in a cloud store (slice 1) | Postgres on the PC only |
+| Cron schedules | `jobs.yaml` to Container Apps scheduled jobs | have |
+| Event triggers (webhooks, channels) | Event Grid and alerts to `agent-triggers` (have); GitHub webhooks (slice 3) | partly |
+| Agent schedules its own follow-ups; heartbeat | `schedule_wakeup` tool on Service Bus scheduled messages; hourly heartbeat (slice 2) | new |
+| Queues, double-texting | one run per thread, a lease, enqueue by default, `/stop` interrupts (slices 1, 3) | new |
+| Goals with metrics, self-correction, reward-hacking defences | `agent-config/goals.yaml`, metrics in code, goal threads, OPA rules (slice 4) | new |
+| Memory from seed, feedback, delayed outcomes, discoveries | Episodes and Lessons in Neo4j, outcomes from GitHub, store namespaces (slice 5) | designed |
+| Dreaming | nightly consolidation job and a weekly learning PR (slice 5) | new |
+| Traces and online evals | compact run records and transcripts in Blob Storage, scored by code (slices 1, 5) | PC only |
+| Multi-surface, state outside the surface | thread registry keyed by surface (issue, PR, chat, CLI) (slices 3, 6) | new |
+| Multiplayer: who acts for whom | GitHub login to role in OPA data, actor in every authz call (slice 3) | new |
+| Kill switch, audit | `opsagent pause` checked before every model and tool call; run records (slice 1) | new |
+| Sandbox with credential proxy | LocalSandbox in the job container; tokens minted per run by `opsagent-github-token` | have |
+
+Decisions in this plan (change them in review):
+- **Durable state in Azure Cosmos DB for NoSQL, serverless**, in rg-opsagent, Entra-only
+  (local auth off), `id-opsagent` as Data Contributor. LangChain's `langchain-azure-cosmosdb`
+  package has a LangGraph checkpointer (`CosmosDBSaverSync`) and store (`CosmosDBStore`) with
+  managed identity
+  ([Microsoft post, 2026-05-01](https://devblogs.microsoft.com/cosmosdb/langchain-azure-cosmos-db-agents-rag/)).
+  Serverless bills per request and GB with no fixed monthly cost, so idle costs almost
+  nothing, unlike Postgres Flexible Server (about 17 a month always on for B1ms, the pilot's
+  figure). One setting chooses the backend (`OPSAGENT_STATE_BACKEND=memory|postgres|cosmos`);
+  the PC keeps Postgres. Containers: `checkpoints`, `store`, `threads` (registry and leases),
+  `runs` (run records), `control` (pause flag), `goals` (measurements)
+- **Neo4j keeps knowledge, Cosmos keeps runtime state.** Episodes and Lessons go to Neo4j as
+  designed (vector search, links to resources and workloads); run records, leases and
+  measurements go to Cosmos because Neo4j scales to zero and takes about a minute to wake
+- **One wake envelope on the existing queue.** Every wake (Azure change, alert, GitHub event,
+  chat message, self-scheduled wakeup, heartbeat) becomes one message on `agent-triggers`:
+  `{kind, thread_key, actor, payload}`. The event job routes it to a job or resumes the
+  thread. Thread keys are stable names: `goal:<id>`, `issue:<n>`, `pr:<n>`, `chat:<uuid>`,
+  `job:<name>:<date>`
+- **The agent schedules its own follow-ups** with a `schedule_wakeup(thread_key, when,
+  reason)` tool that sends a Service Bus scheduled message (no new service). OPA
+  (`opsagent.authz`) limits it: at most 7 days ahead, at most 3 pending wakeups per thread
+  and 20 in all. Confirm in slice 2 that the Basic tier allows scheduled messages; if it does
+  not, the heartbeat reads due wakeups from Cosmos instead
+- **Heartbeat without model spend when idle.** An hourly job checks in code whether anything
+  needs attention (due wakeups, stalled goals, paused runs past their deadline, failed
+  webhook deliveries) and starts a model run only when something does
+- **GitHub is the main surface.** The GitHub App gets a webhook (issue comments, PR reviews
+  and comments, PR closed or merged, workflow runs) to a small receiver Container App
+  (`ca-opsagent-hooks`, scale to zero, checks the HMAC signature, writes the envelope to the
+  queue, no model calls). GitHub gives up on a delivery after 10 seconds, so the receiver
+  image stays small, and the heartbeat redelivers failed deliveries through the App API.
+  Commands in issue and PR comments: `/fix`, `/explain`, `/close` (FR-20), `/approve` and
+  `/reject` for a paused prd step (FR-14), `/stop`, `/pause`, `/resume`, and free text that
+  mentions the bot. A comment that arrives during a run is queued for that thread (the
+  article's "enqueue"); `/stop` interrupts
+- **People and roles are policy data, edited by humans only**: `policies/data/people.yaml`
+  maps a GitHub login (and later an Entra object ID) to roles: `owner`, `approver` per
+  environment, `requester`, `viewer`. Every authz call gets the `actor`; a request runs only
+  the tools that actor may start, prd approval needs an `approver` for prd, and background
+  runs act as the agent. In Azure every run still uses `id-opsagent` (no on-behalf-of
+  tokens); the actor limits what it may do, it does not widen it. CODEOWNERS covers the file
+- **Goals live in Git and are measured by code**: `agent-config/goals.yaml` (owner, metric,
+  target, review cadence, what the agent may do toward it). `opsagent goals measure` computes
+  each metric from the source systems (Resource Graph, Cost Management, GitHub), never from
+  anything the agent wrote, and stores a measurement. Starting goals, all from the existing
+  ops priorities: no drift finding open longer than 24 hours in dev and test; no
+  non-compliant policy state on workload resource groups; every environment under its budget
+  and the subscription forecast under 50; every fired alert triaged within 30 minutes; AVM
+  modules at most one minor version behind
+- **A goal is a long-lived thread.** The goal review (daily, after drift-nightly) resumes
+  `goal:<id>`, sees the new measurement and its own earlier plan, and decides: do nothing,
+  open or link issues, start fix runs within today's limits, schedule a wakeup, or escalate.
+  After three reviews without progress it labels the goal's tracking issue `needs-human`
+  instead of trying harder (self-correction with a stop). One pinned issue, "Goal status",
+  is rewritten each day as the dashboard
+- **Reward-hacking defences, outside the prompt**: new OPA package `opsagent.goals`. The agent
+  may not close finding issues by hand (they close when a later scan no longer finds the
+  problem; "not planned" counts only when a human closes it), and a PR that touches
+  `goals.yaml`, `people.yaml`, `exceptions.yaml`, budgets, alert thresholds or
+  `policies/data/config.yaml` limits never auto-merges and is labelled `changes-the-target`
+- **Learning stays reviewable**: every run ends with a run record (trigger, thread, actor,
+  outcome, tokens, cost, PRs and issues) and a reflection by the cheap model that writes one
+  `Episode` and up to three `Lesson`s to Neo4j. Delayed outcomes arrive from webhooks and are
+  linked to the run: PR merged unchanged, merged after edits, closed unmerged, review
+  comments, deploy result, finding reopened within 7 days, 👍 or 👎 on a bot comment. At the
+  start of a run, middleware adds the top lessons for that workload and task. Lessons are
+  memory, not rules: anything that should change behaviour for good (skills, prompts,
+  runtime `AGENTS.md`, guardrails) arrives as a weekly PR that a human reviews
+- **Memory scopes**: organisation = `agent-config/` in Git (PR-reviewed); workload = Lessons
+  tagged with the workload in Neo4j; person = preferences in the store under
+  `("user", <login>)`, written only when that person asks the agent to remember something
+- **Dreaming, nightly**: a job reads the day's run records, outcomes and transcripts, merges
+  duplicate lessons, retires lessons that later outcomes contradicted, and keeps a running
+  list of proposals. Once a week it opens one `agent-learning` PR with skill and prompt
+  changes and a new harness scenario (`agent-config/evals/harness/`) for each failure it saw,
+  so a fixed failure stays fixed
+- **Transcripts to Blob Storage, not Langfuse in Azure.** Langfuse needs Postgres and
+  ClickHouse, which the credit cannot carry. Each Azure run writes a compact JSON transcript
+  (messages, tool calls, results, truncated) to a container on the existing state storage
+  account with a 30-day lifecycle rule; dreaming and `opsagent runs show <id>` read it. The PC
+  keeps Langfuse
+- **Kill switch**: `opsagent pause` (or `/pause` from an owner) sets the control flag; the
+  event job, the heartbeat and middleware before every model and tool call check it, and
+  running work stops at its next step. `opsagent resume` clears it
+- **Background model spend has its own cap** inside the monthly one: heartbeat, goal reviews,
+  reflection and dreaming together at most 3 a month (ledger category `background`). When it
+  is reached they stop and the goal review falls back to measurements only
+- **Chat comes after GitHub.** The web chat (threads, runs, streaming in `packages/api`, behind
+  Container Apps built-in Entra sign-in) joins the same thread registry, so a conversation
+  started on an issue can continue in chat (`opsagent chat --issue 123` too) and replies are
+  mirrored to the issue as the record. Teams (Azure Bot Service) only if wanted later, since
+  it needs a Microsoft 365 tenant
+
+Cost estimate (to confirm against Cost Management after slice 3):
+- Cosmos DB serverless: under 1 a month at this volume (a few thousand small writes a day,
+  well under 1 GB)
+- Receiver Container App at zero replicas: inside the Consumption free grant; Service Bus and
+  Blob Storage additions: cents
+- Model spend: the background cap (3 a month) plus whatever people ask for, under the
+  existing monthly cap
+- No fixed monthly cost is added
+
+Slices (each a PR, each green on CI including the `agent` gate with new scenarios):
+- [ ] 1. Durable state: Cosmos account and containers in `infra/agent-lz`, the state backend
+  setting, checkpointer and store from `langchain-azure-cosmosdb`, thread registry with a
+  lease (one run per thread), run records, the pause flag and `opsagent pause`/`resume`,
+  transcripts to Blob. Done when an Azure run paused at a prd approval resumes from the CLI
+  the next day with the same thread
+- [ ] 2. Wakeups: the wake envelope and router in the event job, `schedule_wakeup` with its
+  OPA limits, the hourly heartbeat job in `jobs.yaml`. Done when a fix run schedules "check
+  the deploy in 30 minutes" and a new run on the same thread does it
+- [ ] 3. GitHub surface: webhook on `opsagent-bot` (aramis sets the URL and secret), the
+  receiver app, `people.yaml` and the actor in authz, issue and PR commands, `/approve` for
+  prd, outcomes recorded on run records, failed-delivery redelivery. Done when `/fix` on a
+  finding issue and `/approve` on a paused prd step work with the PC off, and the same
+  commands from a login without the role are refused
+- [ ] 4. Goals: `goals.yaml`, `opsagent goals measure`, the goal review job and goal threads,
+  `opsagent.goals`, the pinned "Goal status" issue. Done when a goal off target for a day
+  leads to an action or a `needs-human` label, and an attempt to close a finding issue by hand
+  is refused
+- [ ] 5. Learning: reflection at run end, lesson retrieval middleware, the nightly dreaming
+  job, the weekly `agent-learning` PR with harness scenarios, the background cap. Done when a
+  PR that aramis closed unmerged produces a lesson that the next similar run cites, and the
+  first weekly PR passes the agent gate
+- [ ] 6. Chat: thread, run and stream endpoints in `packages/api`, Container App with Entra
+  sign-in, cross-surface thread links, a minimal web page. Done when a thread started on an
+  issue continues in the browser and the reply appears on the issue
+- [ ] 7. Optional: Teams through Azure Bot Service, if wanted and a tenant is available
+
+Done when: with the PC off for a week, the agent keeps the five goals measured and acts on
+them, wakes for Azure changes, alerts, GitHub comments and its own follow-ups, resumes paused
+work across days, and its weekly learning PR proposes at least one change backed by outcomes
+from that week.
