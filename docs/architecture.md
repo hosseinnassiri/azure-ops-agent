@@ -16,7 +16,7 @@ The app is a deep agent named **Ops Agent**, built in Python with uv, LangChain 
 
 The architecture has five layers:
 
-1. **Entry points:** CLI, web chat, schedules and Azure Monitor alerts.
+1. **Entry points:** CLI, web chat, schedules and Azure Monitor alerts. M10 (planned) adds GitHub issue and PR comments and follow-ups the agent schedules for itself (see [Persistent agent](#persistent-agent-m10-planned)).
 2. **Harness:** one orchestrator deep agent with specialised subagents, skills, middleware and human-in-the-loop interrupts.
 3. **Tools:** MCP servers (Azure, Bicep, Microsoft Learn, GitHub) and an isolated code sandbox.
 4. **State and knowledge:** PostgreSQL for run state and episodic memory, Neo4j for the estate knowledge graph, and Git for skills and prompts.
@@ -87,11 +87,11 @@ The LangChain article frames an agent as **Model + Harness**: everything that is
 | Memory and search | Knowledge past training | `AGENTS.md`-style memory files, the Neo4j estate graph, Microsoft Learn MCP for current docs, and episodic memory of past runs |
 | Skills | Progressive disclosure | `SKILL.md` folders such as `new-workload-lz`, `aks-upgrade`, `drift-remediation` and `policy-fix`, loaded only when relevant |
 | Context management | Fights context rot | Summarisation middleware near the limit, large tool outputs (what-if JSON, Resource Graph results) written to files with only head and tail kept |
-| Long-horizon execution | Multi-hour work | Plan files and `write_todos`, LangGraph checkpoints in Postgres, and resume after interrupts or restarts |
+| Long-horizon execution | Multi-hour work | Plan files and `write_todos`, LangGraph checkpoints in Postgres, and resume after interrupts or restarts. Work that spans days (goals, paused approvals, follow-ups) runs as long-lived threads that each wake resumes (M10, planned) |
 | Subagents | Parallel, isolated context | Specialised subagents (Bicep author, verifier, drift analyst, triage and more) through the `task` tool |
 | Hooks and middleware | Deterministic control | Policy middleware that blocks writes outside the sandbox, approval interrupts, audit logging and cost limits |
 | Human-in-the-loop (added) | Control at critical points | LangGraph `interrupt` on risky tools, surfaced in the chat UI, then PR review and GitHub environment protection |
-| Self-improvement | Gets better with use | Trace review in LangSmith, evals, and proposals to update memory, skills and prompts, all landing as PRs a human reviews |
+| Self-improvement | Gets better with use | Reflection into Episodes and Lessons, delayed outcomes (PR merged, rejected, finding reopened), trace review, evals, a nightly consolidation job, and weekly proposals to update skills and prompts, all landing as PRs a human reviews |
 
 ## Architecture
 
@@ -273,6 +273,46 @@ Every change, whether from a person, a schedule or an alert, follows this path. 
 
 Operations work uses the same path. Drift, compliance, upgrade and cost findings become a proposed change, and that change enters at step 3. Incident triage stops after step 2 with a root-cause report, unless the fix needs an infrastructure change.
 
+## Persistent agent (M10, planned)
+
+*Planned 2026-12-19; the slices and decisions are in [backlog.md](backlog.md#m10-persistent-agent-planned) and [open-decisions.md](open-decisions.md). Nothing in this section is built yet.*
+
+LangChain describes a persistent agent as one that is goal-oriented, always on, improves over time, and is multiplayer and multi-surface ([source](https://www.langchain.com/blog/building-persistent-agents)). Its runtime for this is LangSmith Agent Server, which this project does not license. The same pieces are built from services rg-opsagent already runs, plus one serverless store, and keep the article's main rule: the agent loop is separate from the sandbox, and all state lives outside the process and outside any one surface.
+
+| Property | What it means here | Built from |
+| --- | --- | --- |
+| Goal-oriented | Targets in Git (`agent-config/goals.yaml`): drift age, policy compliance, cost under budget, alert triage time, AVM freshness. Each goal is a long-lived thread that a daily review resumes; after three reviews without progress it asks a human | Metrics computed by code from Resource Graph, Cost Management and GitHub, never from what the agent wrote; OPA package `opsagent.goals` against gaming the target |
+| Always on | Wakes on crons, Azure changes, alerts, GitHub comments, chat and its own scheduled follow-ups, then resumes the thread it belongs to | Container Apps jobs, the `agent-triggers` Service Bus queue (scheduled messages for follow-ups), an hourly heartbeat that calls the model only when something is due |
+| Improves over time | Each run leaves a run record and a reflection; outcomes that arrive later are attached to it; a nightly job consolidates lessons and a weekly PR proposes skill and prompt changes with new harness scenarios | Neo4j `Episode` and `Lesson` nodes, run records in Cosmos DB, transcripts in Blob Storage |
+| Multiplayer, multi-surface | A thread is keyed by where it lives (issue, PR, chat, goal) and can move between surfaces; what a request may do depends on who asked | Thread registry in Cosmos DB, GitHub App webhook, web chat, people and roles in `policies/data/people.yaml` checked by OPA |
+
+```mermaid
+flowchart LR
+    subgraph wakes["Wakes"]
+        cron["Crons<br/>jobs.yaml"]
+        az["Azure changes<br/>and alerts"]
+        gh["GitHub comments,<br/>reviews, merges"]
+        chat["Web chat, CLI"]
+        self["Follow-ups the agent<br/>scheduled itself"]
+    end
+    cron --> q
+    az --> q
+    gh --> hooks["Webhook receiver<br/>HMAC check, no model"] --> q
+    chat --> q
+    self --> q
+    q["agent-triggers queue<br/>one envelope: kind, thread, actor"] --> router["Event job<br/>pause flag, lease per thread"]
+    router --> run["Run resumes its thread<br/>OPA authz with the actor, budgets"]
+    run <--> state["Cosmos DB<br/>checkpoints, store, threads, runs, goals"]
+    run --> know["Neo4j<br/>Episodes, Lessons"]
+    run --> out["GitHub<br/>PRs, issue replies, Goal status"]
+    run -- "schedule_wakeup" --> q
+```
+
+- **Durable threads:** checkpoints and the long-term store move to Azure Cosmos DB for NoSQL, serverless, when the agent runs in Azure (`langchain-azure-cosmosdb`, managed identity). The PC keeps Postgres. A lease allows one run per thread; a message for a busy thread waits, and `/stop` interrupts it.
+- **Human in the loop across days:** a paused run (for example a prd approval) holds only saved state. `/approve` on the issue or PR, from someone with the approver role, resumes it.
+- **Kill switch:** `opsagent pause` or `/pause` from an owner sets a flag that the event job, the heartbeat and the middleware check before every model and tool call.
+- **Cost:** no fixed monthly cost; background model spend (heartbeat, goal reviews, reflection, consolidation) has its own cap inside the monthly one.
+
 ## Memory and knowledge
 
 Three stores, each doing one job: **Postgres** keeps run state, **Neo4j** keeps what the estate looks like and what the agent has learned about it, and **Git** keeps anything a human must review.
@@ -281,6 +321,8 @@ Three stores, each doing one job: **Postgres** keeps run state, **Neo4j** keeps 
 | --- | --- | --- | --- |
 | Short-term (thread) | Messages, plan, todos, tool results for one run | Azure Database for PostgreSQL, LangGraph `PostgresSaver` checkpointer | Harness, every step |
 | Long-term store | Per-user and per-team preferences, `/memories` files | PostgreSQL, LangGraph `PostgresStore` | Agent, during runs |
+| Run state in Azure (M10, planned) | Checkpoints, store, thread registry and leases, run records, goal measurements | Azure Cosmos DB for NoSQL, serverless (the PC keeps Postgres) | Harness and jobs |
+| Transcripts (M10, planned) | Compact JSON of each Azure run's messages and tool calls, kept 30 days | Blob Storage on the state storage account (Langfuse stays on the PC) | Harness, end of run |
 | Estate knowledge graph | Resources, dependencies, ownership, Bicep lineage, policies | Neo4j | Sync jobs, not the LLM |
 | Episodic and semantic memory | Past runs, incidents, fixes, lessons learned, with embeddings | Neo4j (vector index on `Episode` and `Lesson` nodes) | Agent at the end of each run |
 | Procedural memory | Skills, prompts, `AGENTS.md` conventions | Git (`agent-config` repo) | Humans, or agent proposals by PR |
@@ -412,6 +454,8 @@ Each workload environment gets an [Azure Monitor health model](https://learn.mic
 4. **Review:** those changes land as PRs in the `agent-config` repo. A change merges only if a human approves and the eval suite does not get worse.
 5. **Recall:** at the start of a run, the agent fetches similar past episodes and relevant lessons from Neo4j by vector and graph search.
 
+In the POC (M10, planned), traces of Azure runs are the Blob transcripts rather than LangSmith; delayed outcomes from GitHub (PR merged unchanged, merged after edits, closed unmerged, finding reopened, reactions on bot comments) are attached to each run record; and a nightly consolidation job merges duplicate lessons and retires contradicted ones before the weekly proposal PR.
+
 Memory the agent writes for itself (preferences, lessons) applies right away. Anything that changes behaviour for everyone (skills, prompts) goes through review.
 
 ## Tech stack
@@ -463,7 +507,9 @@ flowchart TD
 
 The POC compresses phases 0 to 3 into one subscription and milestones M0 to M5 (see
 [poc-spec.md](poc-spec.md#implementation-plan)). In the POC, dev and test both promote on their
-own after checks, and prd needs one approval.
+own after checks, and prd needs one approval. Later milestones (M6 to M10 in [backlog.md](backlog.md)) add
+architecture-to-deployment, health models, the agent in Azure, an on-demand AKS cluster and the
+persistent agent.
 
 Each phase adds write access only after the gate before it is met, so trust is earned with evidence. My rough estimate for a team of 2 to 3 engineers is about 3 to 4 weeks for phase 0, 4 weeks for phase 1, 4 to 6 weeks for phase 2 and 6 weeks for phase 3. Phase 4 is ongoing. Treat these as a starting point, not a commitment.
 
