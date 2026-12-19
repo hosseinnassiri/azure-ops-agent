@@ -42,6 +42,9 @@ param githubAppId string = ''
 @description('Installation of that GitHub App on this repository.')
 param githubAppInstallationId string = ''
 
+@description('Monthly model-spend cap (CAD) for the agent jobs, from the ledger on the state share. A run does not start once the month reached it.')
+param monthlyModelCost string = '15'
+
 var allTags = union(tags, { workload: 'opsagent', environment: 'poc' })
 var suffix = take(uniqueString(resourceGroup().id), 6)
 var names = {
@@ -226,6 +229,7 @@ var agentEnv = agentHosting
       { name: 'OPSAGENT_GIT_NAME', value: 'opsagent-bot[bot]' }
       { name: 'OPSAGENT_GIT_EMAIL', value: 'opsagent-bot[bot]@users.noreply.github.com' }
       { name: 'OPSAGENT_STATE_DIR', value: '/state' }
+      { name: 'OPSAGENT_BUDGET_MONTHLY_MODEL_COST', value: monthlyModelCost }
     ]
   : []
 
