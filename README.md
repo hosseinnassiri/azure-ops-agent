@@ -36,6 +36,7 @@ together. They can be split later without changing their contents.
 ```bash
 scripts/local-env.sh && docker compose -f local/docker-compose.yml --env-file local/.env up -d
 uv sync                     # Python 3.12, all workspace packages + dev tools
+scripts/check.sh --changed  # the CI checks for what you changed (no args: all of them)
 uv run pytest --cov         # unit tests, coverage gate 70%
 ./scripts/test-agent.sh     # agent gate: tool/policy contract, prompt guardrails, scenarios
 uv run ruff check . && uv run ruff format --check . && uv run pyright
@@ -53,7 +54,14 @@ uv run opsagent jobs run drift-check --target pilot/dev   # scan + fixes for one
 ```
 
 Tools: [uv](https://docs.astral.sh/uv/), [Bicep CLI](https://github.com/Azure/bicep),
-[OPA](https://www.openpolicyagent.org/) 1.x.
+[OPA](https://www.openpolicyagent.org/) 1.x. On Linux, `scripts/dev/install-tools.sh` installs
+the versions CI pins.
+
+Coding agents and contributors: start with [AGENTS.md](AGENTS.md) (conventions, which checks a
+change needs). Claude Code also reads `CLAUDE.md`, `.claude/` (settings, format hook, skills)
+and `.mcp.json` (Microsoft Learn, Azure read-only, Bicep and Neo4j MCP servers). VS Code
+settings and extension picks are in `.vscode/`; optional git hooks in `.pre-commit-config.yaml`
+(`uvx pre-commit install`).
 
 ## First deploy
 

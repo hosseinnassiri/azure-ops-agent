@@ -26,3 +26,8 @@ local/secrets/
 
 # Change runs: per-run worktrees and policy copies (opsagent change)
 .opsagent/
+
+# Personal Claude Code settings and notes (shared ones are .claude/settings.json, CLAUDE.md)
+.claude/settings.local.json
+CLAUDE.local.md
+.vscode/*.local.json

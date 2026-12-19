@@ -102,7 +102,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: ShellCheck (errors)
-        run: shellcheck --severity=error scripts/*.sh scripts/ci/*.sh local/postgres-init/*.sh
+        run: shellcheck --severity=error scripts/*.sh scripts/ci/*.sh scripts/dev/*.sh scripts/mcp/*.sh .claude/hooks/*.sh local/postgres-init/*.sh
 
   windows:
     # The POC runs on a Windows machine in Git Bash; catch path, line-ending and console

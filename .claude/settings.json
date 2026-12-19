@@ -1,0 +1,86 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "permissions": {
+    "allow": [
+      "Bash(uv sync *)",
+      "Bash(uv run ruff *)",
+      "Bash(uv run pyright *)",
+      "Bash(uv run pyright)",
+      "Bash(uv run pytest *)",
+      "Bash(uv run pytest)",
+      "Bash(uv run opsagent --help)",
+      "Bash(uv lock --check)",
+      "Bash(scripts/check.sh *)",
+      "Bash(scripts/check.sh)",
+      "Bash(./scripts/check.sh *)",
+      "Bash(./scripts/check.sh)",
+      "Bash(scripts/test-agent.sh *)",
+      "Bash(scripts/test-agent.sh)",
+      "Bash(./scripts/test-agent.sh *)",
+      "Bash(./scripts/test-agent.sh)",
+      "Bash(scripts/check-bicep.sh)",
+      "Bash(./scripts/check-bicep.sh)",
+      "Bash(scripts/ci/check-deploy-paths.sh)",
+      "Bash(./scripts/ci/check-deploy-paths.sh)",
+      "Bash(scripts/doctor.sh --offline)",
+      "Bash(scripts/dev/install-tools.sh)",
+      "Bash(opa fmt *)",
+      "Bash(opa check *)",
+      "Bash(opa test *)",
+      "Bash(opa eval *)",
+      "Bash(bicep build *)",
+      "Bash(bicep build-params *)",
+      "Bash(bicep lint *)",
+      "Bash(bicep format *)",
+      "Bash(shellcheck *)",
+      "Bash(git status *)",
+      "Bash(git status)",
+      "Bash(git diff *)",
+      "Bash(git diff)",
+      "Bash(git log *)",
+      "Bash(git show *)",
+      "Bash(git branch *)",
+      "Bash(az account show *)",
+      "Bash(az graph query *)",
+      "mcp__microsoft-learn",
+      "mcp__bicep"
+    ],
+    "ask": [
+      "Bash(az deployment *)",
+      "Bash(az stack *)",
+      "Bash(az role *)",
+      "Bash(az group *)",
+      "Bash(gh workflow run *)",
+      "Bash(gh pr merge *)",
+      "Bash(docker compose * down *)"
+    ],
+    "deny": [
+      "Read(./local/.env)",
+      "Read(./local/secrets/**)",
+      "Read(./.env)",
+      "Read(./**/*.pem)",
+      "Read(./**/*.pfx)",
+      "Edit(./local/.env)",
+      "Edit(./local/secrets/**)",
+      "Bash(git push --force *)",
+      "Bash(git push -f *)",
+      "Bash(az group delete *)",
+      "Bash(az stack * delete *)"
+    ]
+  },
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/format.sh\"",
+            "timeout": 60
+          }
+        ]
+      }
+    ]
+  },
+  "enabledMcpjsonServers": ["microsoft-learn", "azure", "bicep", "neo4j"]
+}
