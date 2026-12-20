@@ -1,0 +1,85 @@
+name: decommission-workload
+
+# Removes a vended workload from Azure (scripts/decommission-workload.sh): its workload stacks
+# stk-<workload>-<env> and its landing zone stk-lz-<workload>, both with deleteAll, so the
+# resource groups, identities, role assignments, policy assignments and budgets go too. Then
+# deletes its GitHub environments <workload>-<env> when the OPSAGENT_GITHUB_ADMIN_TOKEN secret
+# is set.
+#
+# Deleting a workload's folder never removes anything in Azure (stacks use detachAll and
+# deploy-vending ignores deleted landing zones); this manual workflow is the removal path.
+# It runs as id-vend in the "vend" environment, so it waits for your approval, and the
+# confirm input must repeat the workload name. Run it with dry-run first to see the list.
+
+on:
+  workflow_dispatch:
+    inputs:
+      workload:
+        description: Workload to remove (e.g. pilot)
+        type: string
+        required: true
+      confirm:
+        description: Type the workload name again to confirm
+        type: string
+        required: true
+      dry-run:
+        description: Only list what would be deleted
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  id-token: write
+
+# Same group as deploy-vending: never remove a landing zone while one is being vended.
+concurrency:
+  group: deploy-vending
+  cancel-in-progress: false
+
+jobs:
+  decommission:
+    if: vars.AZURE_SUBSCRIPTION_ID != ''
+    runs-on: ubuntu-latest
+    environment: vend
+    steps:
+      - name: Confirm
+        env:
+          WORKLOAD: ${{ inputs.workload }}
+          CONFIRM: ${{ inputs.confirm }}
+        run: |
+          if [[ "$WORKLOAD" != "$CONFIRM" ]]; then
+            echo "::error::confirm ('$CONFIRM') does not match workload ('$WORKLOAD')"
+            exit 1
+          fi
+      - uses: actions/checkout@v7
+      - uses: azure/login@v3
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Delete stacks and landing zone
+        env:
+          WORKLOAD: ${{ inputs.workload }}
+          DRY_RUN: ${{ inputs.dry-run && '1' || '0' }}
+        run: ./scripts/decommission-workload.sh "$WORKLOAD"
+      - name: Delete GitHub environments
+        if: ${{ !inputs.dry-run }}
+        env:
+          GH_TOKEN: ${{ secrets.OPSAGENT_GITHUB_ADMIN_TOKEN }}
+          WORKLOAD: ${{ inputs.workload }}
+        run: |
+          if [[ -z "$GH_TOKEN" ]]; then
+            {
+              echo
+              echo "GitHub environments $WORKLOAD-dev, $WORKLOAD-test and $WORKLOAD-prd were not deleted"
+              echo "(no OPSAGENT_GITHUB_ADMIN_TOKEN secret). Delete them under Settings > Environments, or:"
+              echo
+              echo "    for e in dev test prd; do gh api -X DELETE repos/$GITHUB_REPOSITORY/environments/$WORKLOAD-\$e; done"
+            } | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          for env in dev test prd; do
+            if gh api -X DELETE "repos/$GITHUB_REPOSITORY/environments/$WORKLOAD-$env" --silent 2>/dev/null; then
+              echo "- deleted GitHub environment $WORKLOAD-$env" | tee -a "$GITHUB_STEP_SUMMARY"
+            fi
+          done
