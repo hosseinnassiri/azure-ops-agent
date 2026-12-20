@@ -86,7 +86,7 @@ LANDING_ZONE_SCOPE = (
     "Sandbox (rg-sandbox): one environment's landing zone module with sandbox names. "
     "The subscription what-if is posted on this PR by deploy-vending."
 )
-WORKLOAD_CHECK = "| What-if (dev, test) | posted on this PR by the deploy-pilot pipeline |"
+WORKLOAD_CHECK = "| What-if (dev, test) | posted on this PR by the deploy-workloads pipeline |"
 WORKLOAD_FOOTER = """\
 Opened by Ops Agent. Auto-merge is on: after the required checks pass, the pipeline deploys
 dev, then test, and posts each stage's post-deploy check here; prd waits for one approval."""

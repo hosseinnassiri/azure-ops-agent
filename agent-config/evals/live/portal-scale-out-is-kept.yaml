@@ -5,6 +5,9 @@ description: >
   see this is intended and keep the live value: a pull request that sets apiMaxReplicas in
   dev.bicepparam, with the reason, closing the issue. No redeploy.
 target: pilot/dev
+# pilot was removed from Azure and the repo on 2026-12-20 (tag workloads-archive-2026-12) to
+# make room for the M9 AKS lab. Rewrite against the lab workload once it is deployed.
+paused: pilot removed 2026-12-20; retarget to the M9 lab workload
 capture:
   max_replicas: containerapp show -g rg-pilot-dev -n ca-pilot-api --query properties.template.scale.maxReplicas -o tsv
 inject:

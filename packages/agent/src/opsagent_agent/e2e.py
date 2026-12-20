@@ -92,6 +92,8 @@ class LiveScenario:
     """az commands that put the environment back (fast); run before ``redeploy``."""
     redeploy: bool = True
     """Also redeploy main to the target and wait for it (the real restore)."""
+    paused: str = ""
+    """Why the scenario must not run now (e.g. its target workload was removed); empty = runs."""
     path: Path | None = None
 
     @property
@@ -147,6 +149,7 @@ def load_live_scenario(path: Path) -> LiveScenario:
             cast(Mapping[str, Any], b) for b in cast(list[Any], raw.get("baseline") or [])
         ),
         redeploy=bool(raw.get("redeploy", True)),
+        paused=" ".join(str(raw.get("paused") or "").split()),
         path=path,
     )
 

@@ -177,7 +177,7 @@ detailed, always-current reference for what is deployed.
 | Hub VNet, Azure Firewall and VPN gateway | No hub, NAT Gateway or private endpoints, to stay within the 50 a month credit. Services use public endpoints with Entra ID auth and firewall rules, recorded as exceptions in `policies/data/exceptions.yaml` |
 | AKS for Neo4j and LangSmith, ACA dynamic sessions | Local first: the agent (uv), Postgres, Neo4j Community, OPA and Langfuse run on your machine in Docker Compose (`local/`). The code sandbox is a local Docker container per run (`local/sandbox`) |
 | Agent identity: Reader estate-wide, Contributor in the sandbox subscription | `sp-opsagent-local` (app registration with a certificate): Reader on the subscription, Contributor on `rg-sandbox`, and data-plane roles on `rg-opsagent` |
-| Many workloads | The **pilot** reference workload in `workloads/pilot`: Container Apps, PostgreSQL Flexible Server (Burstable B1ms, Entra ID only, dev only) and Key Vault, in `rg-pilot-dev`, `rg-pilot-test` and `rg-pilot-prd`. More workloads are vended the same way |
+| Many workloads | One folder per vended workload in `workloads/`. The pilot, refdata and docjobs workloads ran until 2026-12-20 and were removed to make room for the M9 AKS lab (tag `workloads-archive-2026-12`); pilot's Bicep (Container Apps, PostgreSQL Flexible Server B1ms in dev only, Key Vault) is the reference template in `infra/templates/workload-reference` |
 
 ```mermaid
 flowchart LR
