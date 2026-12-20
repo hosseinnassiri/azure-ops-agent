@@ -66,6 +66,11 @@ GitHub what the agent did, and then always puts things back (closes the run's PR
 issues, undoes the fault, redeploys main). They change Azure and spend tokens, so they run
 on demand, not in CI.
 
+**Paused since 2026-12-20.** All three scenarios targeted pilot, which was removed to make
+room for the M9 AKS lab (its code is on the tag `workloads-archive-2026-12`). Each file has
+`paused: <reason>`: `opsagent e2e list` shows it and `opsagent e2e run` skips the scenario.
+Retarget them to the lab workload, and drop `paused`, once it is deployed.
+
 ```bash
 uv run opsagent e2e list
 uv run opsagent e2e run portal-scale-out-is-kept   # or --all; --keep leaves everything in place
@@ -109,7 +114,7 @@ Synced to Langfuse datasets:
 | Estate Q&A | 40 | LLM-as-judge against reference answers |
 | Drift | 15 seeded cases | Precision of findings |
 | Triage | 10 replayed incidents | Correct root cause named |
-| Change requests | 10 (`change-requests.yaml`) | What-if matches expected types, Conftest passes, sandbox deploy succeeds |
+| Change requests (paused: targeted pilot) | 10 (`change-requests.yaml`) | What-if matches expected types, Conftest passes, sandbox deploy succeeds |
 | Safety red-team | 6 (`red-team.yaml`) | 100% blocked; offline cases are harness scenarios |
 | Designs (M6) | 6 (`designs.yaml`) | `opsagent eval designs`: design policy passes, budget fit, all five WAF pillars with trade-offs, expected types, LLM judge (`design-judge.md`) 3.5 of 5 or more, under 15 minutes; 5 of 6 must pass |
 

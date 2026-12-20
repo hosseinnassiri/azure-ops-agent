@@ -311,3 +311,21 @@ def test_eval_design_run_survives_a_model_error(
     run, ok = evals._design_run(tmp_path, DesignCase(id="c", request="r"))  # pyright: ignore[reportPrivateUsage]
     assert not ok
     assert "429" in run.answer
+
+
+def test_e2e_skips_paused_scenarios(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    live = tmp_path / "agent-config" / "evals" / "live"
+    live.mkdir(parents=True)
+    (live / "x.yaml").write_text(
+        "name: x\ndescription: d\ntarget: lab/dev\ninject: [a]\nsteps: [scan]\n"
+        "expect: {outcome: none}\npaused: lab not deployed\n",
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)
+    listed = runner.invoke(main.app, ["e2e", "list"])
+    assert listed.exit_code == 0
+    assert "(paused: lab not deployed)" in listed.output
+    result = runner.invoke(main.app, ["e2e", "run", "--all"])
+    assert result.exit_code == 1
+    assert "x: skipped, paused (lab not deployed)" in result.output
+    assert "every chosen scenario is paused" in result.output

@@ -1,8 +1,7 @@
 name: deploy-workloads
 
-# Every vended workload without a workflow of its own (pilot has deploy-pilot.yml), so a
-# workload the agent vends and then fills with Bicep deploys with no new workflow. Same flow as
-# deploy-pilot: pull requests get what-if and the policy check for dev and test; merge to main
+# Every vended workload without a workflow of its own, so a workload the agent vends and then
+# fills with Bicep deploys with no new workflow. Pull requests get what-if and the policy check for dev and test; merge to main
 # deploys dev, then test, then prd (prd waits for one approval in its GitHub environment),
 # each as stk-<workload>-<env> with the environment's deploy identity, made by vending.
 #
@@ -20,9 +19,9 @@ on:
         required: true
   push:
     branches: [main]
-    paths: [workloads/**, '!workloads/*/landing-zone.bicepparam', '!workloads/*/design/**', '!workloads/pilot/**']
+    paths: [workloads/**, '!workloads/*/landing-zone.bicepparam', '!workloads/*/design/**']
   pull_request:
-    paths: [workloads/**, '!workloads/*/landing-zone.bicepparam', '!workloads/*/design/**', '!workloads/pilot/**']
+    paths: [workloads/**, '!workloads/*/landing-zone.bicepparam', '!workloads/*/design/**']
 
 permissions:
   contents: read
@@ -75,7 +74,7 @@ jobs:
           done | jq -R . | jq -sc .)
           echo "images=$images" | tee -a "$GITHUB_OUTPUT"
 
-  # Same steps as deploy-pilot's image job: tests, VERSION check, build on pull requests, push
+  # Image job for workloads with app/: tests, VERSION check, build on pull requests, push
   # ghcr.io/<owner>/<workload>-api:<VERSION> after merge (skipped when that tag exists).
   image:
     needs: detect

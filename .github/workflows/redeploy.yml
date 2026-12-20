@@ -38,7 +38,7 @@ permissions:
   pull-requests: write  # required by the reusable workflow; it does not comment here
 
 concurrency:
-  # Same group as deploy-pilot, so a redeploy never overlaps a pipeline deploy of pilot.
+  # One group per workload, so two redeploys of the same workload never overlap.
   group: deploy-${{ inputs.workload }}
   cancel-in-progress: false
 

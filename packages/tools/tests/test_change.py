@@ -404,7 +404,7 @@ def test_landing_zone_pr_body_names_deploy_vending() -> None:
     assert "stk-lz-shop" in body
     assert "target's parameter values" not in body
     assert "deploy-vending" in body
-    assert "deploy-pilot" not in body
+    assert "deploy-workloads" not in body
     assert "one human approval" in body
 
 
@@ -570,7 +570,7 @@ def test_landing_zone_dry_run_uses_the_vending_text(repo: Path) -> None:
     )
     assert "deploy-vending" in out["body"]
     assert "stk-lz-shop" in out["body"]
-    assert "deploy-pilot" not in out["body"]
+    assert "deploy-workloads" not in out["body"]
 
 
 @needs_git
@@ -596,7 +596,7 @@ def test_dry_run_renders_without_pushing(repo: Path) -> None:
     )
     assert out["dry_run"] is True
     assert "## Intent" in out["body"]
-    assert "deploy-pilot pipeline" in out["body"]
+    assert "deploy-workloads pipeline" in out["body"]
     assert gh.calls == []
     assert _git(repo, "ls-remote", "origin", "agent/r3") == ""
 

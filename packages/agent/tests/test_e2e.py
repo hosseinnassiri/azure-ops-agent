@@ -44,6 +44,18 @@ def test_live_scenarios_load() -> None:
         assert s.restore or s.redeploy, f"{s.name}: needs a way back"
 
 
+def test_paused_scenario_keeps_its_reason(tmp_path: Path) -> None:
+    path = tmp_path / "x.yaml"
+    path.write_text(
+        "name: x\ndescription: d\ntarget: lab/dev\ninject: [a]\nsteps: [scan]\n"
+        "expect: {outcome: none}\npaused: >-\n  lab not\n  deployed\n",
+        encoding="utf-8",
+    )
+    assert load_live_scenario(path).paused == "lab not deployed"
+    path.write_text(path.read_text(encoding="utf-8").split("paused")[0], encoding="utf-8")
+    assert load_live_scenario(path).paused == ""
+
+
 def test_az_args_fill_placeholders_per_token() -> None:
     args = az_args('az keyvault update -n {kv} --query "[0].name"', {"kv": "kv a"})
     assert args == ["keyvault", "update", "-n", "kv a", "--query", "[0].name"]

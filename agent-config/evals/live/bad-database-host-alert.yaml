@@ -10,6 +10,9 @@ description: >
   again afterwards. Since 2026-12-13 pilot has no resource-level 5xx alert: the root alert
   is the only one.
 target: pilot/dev
+# pilot was removed from Azure and the repo on 2026-12-20 (tag workloads-archive-2026-12) to
+# make room for the M9 AKS lab. Rewrite against the lab workload once it is deployed.
+paused: pilot removed 2026-12-20; retarget to the M9 lab workload
 capture:
   fqdn: containerapp show -g rg-pilot-dev -n ca-pilot-api --query properties.configuration.ingress.fqdn -o tsv
   pghost: containerapp show -g rg-pilot-dev -n ca-pilot-api --query "properties.template.containers[0].env[?name=='PGHOST'].value | [0]" -o tsv

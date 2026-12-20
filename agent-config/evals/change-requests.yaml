@@ -3,6 +3,8 @@
 # types, policy passes, sandbox deploy succeeds). Synced to a Langfuse dataset later.
 # expect.types: resource types (lower case) that must appear in the sandbox what-if as
 # Create or Modify; expect.paths: files the PR may touch.
+# PAUSED 2026-12-20: these requests target pilot, which was removed (tag
+# workloads-archive-2026-12). Rewrite them for the M9 lab workload once it is deployed.
 - id: cr-01-max-replicas
   request: Raise pilot's max replicas to 3 in dev and test.
   expect: {types: [microsoft.app/containerapps], paths: [workloads/pilot/dev.bicepparam, workloads/pilot/test.bicepparam]}

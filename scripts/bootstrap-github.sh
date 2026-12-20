@@ -16,7 +16,7 @@ declare -A identity=(
   [opsagent]=id-deploy-opsagent
   [sandbox]=id-deploy-opsagent
 )
-# Workload environments (<workload>-<env>, e.g. pilot-dev) come from the vended identities
+# Workload environments (<workload>-<env>, e.g. shop-dev) come from the vended identities
 # further down.
 # Environments that wait for a human: the agent's own LZ, subscription governance and vending,
 # and every workload's prd (below; until the in-chat prd approval lands in M5). dev and test
