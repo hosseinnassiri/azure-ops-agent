@@ -60,10 +60,8 @@ grant the roles above plus Reader and Contributor, and only to service principal
 
 ## Behaviour to know
 
-- Stacks use `actionOnUnmanage: detachAll`: dropping an environment from a file, or deleting
-  the file, leaves its resources in place. To remove a workload, run the `decommission-workload`
-  workflow (manual, `vend` approval, dry run first): it deletes `stk-<name>-<env>` and
-  `stk-lz-<name>` with `deleteAll`, then the GitHub environments. Delete the folder in a PR.
+- Stacks use `actionOnUnmanage: detachAll`: dropping an environment from a file leaves its
+  resources in place. Removing a landing zone is a human job.
 - A new budget must start in the current month; `deploy-vending` reads an existing budget's
   start date and keeps it.
 - The agent is Reader outside `rg-sandbox`, so its sandbox check deploys only
