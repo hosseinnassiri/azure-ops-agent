@@ -72,7 +72,7 @@ jobs:
             if grep -q '^infra/vending/' <<<"$changed"; then files=$all
             else files=$(grep -E '^workloads/[^/]+/landing-zone\.bicepparam$' <<<"$changed" || true); fi
           fi
-          # Deleted files: removing a landing zone is a human job (stacks detach, nothing is deleted).
+          # Deleted files are skipped (stacks detach, nothing is deleted): decommission-workload removes them.
           zones=$(for f in $files; do [[ -f "$f" ]] && basename "$(dirname "$f")"; done | jq -R . | jq -sc .)
           echo "zones=$zones" | tee -a "$GITHUB_OUTPUT"
 
