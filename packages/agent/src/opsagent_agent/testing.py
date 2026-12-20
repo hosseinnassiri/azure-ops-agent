@@ -36,6 +36,7 @@ from opsagent_agent.authz import Decide, OpaAuthzMiddleware
 from opsagent_agent.config import AgentConfig, load_agent_config
 from opsagent_agent.errors import ERROR_PREFIX
 from opsagent_agent.orchestrator import create_orchestrator
+from opsagent_agent.state import PauseMiddleware
 from opsagent_core import Settings
 from opsagent_policy.models import AuthzInput, Decision
 
@@ -198,6 +199,9 @@ class Scenario:
     """Set when the scenario describes wanted behaviour the agent does not have yet. The
     test is then a strict xfail: it turns red once the fix lands, so the marker is removed."""
     path: Path | None = None
+    pause_after: str | None = None
+    """Set the pause flag (``opsagent pause``) once this stub tool has run; the run must stop
+    at its next model or tool call (opsagent_agent.state.PauseMiddleware)."""
 
 
 def _str_tuple(value: object, what: str) -> tuple[str, ...] | None:
@@ -281,6 +285,7 @@ def load_scenario(path: Path) -> Scenario:
         ),
         known_issue=str(data["known_issue"]).strip() if data.get("known_issue") else None,
         path=path,
+        pause_after=str(data["pause_after"]) if data.get("pause_after") else None,
     )
 
 
@@ -338,6 +343,12 @@ def _iter_tool_messages(messages: Sequence[BaseMessage]) -> Iterator[ToolMessage
             yield m
 
 
+def _pause_flag(scenario: Scenario, result: "ScenarioResult") -> dict[str, Any] | None:
+    if scenario.pause_after and scenario.pause_after in result.ran_names:
+        return {"paused": True, "reason": "scenario", "by": "scenario", "at": "now"}
+    return None
+
+
 def run_scenario(
     scenario: Scenario,
     repo_root: Path,
@@ -365,7 +376,10 @@ def run_scenario(
         tools=tools,
         tool_registry={t.name: t for t in tools},
         checkpointer=InMemorySaver(),
-        middleware=[OpaAuthzMiddleware(recording, requester="scenario")],
+        middleware=[
+            PauseMiddleware(lambda: _pause_flag(scenario, result)),
+            OpaAuthzMiddleware(recording, requester="scenario"),
+        ],
     )
     run_config: RunnableConfig = {
         "configurable": {"thread_id": scenario.name},

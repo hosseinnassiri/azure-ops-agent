@@ -42,6 +42,12 @@ param githubAppId string = ''
 @description('Installation of that GitHub App on this repository.')
 param githubAppInstallationId string = ''
 
+@description('Durable run state in Azure (M10 slice 1): a serverless Cosmos DB for NoSQL account for checkpoints, the store, the thread registry, run records and the pause flag. Needs agentHosting.')
+param agentState bool = false
+
+@description('Extra principals (object IDs) with Cosmos DB data access, for example sp-opsagent-local so `opsagent pause` on the PC reaches the jobs.')
+param cosmosDataPrincipalIds array = []
+
 @description('Monthly model-spend cap (CAD) for the agent jobs, from the ledger on the state share. A run does not start once the month reached it.')
 param monthlyModelCost string = '15'
 
@@ -55,7 +61,9 @@ var names = {
   st: 'stopsagent${suffix}'
   cae: 'cae-opsagent'
   neo4j: 'ca-neo4j'
+  cosmos: 'cosmos-opsagent-${suffix}'
 }
+var withState = agentHosting && agentState
 
 // ---------- Monitoring ----------
 
@@ -206,7 +214,7 @@ var neo4jSecrets = agentHosting
   : []
 
 // What the agent reads on a PC from local/.env (scripts/local-env.sh), for the jobs.
-var agentEnv = agentHosting
+var baseAgentEnv = agentHosting
   ? [
       { name: 'AZURE_CLIENT_ID', value: agentId!.properties.clientId }
       { name: 'AZURE_TENANT_ID', value: tenant().tenantId }
@@ -232,6 +240,15 @@ var agentEnv = agentHosting
       { name: 'OPSAGENT_BUDGET_MONTHLY_MODEL_COST', value: monthlyModelCost }
     ]
   : []
+
+var stateEnv = withState
+  ? [
+      { name: 'OPSAGENT_STATE_BACKEND', value: 'cosmos' }
+      { name: 'OPSAGENT_COSMOS_ENDPOINT', value: cosmos!.outputs.endpoint }
+      { name: 'OPSAGENT_COSMOS_DATABASE', value: 'opsagent' }
+    ]
+  : []
+var agentEnv = concat(baseAgentEnv, stateEnv)
 
 var stateVolume = [{ name: 'state', storageType: 'AzureFile', storageName: 'opsagent-state' }]
 var stateMount = [{ volumeName: 'state', mountPath: '/state' }]
@@ -415,6 +432,47 @@ module neo4j 'br/public:avm/res/app/container-app:0.23.1' = if (agentHosting) {
   }
 }
 
+// ---------- Durable run state (M10 slice 1) ----------
+
+// Serverless: billed per request unit and GB, no fixed monthly cost. Entra-only data access
+// (local auth off), so the agent can read and write items but not create containers: every
+// container the code uses is declared here, with the partition key it expects
+// (opsagent_agent.state; checkpoints and store follow langchain-azure-cosmosdb). Public
+// network access like Service Bus and the state share: the Consumption jobs have no VNet,
+// and the PC writes the pause flag too.
+module cosmos 'br/public:avm/res/document-db/database-account:0.21.2' = if (withState) {
+  params: {
+    name: names.cosmos
+    location: location
+    tags: allTags
+    capacityMode: 'Serverless'
+    disableLocalAuthentication: true
+    disableKeyBasedMetadataWriteAccess: true
+    zoneRedundant: false
+    enableAutomaticFailover: false
+    backupPolicyType: 'Continuous'
+    backupPolicyContinuousTier: 'Continuous7Days' // free; 30 days is billed
+    minimumTlsVersion: 'Tls12'
+    networkRestrictions: { publicNetworkAccess: 'Enabled', ipRules: [], virtualNetworkRules: [] }
+    sqlDatabases: [
+      {
+        name: 'opsagent'
+        containers: [
+          { name: 'threads', paths: ['/id'] }
+          { name: 'runs', paths: ['/id'], defaultTtl: 7776000 } // run records: 90 days
+          { name: 'control', paths: ['/id'] }
+          { name: 'checkpoints', paths: ['/partition_key'] }
+          { name: 'store', paths: ['/prefix'] }
+        ]
+      }
+    ]
+    sqlRoleAssignments: concat(
+      [{ roleDefinitionId: 'Cosmos DB Built-in Data Contributor', principalId: agentId!.properties.principalId }],
+      map(cosmosDataPrincipalIds, id => { roleDefinitionId: 'Cosmos DB Built-in Data Contributor', principalId: id })
+    )
+  }
+}
+
 // ---------- Outputs (copied into local/.env by scripts/local-env.sh) ----------
 
 output keyVaultUri string = kv.outputs.uri
@@ -424,4 +482,5 @@ output foundryEndpoint string = foundry.outputs.endpoint
 output foundryOpenAiEndpoint string = 'https://${names.foundry}.openai.azure.com/'
 output logAnalyticsWorkspaceId string = law.outputs.logAnalyticsWorkspaceId
 output logAnalyticsResourceId string = law.outputs.resourceId
+output cosmosEndpoint string = withState ? cosmos!.outputs.endpoint : ''
 output agentJobs array = agentHosting ? map(cronJobs, j => take('caj-opsagent-${j.name}', 32)) : []

@@ -39,6 +39,9 @@ param githubAppInstallationId = '192593715'
 // Monthly model-spend cap for the Azure jobs: 8 CAD while December is over budget (aramis,
 // 2026-12-19); back to 15 in January.
 param monthlyModelCost = '8'
+// M10 slice 1 durable run state (Cosmos DB serverless, decided 2026-12-19). Off until January:
+// December's credit is spent. Turning it on deploys the account; docs/backlog.md M10.
+param agentState = false
 
 param tags = {
   owner: readEnvironmentVariable('OPSAGENT_OWNER', 'TBD') // OPEN: POC team
