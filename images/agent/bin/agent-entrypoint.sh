@@ -5,7 +5,9 @@
 # OPSAGENT_REPO           owner/name to clone (public, so no token is needed to read it)
 # OPSAGENT_REPO_DIR       use this checkout instead of cloning (a bind mount when testing)
 # OPSAGENT_STATE_DIR      a mounted share (Azure Files) for what outlives the container: the
-#                         model-spend ledger (.opsagent/usage) and job logs (.opsagent/logs)
+#                         model-spend ledger (.opsagent/usage), job logs (.opsagent/logs),
+#                         run transcripts (.opsagent/transcripts) and, until Cosmos DB is on,
+#                         the run records and pause flag (.opsagent/state)
 # OPSAGENT_GITHUB_APP_ID  act on GitHub as the App: Git pushes and gh calls get installation
 #                         tokens from opsagent-github-token (key in the agent Key Vault)
 set -euo pipefail
@@ -22,8 +24,9 @@ if [[ -n "${OPSAGENT_GITHUB_APP_ID:-}" ]]; then
   git config --global credential.https://github.com.helper "!opsagent-github-token --git"
 fi
 if [[ -n "${OPSAGENT_STATE_DIR:-}" ]]; then
-  mkdir -p "$dir/.opsagent" "$OPSAGENT_STATE_DIR/usage" "$OPSAGENT_STATE_DIR/logs"
-  for d in usage logs; do
+  mkdir -p "$dir/.opsagent"
+  for d in usage logs transcripts state; do
+    mkdir -p "$OPSAGENT_STATE_DIR/$d"
     [[ -L "$dir/.opsagent/$d" ]] || ln -s "$OPSAGENT_STATE_DIR/$d" "$dir/.opsagent/$d"
   done
 fi

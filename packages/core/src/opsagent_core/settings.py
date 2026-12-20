@@ -135,6 +135,21 @@ class Settings(BaseSettings):
     langfuse_host: HttpUrl | None = None
     tracing_backend: str = Field(default="none", pattern="^(none|langfuse|langsmith)$")
 
+    # Durable run state (M10 slice 1, opsagent_agent.state).
+    state_backend: str = Field(default="auto", pattern="^(auto|memory|postgres|cosmos)$")
+    """Checkpoints and store. auto: postgres when OPSAGENT_POSTGRES_URI is set, else memory.
+    cosmos: the agent's Cosmos DB account (the jobs in Azure)."""
+    cosmos_endpoint: HttpUrl | None = None
+    """When set, the thread registry, run records and pause flag live in Cosmos DB (also on
+    the PC, so `opsagent pause` reaches the jobs in Azure); otherwise in files."""
+    cosmos_database: str = "opsagent"
+    state_dir: str = ".opsagent/state"
+    transcript_dir: str = ".opsagent/transcripts"
+    transcript_days: int = Field(default=30, gt=0)
+    thread_lease_minutes: int = Field(default=240, gt=0)
+    """How long a run holds its thread; a crashed run's lease runs out after this. Longer
+    than the longest job timeout in agent-config/jobs.yaml (180 minutes)."""
+
     hitl_on_dev: bool = True
     # Who runs the agent locally; goes into OPA input and traces.
     requester: str = "local"

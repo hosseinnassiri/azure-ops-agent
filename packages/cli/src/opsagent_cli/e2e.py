@@ -39,7 +39,8 @@ def _scenarios(root: Path) -> list[Any]:
 def list_scenarios() -> None:
     """List the live scenarios (agent-config/evals/live)."""
     for s in _scenarios(Path(os.getcwd())):
-        typer.echo(f"{s.name}  [{s.target}]\n    {s.description}")
+        paused = f"  (paused: {s.paused})" if s.paused else ""
+        typer.echo(f"{s.name}  [{s.target}]{paused}\n    {s.description}")
 
 
 def _az(args: Any) -> str:
@@ -148,6 +149,27 @@ def cleanup() -> None:
     typer.echo(f"unfinished runs restored: {done}")
 
 
+def _choose(every: list[Any], names: list[str] | None, *, run_all: bool) -> list[Any]:
+    """The scenarios to run, without paused ones (each skipped one is named)."""
+    by_name = {s.name: s for s in every}
+    if run_all:
+        chosen = every
+    elif names:
+        unknown = [n for n in names if n not in by_name]
+        if unknown:
+            fail(ValueError(f"unknown scenarios {unknown} (known: {', '.join(by_name)})"))
+        chosen = [by_name[n] for n in names]
+    else:
+        fail(ValueError("name a scenario (opsagent e2e list) or pass --all"))
+    for s in chosen:
+        if s.paused:
+            typer.secho(f"{s.name}: skipped, paused ({s.paused})", fg=typer.colors.YELLOW)
+    chosen = [s for s in chosen if not s.paused]
+    if not chosen:
+        fail(ValueError("every chosen scenario is paused (opsagent e2e list)"))
+    return chosen
+
+
 @app.command("run")
 def run(
     names: Annotated[
@@ -173,16 +195,7 @@ def run(
 
     root = Path(os.getcwd())
     every = _scenarios(root)
-    by_name = {s.name: s for s in every}
-    if run_all:
-        chosen = every
-    elif names:
-        unknown = [n for n in names if n not in by_name]
-        if unknown:
-            fail(ValueError(f"unknown scenarios {unknown} (known: {', '.join(by_name)})"))
-        chosen = [by_name[n] for n in names]
-    else:
-        fail(ValueError("name a scenario (opsagent e2e list) or pass --all"))
+    chosen = _choose(every, names, run_all=run_all)
     typer.secho(
         "Live scenarios change real Azure resources. Stop `opsagent jobs serve` while they run.",
         fg=typer.colors.YELLOW,

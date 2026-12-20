@@ -1,7 +1,8 @@
-"""Wires the local-first agent: Foundry models, OPA middleware, Postgres checkpointer and
-store, the estate graph (Neo4j), read-only Azure tools and tracing. A change run (M3) adds a
-Git worktree, its Docker code sandbox as the filesystem backend, skills, the change tools and
-the Bicep MCP server running in that sandbox.
+"""Wires the local-first agent: Foundry models, OPA middleware, durable run state
+(checkpointer, store, thread registry, pause flag: opsagent_agent.state), the estate graph
+(Neo4j), read-only Azure tools and tracing. A change run (M3) adds a Git worktree, its Docker
+code sandbox as the filesystem backend, skills, the change tools and the Bicep MCP server
+running in that sandbox.
 
 Pieces that are not configured yet are left out with a note, so the agent still starts
 (for example before stk-opsagent exists there is no Log Analytics workspace).
@@ -19,18 +20,13 @@ from typing import Any, cast
 from azure.monitor.query import LogsQueryClient, LogsQueryStatus
 from deepagents.backends.protocol import ExecuteResponse
 from langchain_core.tools import BaseTool
-from langgraph.checkpoint.memory import InMemorySaver
-from langgraph.checkpoint.postgres import PostgresSaver
-from langgraph.store.memory import InMemoryStore
-from langgraph.store.postgres import PostgresStore
-from psycopg.rows import dict_row
-from psycopg_pool import ConnectionPool
 
 from opsagent_agent.authz import OpaAuthzMiddleware
 from opsagent_agent.budget import TokenBudgetMiddleware, TokenMeter, open_meter
 from opsagent_agent.config import load_agent_config
 from opsagent_agent.models import FoundryEmbedder, foundry_model_factory
 from opsagent_agent.orchestrator import create_orchestrator
+from opsagent_agent.state import PauseMiddleware, RunState, open_state
 from opsagent_agent.tracing import make_tracer
 from opsagent_core import Settings
 from opsagent_core.interfaces import Tracer
@@ -84,6 +80,7 @@ class AgentRuntime:
     notes: list[str] = field(default_factory=list[str])
     change: ChangeSession | None = None
     meter: TokenMeter | None = None
+    state: RunState | None = None
 
 
 def sandbox_env(settings: Settings) -> dict[str, str]:
@@ -181,29 +178,6 @@ def open_change_session(
                 ctx.teardown_notes.append(
                     "sandbox stack kept (--keep); the cleanup job deletes it when it expires"
                 )
-
-
-def _postgres(settings: Settings, stack: ExitStack) -> tuple[Any, Any]:
-    if settings.postgres_uri is None:
-        return InMemorySaver(), InMemoryStore()
-    pool = stack.enter_context(
-        ConnectionPool(
-            settings.postgres_uri.get_secret_value(),
-            max_size=8,
-            kwargs={
-                "autocommit": True,
-                "prepare_threshold": 0,
-                "row_factory": dict_row,
-                "connect_timeout": 5,
-            },
-            timeout=15,
-        )
-    )
-    saver = PostgresSaver(cast(Any, pool))
-    store = PostgresStore(cast(Any, pool))
-    saver.setup()
-    store.setup()
-    return saver, store
 
 
 def _graph_tools(settings: Settings, stack: ExitStack, notes: list[str]) -> list[BaseTool]:
@@ -313,9 +287,9 @@ def open_runtime(
     # Refuses before anything starts when the month's model spend is at its cap.
     meter, ledger = open_meter(settings.budgets, kind, root)
     with ExitStack() as stack:
-        checkpointer, store = _postgres(settings, stack)
-        if settings.postgres_uri is None:
-            notes.append("runs are kept in memory: OPSAGENT_POSTGRES_URI is not set")
+        # Refuses while the agent is paused (opsagent pause).
+        state = open_state(settings, root, stack)
+        notes += state.notes
         tools = _graph_tools(settings, stack, notes) + _azure_tools(settings, notes)
         if change is not None:
             sandbox = change.sandbox
@@ -340,16 +314,22 @@ def open_runtime(
             model_for=foundry_model_factory(settings),
             tools=tools,
             tool_registry={t.name: t for t in tools},
-            checkpointer=checkpointer,
-            store=store,
-            middleware=[TokenBudgetMiddleware(meter), authz],
+            checkpointer=state.checkpointer,
+            store=state.store,
+            middleware=[PauseMiddleware(state.pause), TokenBudgetMiddleware(meter), authz],
             backend=change.sandbox if change is not None else None,
             skills=[SKILLS] if change is not None else None,
         )
         tracer = make_tracer(settings)
         try:
             yield AgentRuntime(
-                graph=graph, tracer=tracer, tools=tools, notes=notes, change=change, meter=meter
+                graph=graph,
+                tracer=tracer,
+                tools=tools,
+                notes=notes,
+                change=change,
+                meter=meter,
+                state=state,
             )
         finally:
             ledger.record(meter)

@@ -3,8 +3,11 @@
 tools, so it can author, verify and open a pull request (M3).
 
 Approvals: when OPA requires one (prd), or a tool is on the always-ask list, the run
-pauses and the CLI asks you. Runs and their checkpoints live in Postgres, so
-``--thread`` continues an earlier conversation.
+pauses and the CLI asks you. Runs and their checkpoints live in Postgres or Cosmos DB
+(``OPSAGENT_STATE_BACKEND``), so ``--thread`` continues an earlier conversation, and with
+``--park`` an approval waits for ``opsagent runs continue <thread>`` instead of being
+rejected. Every run leases its thread, leaves a run record and a transcript, and stops when
+``opsagent pause`` is set.
 """
 
 import json
@@ -12,6 +15,7 @@ import os
 import secrets
 import uuid
 from collections.abc import Callable, Mapping
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -27,6 +31,14 @@ ThreadOpt = Annotated[
 ]
 AutoReject = Annotated[
     bool, typer.Option("--no-input", help="Reject approvals instead of asking (scripts).")
+]
+ParkOpt = Annotated[
+    bool,
+    typer.Option(
+        "--park",
+        help="With --no-input: leave approvals waiting (resume with `opsagent runs continue "
+        "<thread>`) instead of rejecting them. Needs durable state (Postgres or Cosmos DB).",
+    ),
 ]
 
 
@@ -45,8 +57,9 @@ def _setup_error(exc: Exception) -> bool:
 
     from opsagent_agent.budget import BudgetExceededError  # noqa: PLC0415
     from opsagent_agent.models import ModelConfigError  # noqa: PLC0415
+    from opsagent_agent.state import StateError  # noqa: PLC0415
 
-    return isinstance(exc, ModelConfigError | PoolTimeout | BudgetExceededError)
+    return isinstance(exc, ModelConfigError | PoolTimeout | BudgetExceededError | StateError)
 
 
 def load_local_env(root: Path) -> None:
@@ -90,16 +103,88 @@ def _print_update(update: Mapping[str, Any]) -> None:
                 typer.secho(f"  -> {call['name']} {args[:160]}", fg=typer.colors.BRIGHT_BLACK)
 
 
+def _kind(change_session: Any) -> str:
+    if change_session is None:
+        return "qa"
+    return "design" if change_session.ctx.design else "change"
+
+
+def _tracking(rt: Any, settings: Settings, run_id: str, thread_id: str, trigger: str) -> Any:
+    """Lease, run record and transcript for this turn (opsagent_agent.state), if wired."""
+    state_store = getattr(rt, "state", None)
+    if state_store is None:
+        return nullcontext(None)
+    from opsagent_agent.state import track_run  # noqa: PLC0415
+
+    return track_run(
+        state_store,
+        run_id=run_id,
+        thread_id=thread_id,
+        trigger=trigger,
+        requester=settings.requester,
+        kind=_kind(getattr(rt, "change", None)),
+    )
+
+
+def _can_park(rt: Any) -> bool:
+    state_store = getattr(rt, "state", None)
+    if state_store is not None and state_store.backend != "memory":
+        return True
+    typer.secho(
+        "note: --park needs durable state (Postgres or Cosmos DB); approvals are rejected",
+        fg=typer.colors.YELLOW,
+        err=True,
+    )
+    return False
+
+
+def _drive(
+    rt: Any, payload: Any, config: Mapping[str, Any], no_input: bool, park: bool
+) -> tuple[Any, bool]:
+    """Stream the graph until it ends, or until it pauses for approval and ``park`` says
+    to leave it waiting. Returns the final graph state and whether it was parked."""
+    from langgraph.types import Command  # noqa: PLC0415
+
+    while True:
+        for update in rt.graph.stream(payload, config, stream_mode="updates"):
+            _print_update(cast(Mapping[str, Any], update))
+        state = rt.graph.get_state(config)
+        if not state.interrupts:
+            return state, False
+        if park:
+            for i in state.interrupts:
+                typer.secho("\napproval waiting", fg=typer.colors.YELLOW, bold=True)
+                typer.echo(json.dumps(i.value, indent=2, default=str))
+            return state, True
+        payload = Command(resume={i.id: answer_for(i.value, no_input) for i in state.interrupts})
+
+
+def _first_payload(rt: Any, text: str | None, config: Mapping[str, Any], no_input: bool) -> Any:
+    if text is not None:
+        return {"messages": [{"role": "user", "content": text}]}
+    from langgraph.types import Command  # noqa: PLC0415
+
+    pending = list(rt.graph.get_state(config).interrupts)
+    if not pending:
+        thread = config["configurable"]["thread_id"]
+        raise SetupError(f"thread {thread} is not waiting for an approval")
+    return Command(resume={i.id: answer_for(i.value, no_input) for i in pending})
+
+
 def run_turn(
     rt: Any,
-    text: str,
+    text: str | None,
     thread_id: str,
     settings: Settings,
     no_input: bool,
     *,
     run_id: str | None = None,
     trigger: str = "chat",
+    park: bool = False,
 ) -> str:
+    """One turn on ``thread_id``. ``text`` None answers the approvals the thread is waiting
+    on (``opsagent runs continue``). ``park`` (with ``no_input``) leaves approvals waiting
+    instead of rejecting them, when the run state is durable."""
     run_id = run_id or str(uuid.uuid4())
     change_session = getattr(rt, "change", None)
     config: dict[str, Any] = {
@@ -116,19 +201,25 @@ def run_turn(
         meter.run_id, meter.trigger = run_id, trigger
         if change_session is None:
             meter.start_turn()
-    payload: Any = {"messages": [{"role": "user", "content": text}]}
-    while True:
-        for update in rt.graph.stream(payload, config, stream_mode="updates"):
-            _print_update(cast(Mapping[str, Any], update))
-        state = rt.graph.get_state(config)
-        if not state.interrupts:
-            break
-        from langgraph.types import Command  # noqa: PLC0415
-
-        payload = Command(resume={i.id: answer_for(i.value, no_input) for i in state.interrupts})
-    messages = cast(list[Any], state.values.get("messages") or [])
-    last: Any = messages[-1] if messages else None
-    answer = str(getattr(last, "text", "") or last.content) if last is not None else ""
+    park = park and no_input and _can_park(rt)
+    with _tracking(rt, settings, run_id, thread_id, trigger) as tracked:
+        payload = _first_payload(rt, text, config, no_input)
+        state, parked = _drive(rt, payload, config, no_input, park)
+        messages = cast(list[Any], state.values.get("messages") or [])
+        last: Any = messages[-1] if messages else None
+        answer = str(getattr(last, "text", "") or last.content) if last is not None else ""
+        if parked:
+            answer = (
+                f"{answer}\n\nWaiting for approval. Continue with: "
+                f"opsagent runs continue {thread_id}"
+            ).strip()
+        if tracked is not None:
+            tracked.record.status = "waiting" if parked else "done"
+            tracked.record.answer = answer
+            tracked.messages = messages
+            if meter is not None:
+                tracked.record.tokens = meter.tokens
+                tracked.record.cost = round(meter.cost, 4)
     if meter is not None:
         typer.secho(f"usage: {meter.summary()}", fg=typer.colors.BRIGHT_BLACK, err=True)
     url = rt.tracer.trace_url(run_id)
@@ -170,6 +261,7 @@ def ask(
     question: Annotated[str, typer.Argument(help="What to ask the agent.")],
     thread: ThreadOpt = None,
     no_input: AutoReject = False,
+    park: ParkOpt = False,
 ) -> None:
     """Ask the agent one question and print the answer."""
     root = Path(os.getcwd())
@@ -179,7 +271,7 @@ def ask(
         with cm as rt:
             for note in rt.notes:
                 typer.secho(f"note: {note}", fg=typer.colors.BRIGHT_BLACK, err=True)
-            typer.echo(run_turn(rt, question, thread_id, settings, no_input))
+            typer.echo(run_turn(rt, question, thread_id, settings, no_input, park=park))
     except Exception as exc:
         if _setup_error(exc):
             fail(exc)
@@ -396,3 +488,105 @@ def design(  # noqa: PLR0917 - typer command options
     for url in out.opened:
         typer.secho(f"design pull request: {url}", fg=typer.colors.GREEN, err=True)
     typer.secho(f"run: {out.run_id}", fg=typer.colors.BRIGHT_BLACK, err=True)
+
+
+# --- run state: pause flag, run records, parked runs (M10 slice 1) ---------------------------
+
+runs_app = typer.Typer(help="Runs the agent recorded, and runs waiting for an approval.")
+
+
+def state_docs(root: Path) -> tuple[Settings, Any]:
+    """Settings and the registry/run/control containers, without starting the agent (no
+    Foundry or OPA needed): Cosmos DB when OPSAGENT_COSMOS_ENDPOINT is set, else files."""
+    load_local_env(root)
+    settings = Settings()
+    from opsagent_agent.state import open_docs  # noqa: PLC0415
+
+    return settings, open_docs(settings, root)
+
+
+def _who(settings: Settings) -> str:
+    return os.environ.get("USERNAME") or os.environ.get("USER") or settings.requester
+
+
+def pause(
+    reason: Annotated[str, typer.Argument(help="Why, shown to every run that stops.")],
+) -> None:
+    """Pause the agent (kill switch): jobs refuse to start and running agents stop at their
+    next model or tool call (within about 30 seconds). With OPSAGENT_COSMOS_ENDPOINT set
+    this also pauses the jobs in Azure. `opsagent resume` undoes it."""
+    root = Path(os.getcwd())
+    try:
+        settings, docs = state_docs(root)
+        from opsagent_agent.state import CONTROL, PauseFlag  # noqa: PLC0415
+
+        PauseFlag(docs[CONTROL]).pause(reason, _who(settings))
+    except Exception as exc:
+        fail(exc)
+    where = "Cosmos DB" if settings.cosmos_endpoint else str(root / settings.state_dir)
+    typer.secho(f"paused ({where}). Undo with: opsagent resume", fg=typer.colors.YELLOW)
+
+
+def resume() -> None:
+    """Clear the pause flag set by `opsagent pause`."""
+    root = Path(os.getcwd())
+    try:
+        settings, docs = state_docs(root)
+        from opsagent_agent.state import CONTROL, PauseFlag  # noqa: PLC0415
+
+        flag = PauseFlag(docs[CONTROL])
+        was = flag.state(fresh=True)
+        flag.resume(_who(settings))
+    except Exception as exc:
+        fail(exc)
+    typer.echo("resumed" if was else "was not paused")
+
+
+@runs_app.command("list")
+def list_runs(
+    thread: ThreadOpt = None,
+    limit: Annotated[int, typer.Option("--limit", "-n", help="How many.")] = 20,
+) -> None:
+    """Recent runs, newest first: status, trigger, thread, cost and the transcript."""
+    root = Path(os.getcwd())
+    try:
+        _, docs = state_docs(root)
+        from opsagent_agent.state import CONTROL, RUNS, PauseFlag, RunLog  # noqa: PLC0415
+
+        paused = PauseFlag(docs[CONTROL]).state(fresh=True)
+        records = RunLog(docs[RUNS]).recent(limit, thread)
+    except Exception as exc:
+        fail(exc)
+    if paused:
+        from opsagent_agent.state import pause_text  # noqa: PLC0415
+
+        typer.secho(pause_text(paused), fg=typer.colors.YELLOW)
+    for r in records:
+        typer.echo(
+            f"{r.get('started_at')}  {r.get('status')!s:8}  {r.get('trigger')!s:12}  "
+            f"{r.get('thread_id')}  {float(r.get('cost') or 0):.2f} CAD  {r.get('id')}"
+        )
+        if r.get("status") in {"failed", "stopped"} and r.get("error"):
+            typer.secho(f"    {str(r['error'])[:200]}", fg=typer.colors.RED)
+        if r.get("transcript"):
+            typer.secho(f"    {r['transcript']}", fg=typer.colors.BRIGHT_BLACK)
+    if not records:
+        typer.echo("no runs recorded")
+
+
+@runs_app.command("continue")
+def continue_run(
+    thread: Annotated[str, typer.Argument(help="The thread waiting for an approval.")],
+) -> None:
+    """Answer the approvals a parked run (`--park`) is waiting on, then let it finish."""
+    root = Path(os.getcwd())
+    try:
+        settings, cm = _open(root)
+        with cm as rt:
+            for note in rt.notes:
+                typer.secho(f"note: {note}", fg=typer.colors.BRIGHT_BLACK, err=True)
+            typer.echo(run_turn(rt, None, thread, settings, no_input=False, trigger="continue"))
+    except Exception as exc:
+        if _setup_error(exc):
+            fail(exc)
+        raise

@@ -35,7 +35,7 @@ Merging the design PR is the sign-off. Nothing is deployed until then.
    alerts, and what it depends on. The landing zone already gives each environment an app
    identity `id-<name>-<env>`; use it (managed identity) rather than adding identities.
    Log Analytics is a component of the workload (one small workspace per environment with a
-   daily cap), like in `workloads/pilot`.
+   daily cap), like in `infra/templates/workload-reference`.
 5. **WAF review.** `waf_service_guide` for every service. Record at least one decision per
    pillar with its trade-off, and the recommendations you did not follow and why.
 6. **CAF alignment.** Landing zone placement (one resource group per environment,
@@ -46,21 +46,21 @@ Merging the design PR is the sign-off. Nothing is deployed until then.
 7. **Cost.** `azure_retail_prices` per component and environment (region canadacentral,
    the exact SKU, USD) and record what it returned under `pricing`: an hourly price is
    x 730 a month (a B1ms database at 0.0185 an hour is 13.5, not 0.5). Under the 40
-   envelope (pilot takes 26, a new workload gets at most 14) PostgreSQL runs in dev only
+   envelope (a new workload gets at most what the other landing zones leave) PostgreSQL runs in dev only
    (`environments: [dev]`), with `auto_stop: true` and `hours: 290`: db-schedule stops it
    nights and weekends (decided 2026-12-10). test and prd have no database; say what the
    app does there (for example in-memory or read-only) and list it under not_followed. Consumption tiers that scale to zero cost
    what is left after the free grant: `pricing.<env>.usage` is the billed units a month after
    the grant (0 when it stays inside it) and design_check checks monthly_cost >= unit_price
    x usage; write the usage behind it in design.md (requests, vCPU-seconds, GB a day). Every
-   metric alert costs about 0.55 a month (measured on refdata): a component's monthly_cost
+   metric alert costs about 0.55 a month (measured on a live workload, 2026-12-19): a component's monthly_cost
    is its price plus 0.55 per entry in `alerts`, and design_check denies less. Keep alerts
    few. Price
    every component in one `azure_retail_prices` call (a list of queries). Budgets: dev 3, test 2, prd 2 by
    default, raised only as far as the estimate needs plus about 30% headroom, each at most 25,
    and every landing zone together within 40 (read `workloads/*/landing-zone.bicepparam`).
-   A component may run in fewer environments (`environments: [dev]`), as pilot's database
-   does, to fit the budget.
+   A component may run in fewer environments (`environments: [dev]`), as the database in
+   `infra/templates/workload-reference` does, to fit the budget.
 8. **Write both files, run `design_check`, fix every deny.** Re-run after each edit.
 
 ## design.yaml

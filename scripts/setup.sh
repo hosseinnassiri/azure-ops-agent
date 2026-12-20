@@ -15,15 +15,14 @@
 #      branch protection
 #   4. local stack: local/.env, Docker Compose (Postgres, Neo4j, OPA, Langfuse), sandbox image
 #   5. deploys through GitHub Actions: deploy-governance, deploy-agent-lz, deploy-vending
-#      (workload landing zones, then the GitHub environments for them), and deploy-pilot with
-#      --with-pilot. Runs on the vend, opsagent and pilot-prd environments wait for your
-#      approval in the browser; the script prints the link and waits.
+#      (workload landing zones, then the GitHub environments for them). Runs on the vend and
+#      opsagent environments wait for your approval in the browser; the script prints the
+#      link and waits. Workloads are designed and built by the agent (opsagent design/build).
 #   6. local/.env again (Foundry endpoint, Log Analytics), graph migrate + sync, a first ask
 #
 # Options
 #   --subscription <name|id>   default: AZURE_SUBSCRIPTION_ID, else az's current subscription
 #   --budget-emails <a,b>      default: OPSAGENT_BUDGET_EMAILS, else the existing repo variable
-#   --with-pilot              also deploy the reference workload (dev, test; prd on approval)
 #   --skip-deploy              stop after step 4
 #   --no-ask                   skip the first agent question
 #   --check                    only run scripts/doctor.sh (read-only preflight) and stop
@@ -32,12 +31,11 @@ cd "$(dirname "$0")/.."
 
 subscription=${AZURE_SUBSCRIPTION_ID:-}
 budget_emails=${OPSAGENT_BUDGET_EMAILS:-}
-with_pilot=0 skip_deploy=0 ask=1
+skip_deploy=0 ask=1
 while [[ $# -gt 0 ]]; do
   case $1 in
     --subscription) subscription=$2; shift 2 ;;
     --budget-emails) budget_emails=$2; shift 2 ;;
-    --with-pilot) with_pilot=1; shift ;;
     --skip-deploy) skip_deploy=1; shift ;;
     --no-ask) ask=0; shift ;;
     --check) exec bash scripts/doctor.sh ;;
@@ -143,10 +141,9 @@ run_workflow() {
 step "5/6 deploys (GitHub Actions)"
 run_workflow deploy-governance.yml
 run_workflow deploy-agent-lz.yml
-# Workload landing zones (pilot's included), then their GitHub environments' client IDs.
+# Workload landing zones, then their GitHub environments' client IDs.
 run_workflow deploy-vending.yml
 bash scripts/bootstrap-github.sh >/dev/null
-if ((with_pilot)); then run_workflow deploy-pilot.yml; fi
 
 step "6/6 agent"
 bash scripts/local-env.sh

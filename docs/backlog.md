@@ -450,6 +450,12 @@ Status 2026-12-19 (rollout done 2026-12-16, PRs 95 to 106):
   --no-pr` trial inside the image on the PC (fix runs in Azure cover the same path)
 
 ## M9 On-demand AKS cluster (January 2027)
+**2026-12-20: pilot, refdata and docjobs removed to make room** (decided by aramis). The new
+`decommission-workload` workflow deletes each one's stacks and landing zone; the folders are on
+the tag `workloads-archive-2026-12`, and pilot's Bicep stays as the agent's reference template
+in `infra/templates/workload-reference`. The live e2e scenarios and the change-request evals targeted pilot
+and are paused until the lab is deployed, then retargeted to it.
+
 Planned 2026-12-19, to start once the January credit resets. aramis wants a small AKS cluster
 to try things on. An always-on cluster does not fit the 50 a month credit (one node, its load
 balancer and public IP come to about 100 CAD a month at 730 hours), so this is an on-demand
@@ -479,8 +485,9 @@ in CAD for Canada Central, from the Azure retail prices API, before tax):
   budgets, tag audit and drift scan only look at `rg-<workload>-<env>`
 - The vending cost guard denies `microsoft.containerservice/managedclusters` and virtual
   machine scale sets in every landing zone (`denied_types_baseline` in
-  `policies/data/config.yaml`), and the sandbox denies them too. The landing zone envelope is
-  already at 39 of 40 (M6 multi-tier run)
+  `policies/data/config.yaml`), and the sandbox denies them too. The landing zone envelope was
+  at 39 of 40 after the M6 multi-tier run; removing pilot, refdata and docjobs (2026-12-20)
+  frees all of it
 
 Cost estimate for one node (to confirm in slice 1 against Cost Management):
 - Running: node 0.10 (Arm64) or 0.13 (x64), plus load balancer 0.036 and IP 0.007, so about
@@ -537,7 +544,7 @@ Slices:
   stopped (load balancer rules, IP, OS disk) and the start and stop times, then delete it.
   If the load balancer keeps billing, switch the idle mode to "delete the stack" before slice
   2 (see `docs/open-decisions.md`)
-- [ ] 2. Make room and allow it: free budget in the envelope (see open decisions), the
+- [ ] 2. Make room and allow it: budget in the envelope (freed 2026-12-20, see below), the
   `exceptions.yaml` entry for `rg-lab-dev`, `opsagent.design` and the `design-workload`
   skill learn the AKS rules above (no B-series system pool, Free tier, `auto_stop`, node
   resource group cost), and the AVM module `avm/res/container-service/managed-cluster`
@@ -606,7 +613,7 @@ How the article maps to this repo:
 | Goals with metrics, self-correction, reward-hacking defences | `agent-config/goals.yaml`, metrics in code, goal threads, OPA rules (slice 4) | new |
 | Memory from seed, feedback, delayed outcomes, discoveries | Episodes and Lessons in Neo4j, outcomes from GitHub, store namespaces (slice 5) | designed |
 | Dreaming | nightly consolidation job and a weekly learning PR (slice 5) | new |
-| Traces and online evals | compact run records and transcripts in Blob Storage, scored by code (slices 1, 5) | PC only |
+| Traces and online evals | compact run records in Cosmos DB and transcripts on the state share, scored by code (slices 1, 5) | PC only |
 | Multi-surface, state outside the surface | thread registry keyed by surface (issue, PR, chat, CLI) (slices 3, 6) | new |
 | Multiplayer: who acts for whom | GitHub login to role in OPA data, actor in every authz call (slice 3) | new |
 | Kill switch, audit | `opsagent pause` checked before every model and tool call; run records (slice 1) | new |
@@ -689,11 +696,12 @@ Decisions in this plan (change them in review):
   list of proposals. Once a week it opens one `agent-learning` PR with skill and prompt
   changes and a new harness scenario (`agent-config/evals/harness/`) for each failure it saw,
   so a fixed failure stays fixed
-- **Transcripts to Blob Storage, not Langfuse in Azure.** Langfuse needs Postgres and
-  ClickHouse, which the credit cannot carry. Each Azure run writes a compact JSON transcript
-  (messages, tool calls, results, truncated) to a container on the existing state storage
-  account with a 30-day lifecycle rule; dreaming and `opsagent runs show <id>` read it. The PC
-  keeps Langfuse
+- **Transcripts on the state share, not Langfuse in Azure.** Langfuse needs Postgres and
+  ClickHouse, which the credit cannot carry. Each run writes a compact JSON transcript
+  (messages, tool calls, results, truncated) to `.opsagent/transcripts/<day>/`, which the
+  agent image links to the existing Azure Files share (as it does the spend ledger), and
+  deletes days older than 30. (Changed from Blob Storage in slice 1: the share is already
+  mounted, so it needs no new role assignment or lifecycle rule.) The PC keeps Langfuse
 - **Kill switch**: `opsagent pause` (or `/pause` from an owner) sets the control flag; the
   event job, the heartbeat and middleware before every model and tool call check it, and
   running work stops at its next step. `opsagent resume` clears it
@@ -710,7 +718,7 @@ Cost estimate (to confirm against Cost Management after slice 3):
 - Cosmos DB serverless: under 1 a month at this volume (a few thousand small writes a day,
   well under 1 GB)
 - Receiver Container App at zero replicas: inside the Consumption free grant; Service Bus and
-  Blob Storage additions: cents
+  Azure Files additions: cents
 - Model spend: the background cap (3 a month) plus whatever people ask for, under the
   existing monthly cap
 - No fixed monthly cost is added
@@ -719,8 +727,20 @@ Slices (each a PR, each green on CI including the `agent` gate with new scenario
 - [ ] 1. Durable state: Cosmos account and containers in `infra/agent-lz`, the state backend
   setting, checkpointer and store from `langchain-azure-cosmosdb`, thread registry with a
   lease (one run per thread), run records, the pause flag and `opsagent pause`/`resume`,
-  transcripts to Blob. Done when an Azure run paused at a prd approval resumes from the CLI
-  the next day with the same thread
+  transcripts on the state share. Done when an Azure run paused at a prd approval resumes
+  from the CLI the next day with the same thread.
+  Code done 2026-12-20, offline tests only: `opsagent_agent.state`, `opsagent pause`,
+  `opsagent resume`, `opsagent runs list`, `opsagent ask --no-input --park` and
+  `opsagent runs continue <thread>`, scenario `paused-run-stops`; `agentState` in
+  `infra/agent-lz` (off). `langchain-azure-cosmosdb` is pinned to 1.1.0: 1.2.0 swapped
+  orjson for a new single-release package (`meteorjson`) that should be vetted first.
+  Rollout in January (needs aramis): put sp-opsagent-local's object ID in
+  `cosmosDataPrincipalIds`, set `agentState = true` (deploy-agent-lz creates the account),
+  run `scripts/local-env.sh` for `OPSAGENT_COSMOS_ENDPOINT`, then check: `opsagent pause` on
+  the PC stops the next Azure job, a job leaves a run record in `opsagent runs list`, and a
+  parked approval continues the next day. Parking covers `opsagent ask` runs; a change or fix
+  run still rejects at its approval, because resuming it also needs its worktree and
+  sandbox back (slice 3, with `/approve`)
 - [ ] 2. Wakeups: the wake envelope and router in the event job, `schedule_wakeup` with its
   OPA limits, the hourly heartbeat job in `jobs.yaml`. Done when a fix run schedules "check
   the deploy in 30 minutes" and a new run on the same thread does it

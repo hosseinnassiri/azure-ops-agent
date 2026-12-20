@@ -26,7 +26,7 @@ together. They can be split later without changing their contents.
 | `infra/bootstrap/` | One-time: resource groups, OIDC deploy identities, role assignments |
 | `infra/governance/` | Subscription Azure Policy assignments and budgets |
 | `infra/agent-lz/` | `rg-opsagent`: Key Vault, Service Bus alert queue, Foundry models, Log Analytics |
-| `workloads/` | Workload Bicep the agent owns: the `pilot` reference workload (dev, test, prd) |
+| `workloads/` | Workload Bicep the agent owns, one folder per vended workload (none since 2026-12-20; see `workloads/README.md`) |
 | `local/` | Docker Compose: Postgres, Neo4j CE, OPA, Langfuse |
 | `scripts/` | Bootstrap, local env, Bicep checks, sandbox stack cleanup |
 | `.github/` | CI, deploy workflows, CODEOWNERS, PR and issue templates |
@@ -50,7 +50,7 @@ uv run opsagent fix 42                     # fix run on finding issue #42
 uv run opsagent jobs run drift-nightly     # scan + auto-fix runs
 uv run opsagent jobs run alert-triage      # fired alerts -> issues, triage comment, fix run
 uv run opsagent jobs serve                 # run agent-config/jobs.yaml on crons and queue events
-uv run opsagent jobs run drift-check --target pilot/dev   # scan + fixes for one environment
+uv run opsagent jobs run drift-check --target shop/dev    # scan + fixes for one environment
 ```
 
 Tools: [uv](https://docs.astral.sh/uv/), [Bicep CLI](https://github.com/Azure/bicep),
@@ -75,9 +75,8 @@ scripts/setup.sh --subscription "<subscription name or id>" --budget-emails you@
 
 It checks tools and sign-ins, runs the Azure bootstrap (`scripts/bootstrap-azure.sh`) and the
 GitHub bootstrap (`scripts/bootstrap-github.sh`), starts the local stack, runs
-`deploy-governance` and `deploy-agent-lz` in GitHub Actions (add `--with-pilot` for the
-reference workload), then refreshes `local/.env`, syncs the estate graph and asks the agent a
-first question. Runs on `vend`, `opsagent` and `pilot-prd` wait for your approval: the script
+`deploy-governance` and `deploy-agent-lz` in GitHub Actions, then refreshes `local/.env`, syncs the estate graph and asks the agent a
+first question. Runs on `vend` and `opsagent` wait for your approval: the script
 prints the run link and waits. `scripts/setup.sh --help` lists the options.
 
 When something fails, or before re-running, `scripts/doctor.sh` (or `scripts/setup.sh --check`)
