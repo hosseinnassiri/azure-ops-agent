@@ -59,15 +59,29 @@ def _bare(value: Any) -> Any:
     return value
 
 
+def _expression(value: Any) -> bool:
+    """A template expression what-if could not evaluate, such as ``[if(equals(reference(...)
+    .sku.name, 'Premium'), parameters('x'), null())]``. ``[[`` escapes a literal ``[``."""
+    return (
+        isinstance(value, str)
+        and value.startswith("[")
+        and not value.startswith("[[")
+        and value.endswith("]")
+    )
+
+
 def _same(before: Any, after: Any) -> bool:
     """What-if noise that is not drift:
     - the template sends null for a property it does not set (an AVM module passing an
       unset optional parameter): Azure keeps the live value, so nothing changes;
+    - the template side is still an unevaluated expression (what-if does not resolve
+      ``reference()`` to a live resource), so there is no Bicep value to compare: seen on the
+      Service Bus AVM queue ``maxMessageSizeInKilobytes`` (issues #107 to #109);
     - the values differ only by empty lists, empty objects or nulls on one side (Azure
       returns ``ipRules: []`` where the template sent nothing, or the other way round).
     A property the template leaves out entirely is a ``Delete`` property change, which an
     incremental deploy does not remove either, so it is skipped before this."""
-    return after is None or _bare(before) == _bare(after)
+    return after is None or _expression(after) or _bare(before) == _bare(after)
 
 
 def _short(value: Any) -> Any:

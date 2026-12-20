@@ -151,6 +151,21 @@ def test_flatten_drops_defaults_azure_leaves_out() -> None:
     assert flatten_whatif(deny)[0]["properties"] == ["properties.networkAcls"]
 
 
+def test_flatten_drops_unevaluated_property_expressions() -> None:
+    """Issues #107 to #109: what-if leaves reference() unresolved on the Service Bus queue."""
+    size = {"path": "properties.maxMessageSizeInKilobytes", "propertyChangeType": "Modify"}
+    expr = (
+        "[if(equals(reference('/subscriptions/x/resourceGroups/rg/providers/"
+        "Microsoft.ServiceBus/namespaces/sb', '2024-01-01', 'full').sku.name, 'Premium'), "
+        "parameters('maxMessageSizeInKilobytes'), null())]"
+    )
+    assert flatten_whatif(_modify({**size, "before": 256, "after": expr}))[0]["properties"] == []
+    literal = _modify({**size, "before": "a", "after": "[[not an expression]"})
+    assert flatten_whatif(literal)[0]["properties"] == ["properties.maxMessageSizeInKilobytes"]
+    real = _modify({**size, "before": 256, "after": 1024})
+    assert flatten_whatif(real)[0]["properties"] == ["properties.maxMessageSizeInKilobytes"]
+
+
 def test_flatten_skips_unevaluated_resource_ids() -> None:
     garbled = "[filter(...), lambda('x', not(empty(lambdaVariables('x')))))[1])]"
     assert flatten_whatif(_modify(rid=garbled, change="Unsupported")) == []
