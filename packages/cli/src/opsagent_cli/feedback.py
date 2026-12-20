@@ -39,6 +39,7 @@ from opsagent_cli.agent import (
     load_settings,
     new_run_id,
     run_change,
+    state_docs,
 )
 
 jobs_app = typer.Typer(help="Scheduled jobs, run by hand or by the scheduler.")
@@ -284,6 +285,22 @@ def _drift(root: Path, max_fixes: int | None, only: Sequence[Any]) -> int:
     return failed + _fix_all(root, todo)
 
 
+def _refuse_when_paused(root: Path, name: str) -> None:
+    """Jobs (scans included, which call no model) do not start while `opsagent pause` is
+    set. An unreachable state store does not block them: the runs check again."""
+    from opsagent_agent.state import CONTROL, PauseFlag, pause_text  # noqa: PLC0415
+
+    try:
+        _, docs = state_docs(root)
+        paused = PauseFlag(docs[CONTROL]).state(fresh=True)
+    except Exception as exc:
+        typer.secho(f"note: pause flag unreadable ({exc}); starting", err=True)
+        return
+    if paused:
+        typer.secho(f"job {name} not started: {pause_text(paused)}", fg=typer.colors.YELLOW)
+        raise typer.Exit(code=0)
+
+
 @jobs_app.command("run")
 def run_job(
     name: Annotated[
@@ -302,6 +319,7 @@ def run_job(
     if name == "drift-check" and not only:
         fail(ValueError("drift-check needs --target <workload>/<env>"))
     root = Path(os.getcwd())
+    _refuse_when_paused(root, name)
     typer.echo(f"job {name} started {datetime.now(UTC):%Y-%m-%d %H:%M:%S} UTC")
     try:
         if name == "alert-triage":

@@ -72,6 +72,10 @@ if command -v az >/dev/null && az account show >/dev/null 2>&1; then
     put OPSAGENT_SERVICEBUS_QUEUE "$(jq -r .serviceBusQueue.value <<<"$outputs")"
     put OPSAGENT_KEYVAULT_URI "$(jq -r .keyVaultUri.value <<<"$outputs")"
     put OPSAGENT_LOG_ANALYTICS_WORKSPACE_ID "$(jq -r .logAnalyticsWorkspaceId.value <<<"$outputs")"
+    # M10: with durable state on, `opsagent pause` and `runs list` on the PC use the same
+    # Cosmos DB account as the jobs (needs sp-opsagent-local in cosmosDataPrincipalIds).
+    cosmos=$(jq -r '.cosmosEndpoint.value // empty' <<<"$outputs")
+    [[ -n "$cosmos" ]] && put OPSAGENT_COSMOS_ENDPOINT "$cosmos"
   else
     echo "note: stk-opsagent not found yet; run deploy-agent-lz, then this script again"
   fi

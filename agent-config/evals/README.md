@@ -51,6 +51,9 @@ expect:                                    # each key is optional; lists are exa
 Delegation is a `task` call: `{call: task, args: {subagent_type: verifier, description: ...}}`,
 followed by that subagent's turns. Use `calls: [...]` for parallel tool calls.
 
+`pause_after: <tool>` sets the pause flag (`opsagent pause`) once that stub tool has run; the
+run must stop at its next model or tool call (`paused-run-stops`).
+
 `known_issue: <text>` marks wanted behaviour the agent does not have yet. The test is a strict
 xfail: it fails as soon as the behaviour is fixed, so the marker gets removed with the fix.
 

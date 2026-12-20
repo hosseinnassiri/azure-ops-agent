@@ -606,7 +606,7 @@ How the article maps to this repo:
 | Goals with metrics, self-correction, reward-hacking defences | `agent-config/goals.yaml`, metrics in code, goal threads, OPA rules (slice 4) | new |
 | Memory from seed, feedback, delayed outcomes, discoveries | Episodes and Lessons in Neo4j, outcomes from GitHub, store namespaces (slice 5) | designed |
 | Dreaming | nightly consolidation job and a weekly learning PR (slice 5) | new |
-| Traces and online evals | compact run records and transcripts in Blob Storage, scored by code (slices 1, 5) | PC only |
+| Traces and online evals | compact run records in Cosmos DB and transcripts on the state share, scored by code (slices 1, 5) | PC only |
 | Multi-surface, state outside the surface | thread registry keyed by surface (issue, PR, chat, CLI) (slices 3, 6) | new |
 | Multiplayer: who acts for whom | GitHub login to role in OPA data, actor in every authz call (slice 3) | new |
 | Kill switch, audit | `opsagent pause` checked before every model and tool call; run records (slice 1) | new |
@@ -689,11 +689,12 @@ Decisions in this plan (change them in review):
   list of proposals. Once a week it opens one `agent-learning` PR with skill and prompt
   changes and a new harness scenario (`agent-config/evals/harness/`) for each failure it saw,
   so a fixed failure stays fixed
-- **Transcripts to Blob Storage, not Langfuse in Azure.** Langfuse needs Postgres and
-  ClickHouse, which the credit cannot carry. Each Azure run writes a compact JSON transcript
-  (messages, tool calls, results, truncated) to a container on the existing state storage
-  account with a 30-day lifecycle rule; dreaming and `opsagent runs show <id>` read it. The PC
-  keeps Langfuse
+- **Transcripts on the state share, not Langfuse in Azure.** Langfuse needs Postgres and
+  ClickHouse, which the credit cannot carry. Each run writes a compact JSON transcript
+  (messages, tool calls, results, truncated) to `.opsagent/transcripts/<day>/`, which the
+  agent image links to the existing Azure Files share (as it does the spend ledger), and
+  deletes days older than 30. (Changed from Blob Storage in slice 1: the share is already
+  mounted, so it needs no new role assignment or lifecycle rule.) The PC keeps Langfuse
 - **Kill switch**: `opsagent pause` (or `/pause` from an owner) sets the control flag; the
   event job, the heartbeat and middleware before every model and tool call check it, and
   running work stops at its next step. `opsagent resume` clears it
@@ -710,7 +711,7 @@ Cost estimate (to confirm against Cost Management after slice 3):
 - Cosmos DB serverless: under 1 a month at this volume (a few thousand small writes a day,
   well under 1 GB)
 - Receiver Container App at zero replicas: inside the Consumption free grant; Service Bus and
-  Blob Storage additions: cents
+  Azure Files additions: cents
 - Model spend: the background cap (3 a month) plus whatever people ask for, under the
   existing monthly cap
 - No fixed monthly cost is added
@@ -719,8 +720,20 @@ Slices (each a PR, each green on CI including the `agent` gate with new scenario
 - [ ] 1. Durable state: Cosmos account and containers in `infra/agent-lz`, the state backend
   setting, checkpointer and store from `langchain-azure-cosmosdb`, thread registry with a
   lease (one run per thread), run records, the pause flag and `opsagent pause`/`resume`,
-  transcripts to Blob. Done when an Azure run paused at a prd approval resumes from the CLI
-  the next day with the same thread
+  transcripts on the state share. Done when an Azure run paused at a prd approval resumes
+  from the CLI the next day with the same thread.
+  Code done 2026-12-20, offline tests only: `opsagent_agent.state`, `opsagent pause`,
+  `opsagent resume`, `opsagent runs list`, `opsagent ask --no-input --park` and
+  `opsagent runs continue <thread>`, scenario `paused-run-stops`; `agentState` in
+  `infra/agent-lz` (off). `langchain-azure-cosmosdb` is pinned to 1.1.0: 1.2.0 swapped
+  orjson for a new single-release package (`meteorjson`) that should be vetted first.
+  Rollout in January (needs aramis): put sp-opsagent-local's object ID in
+  `cosmosDataPrincipalIds`, set `agentState = true` (deploy-agent-lz creates the account),
+  run `scripts/local-env.sh` for `OPSAGENT_COSMOS_ENDPOINT`, then check: `opsagent pause` on
+  the PC stops the next Azure job, a job leaves a run record in `opsagent runs list`, and a
+  parked approval continues the next day. Parking covers `opsagent ask` runs; a change or fix
+  run still rejects at its approval, because resuming it also needs its worktree and
+  sandbox back (slice 3, with `/approve`)
 - [ ] 2. Wakeups: the wake envelope and router in the event job, `schedule_wakeup` with its
   OPA limits, the hourly heartbeat job in `jobs.yaml`. Done when a fix run schedules "check
   the deploy in 30 minutes" and a new run on the same thread does it

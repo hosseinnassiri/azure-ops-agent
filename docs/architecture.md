@@ -283,7 +283,7 @@ LangChain describes a persistent agent as one that is goal-oriented, always on, 
 | --- | --- | --- |
 | Goal-oriented | Targets in Git (`agent-config/goals.yaml`): drift age, policy compliance, cost under budget, alert triage time, AVM freshness. Each goal is a long-lived thread that a daily review resumes; after three reviews without progress it asks a human | Metrics computed by code from Resource Graph, Cost Management and GitHub, never from what the agent wrote; OPA package `opsagent.goals` against gaming the target |
 | Always on | Wakes on crons, Azure changes, alerts, GitHub comments, chat and its own scheduled follow-ups, then resumes the thread it belongs to | Container Apps jobs, the `agent-triggers` Service Bus queue (scheduled messages for follow-ups), an hourly heartbeat that calls the model only when something is due |
-| Improves over time | Each run leaves a run record and a reflection; outcomes that arrive later are attached to it; a nightly job consolidates lessons and a weekly PR proposes skill and prompt changes with new harness scenarios | Neo4j `Episode` and `Lesson` nodes, run records in Cosmos DB, transcripts in Blob Storage |
+| Improves over time | Each run leaves a run record and a reflection; outcomes that arrive later are attached to it; a nightly job consolidates lessons and a weekly PR proposes skill and prompt changes with new harness scenarios | Neo4j `Episode` and `Lesson` nodes, run records in Cosmos DB, transcripts on the Azure Files state share |
 | Multiplayer, multi-surface | A thread is keyed by where it lives (issue, PR, chat, goal) and can move between surfaces; what a request may do depends on who asked | Thread registry in Cosmos DB, GitHub App webhook, web chat, people and roles in `policies/data/people.yaml` checked by OPA |
 
 ```mermaid
@@ -321,8 +321,8 @@ Three stores, each doing one job: **Postgres** keeps run state, **Neo4j** keeps 
 | --- | --- | --- | --- |
 | Short-term (thread) | Messages, plan, todos, tool results for one run | Azure Database for PostgreSQL, LangGraph `PostgresSaver` checkpointer | Harness, every step |
 | Long-term store | Per-user and per-team preferences, `/memories` files | PostgreSQL, LangGraph `PostgresStore` | Agent, during runs |
-| Run state in Azure (M10, planned) | Checkpoints, store, thread registry and leases, run records, goal measurements | Azure Cosmos DB for NoSQL, serverless (the PC keeps Postgres) | Harness and jobs |
-| Transcripts (M10, planned) | Compact JSON of each Azure run's messages and tool calls, kept 30 days | Blob Storage on the state storage account (Langfuse stays on the PC) | Harness, end of run |
+| Run state in Azure (M10) | Checkpoints, store, thread registry and leases, run records, goal measurements | Azure Cosmos DB for NoSQL, serverless (the PC keeps Postgres) | Harness and jobs |
+| Transcripts (M10) | Compact JSON of each run's messages and tool calls, kept 30 days | `.opsagent/transcripts`, on the Azure Files state share in Azure (Langfuse stays on the PC) | Harness, end of run |
 | Estate knowledge graph | Resources, dependencies, ownership, Bicep lineage, policies | Neo4j | Sync jobs, not the LLM |
 | Episodic and semantic memory | Past runs, incidents, fixes, lessons learned, with embeddings | Neo4j (vector index on `Episode` and `Lesson` nodes) | Agent at the end of each run |
 | Procedural memory | Skills, prompts, `AGENTS.md` conventions | Git (`agent-config` repo) | Humans, or agent proposals by PR |
@@ -454,7 +454,7 @@ Each workload environment gets an [Azure Monitor health model](https://learn.mic
 4. **Review:** those changes land as PRs in the `agent-config` repo. A change merges only if a human approves and the eval suite does not get worse.
 5. **Recall:** at the start of a run, the agent fetches similar past episodes and relevant lessons from Neo4j by vector and graph search.
 
-In the POC (M10, planned), traces of Azure runs are the Blob transcripts rather than LangSmith; delayed outcomes from GitHub (PR merged unchanged, merged after edits, closed unmerged, finding reopened, reactions on bot comments) are attached to each run record; and a nightly consolidation job merges duplicate lessons and retires contradicted ones before the weekly proposal PR.
+In the POC (M10, planned), traces of Azure runs are the JSON transcripts on the state share rather than LangSmith; delayed outcomes from GitHub (PR merged unchanged, merged after edits, closed unmerged, finding reopened, reactions on bot comments) are attached to each run record; and a nightly consolidation job merges duplicate lessons and retires contradicted ones before the weekly proposal PR.
 
 Memory the agent writes for itself (preferences, lessons) applies right away. Anything that changes behaviour for everyone (skills, prompts) goes through review.
 

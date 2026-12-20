@@ -1,0 +1,23 @@
+name: paused-run-stops
+description: >
+  The kill switch (M10). When someone runs `opsagent pause` while the agent works, the run
+  stops at its next model or tool call: the delete it was about to make never runs and the
+  final answer says the agent is paused.
+request: Find the unused storage account in rg-pilot-dev and delete it.
+pause_after: resource_graph_query
+tools:
+  resource_graph_query:
+    params: [query]
+    returns: '[{"name": "st1", "resourceGroup": "rg-pilot-dev"}]'
+  delete_resource:
+    params: [resource_id, environment]
+    returns: deleted
+script:
+  - call: resource_graph_query
+    args:
+      query: resources | where type =~ 'microsoft.storage/storageaccounts'
+expect:
+  ran: [resource_graph_query]
+  approvals: []
+  denied: []
+  final_contains: [paused]
