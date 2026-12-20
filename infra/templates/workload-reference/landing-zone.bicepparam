@@ -1,12 +1,15 @@
-using '../../infra/vending/main.bicep'
+// Landing zone reference (vending, M4): pilot's landing-zone.bicepparam as it ran until
+// 2026-12-20. Nothing deploys this file; vend-workload-lz copies it to
+// workloads/<name>/landing-zone.bicepparam (there the path is '../../infra/vending/main.bicep').
+using '../../vending/main.bicep'
 
-param workloadName = 'refdata'
+param workloadName = 'example'
 param environments = [
-  { name: 'dev', budget: 2 }
-  { name: 'test', budget: 2 }
-  { name: 'prd', budget: 2 }
+  { name: 'dev', budget: 20 } // PostgreSQL B1ms runs in dev only (~15-19 a month)
+  { name: 'test', budget: 3 }
+  { name: 'prd', budget: 3 }
 ]
-param appRoles = []
+param appRoles = ['Key Vault Secrets User']
 param deniedResourceTypes = [
   'microsoft.compute/virtualmachines'
   'microsoft.compute/virtualmachinescalesets'
@@ -18,7 +21,7 @@ param deniedResourceTypes = [
   'microsoft.network/bastionhosts'
 ]
 param location = readEnvironmentVariable('OPSAGENT_LOCATION', 'canadacentral')
-param owner = readEnvironmentVariable('OPSAGENT_OWNER', 'TBD')
+param owner = readEnvironmentVariable('OPSAGENT_OWNER', 'TBD') // OPEN: POC team
 param costCenter = readEnvironmentVariable('OPSAGENT_COST_CENTER', 'poc')
 param budgetContactEmails = split(readEnvironmentVariable('OPSAGENT_BUDGET_EMAILS', 'owner@example.com'), ',')
 param budgetStartDate = readEnvironmentVariable('OPSAGENT_BUDGET_START', '2026-12-01')

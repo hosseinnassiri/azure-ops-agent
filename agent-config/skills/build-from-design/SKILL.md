@@ -32,14 +32,15 @@ Follow the `vend-workload-lz` skill, with these values from design.yaml:
   `{ name, budget }` with the design's budget (no `addressPrefix` unless a component needs a
   VNet, which the POC designs do not).
 - `appRoles` = `app_roles` (an empty list stays `[]`).
-- `deniedResourceTypes`: pilot's list, unchanged.
+- `deniedResourceTypes`: the list in `infra/templates/workload-reference/landing-zone.bicepparam`, unchanged.
 Only `workloads/<name>/landing-zone.bicepparam` changes in this step.
 
 ## Step 2: workload (bicep_author)
 
 Write `workloads/<name>/main.bicep` and `<env>.bicepparam` for each design environment.
-Copy the structure of `workloads/pilot/main.bicep`, which is held to its own design
-(`workloads/pilot/design/`):
+Copy the structure of `infra/templates/workload-reference/main.bicep` (the reference template: an API with a
+Key Vault and a dev-only database, held to its own design in `infra/templates/workload-reference/design/`; nothing
+deploys it):
 - Parameters `workloadName`, `environmentName` (`@allowed(['dev','test','prd','sandbox'])`),
   `runId`, `location`, `tags`; the `isSandbox`/`envKey`/`names` variables; the vended app
   identity `id-<name>-<env>` as `existing` (a sandbox run makes its own); `allTags` on
@@ -47,7 +48,7 @@ Copy the structure of `workloads/pilot/main.bicep`, which is held to its own des
 - One module per component: the design's `module` (`br/public:avm/...`, pinned to the exact
   latest version from `list_avm_metadata` or `opsagent-avm-versions`), the design's SKU per
   environment as a parameter whose value is set in each `<env>.bicepparam`.
-- A component in fewer environments: a bool parameter (`databaseEnabled` in pilot), `true`
+- A component in fewer environments: a bool parameter (`databaseEnabled` in the reference), `true`
   by default and `false` in the parameter files of the other environments, and `if (...)`
   on its module and on anything that reads its outputs.
 - `auth`: managed identity or Entra ID only (no keys, local auth off where the module
@@ -59,10 +60,13 @@ Copy the structure of `workloads/pilot/main.bicep`, which is held to its own des
   where the module has it. A Container Apps environment uses
   `appLogsConfiguration: { destination: 'azure-monitor' }` plus a diagnostic setting with
   `logAnalyticsDestinationType: 'Dedicated'` and the ContainerAppConsoleLogs and
-  ContainerAppSystemLogs categories, as in pilot. Never `destination: 'log-analytics'`: AVM
+  ContainerAppSystemLogs categories, as in the reference. Never `destination: 'log-analytics'`: AVM
   workspaces turn local auth off, so that feed is silently dropped.
 - `alerts`: one `br/public:avm/res/insights/metric-alert` per entry, off in the sandbox,
-  no action group (the agent polls fired alerts), as refdata's `apiErrors`. Because alerts are
+  no action group (the agent polls fired alerts): `scopes: [<module>.outputs.resourceId]`,
+  `targetResourceType`, `targetResourceRegion: location`, `windowSize: 'PT5M'`, and
+  `criteria` of `odata.type` `Microsoft.Azure.Monitor.SingleResourceMultipleMetricCriteria`
+  with one `StaticThresholdCriterion`. Because alerts are
   off in the sandbox, a wrong `metricName` only fails in dev: use the "Name in REST API"
   from Learn's "Supported metrics for <type>" page, never the portal display name. Known
   good: Container Apps `Requests` (dimension `statusCodeCategory`), `RestartCount`,
@@ -80,7 +84,7 @@ Copy the structure of `workloads/pilot/main.bicep`, which is held to its own des
   image has that path. With Entra ID sign-in on the app, use `unauthenticatedClientAction:
   'Return401'`; the smoke test counts 401/403 as up.
 - Once the app has a readiness endpoint that checks its dependencies as the app identity
-  (pilot's `/readyz`), also output `readyUrl`: the post-deploy check then needs HTTP 200
+  (the reference's `/readyz`), also output `readyUrl`: the post-deploy check then needs HTTP 200
   there, not just an answer. Leave it out for the placeholder image and for apps behind
   sign-in (their readiness path would answer 401).
 - A queue (Service Bus Basic, `br/public:avm/res/service-bus/namespace`): copy
@@ -98,11 +102,11 @@ Copy the structure of `workloads/pilot/main.bicep`, which is held to its own des
   `healthUrl`; the smoke test checks the API only.
 
 - **Health model (M7).** Every workload gets `infra/modules/health-model.bicep` as module
-  `healthModel`, copied from pilot's "Health model" section: parameters `healthModelEnabled`
-  and `healthModelInSandbox` (both `true` by default) (keep it in the sandbox: docjobs turned it off there and
-  a bad entity name only failed in dev), names `hm: 'hm-<name>-<envKey>'` and
+  `healthModel`, copied from the reference's "Health model" section: parameters `healthModelEnabled`
+  and `healthModelInSandbox` (both `true` by default) (keep it in the sandbox: a workload that turned it off
+  there found a bad entity name only in dev), names `hm: 'hm-<name>-<envKey>'` and
   `healthId: 'id-<name>-<envKey>-health'`, the vended health identity as `existing` (a
-  sandbox run creates its own and gives it Reader, as pilot does), `unhealthyAlertSeverity`
+  sandbox run creates its own and gives it Reader, as the reference does), `unhealthyAlertSeverity`
   `Sev1` (none in the sandbox), `degradedAlertSeverity` `Sev3` in test and prd only, and the
   output `healthModelName`. Entities, from design.yaml:
   - One entity per component, `name` = the component's name (at least 3 characters: the
@@ -122,7 +126,7 @@ Copy the structure of `workloads/pilot/main.bicep`, which is held to its own des
     environment; when the design lists more alerts, keep the ones on the user-facing
     component first and say in the pull request which you left out.
   The model costs 0.30 USD a month per metric signal and nothing for Resource Health; it is
-  a supporting resource, so the design does not list it. `workloads/refdata/main.bicep` is
+  a supporting resource, so the design does not list it. `infra/templates/workload-reference/main.bicep` is
   a built example.
 
 Then `bicep format` each file, `get_deployment_snapshot` on each `<env>.bicepparam`,

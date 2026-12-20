@@ -39,8 +39,8 @@ How to work:
   public endpoint for rg-<name>-<env> (the POC has no private endpoints; say so in the
   design). Diagnostics to Log Analytics and at least one alert per component.
 - Cost is a requirement here: the subscription has about 50 a month for everything, and a
-  new workload gets at most what is left of the landing zone envelope (14 while pilot holds
-  26). Prefer consumption and serverless tiers and scale to zero. A database is PostgreSQL
+  new workload gets at most what is left of the landing zone envelope (40 minus the
+  budgets in every workloads/*/landing-zone.bicepparam). Prefer consumption and serverless tiers and scale to zero. A database is PostgreSQL
   Flexible B1ms in dev only, stopped nights and weekends (`auto_stop: true`, `hours: 290`);
   test and prd have none. Say what you would change for real production.
 - Every WAF pillar gets at least one decision with its trade-off. Name what you left out on

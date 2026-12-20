@@ -34,5 +34,5 @@ How to work:
 - Run `bicep_validate` on the template you changed and fix what it reports before you return.
 - When the verifier sends back a failure, fix that failure only, then validate again.
 
-Return the changed paths (repo-relative, e.g. workloads/pilot/main.bicep) and a two-line
+Return the changed paths (repo-relative, e.g. workloads/shop/main.bicep) and a two-line
 rationale.

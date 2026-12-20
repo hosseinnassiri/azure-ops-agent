@@ -1,19 +1,21 @@
-// Reference workload "pilot": an HTTP API on Container Apps (app/, a small FastAPI service
-// with /healthz, /readyz and /version) with a PostgreSQL database and a Key Vault. It stands in for a typical app-team workload so the agent can learn the estate,
-// find drift, and ship changes through dev, test and prd.
+// Workload reference template: pilot's main.bicep as it ran until 2026-12-20, kept when pilot,
+// refdata and docjobs were removed (their full folders, app code included, are on the tag
+// workloads-archive-2026-12). Nothing deploys this file: the build-from-design and
+// vend-workload-lz skills copy its structure, and scripts/check-bicep.sh keeps it compiling
+// and passing the template rules.
 //
-// One resource-group Deployment Stack per environment: stk-pilot-<env> in rg-pilot-<env>,
-// deployed by deploy-pilot as id-deploy-pilot-<env> (Contributor on that group only).
-// The app identity id-pilot-<env> and its Key Vault role are created outside the stack by
-// vending (infra/bootstrap for now), so this template needs no role assignment rights.
+// Shape: an HTTP API on Container Apps with a PostgreSQL database (dev only) and a Key Vault,
+// Log Analytics, and an Azure Monitor health model. One resource-group Deployment Stack per
+// environment, stk-<workload>-<env> in rg-<workload>-<env>, deployed by deploy-workloads as
+// id-deploy-<workload>-<env> (Contributor on that group only). The app identity
+// id-<workload>-<env> and its roles come from vending, so the template assigns no roles.
 //
-// Lean for the POC (Visual Studio credit): no VNet or private endpoints. Key Vault and SQL use
-// public endpoints with Entra ID auth only (exception in policies/data/exceptions.yaml), SQL
-// uses the free offer (pauses when the monthly free limit is used), and the app scales to zero.
+// Lean for the POC: no VNet or private endpoints. Key Vault and PostgreSQL use public
+// endpoints with Entra ID auth only, and the app scales to zero.
 targetScope = 'resourceGroup'
 
-metadata name = 'Reference workload (pilot)'
-metadata description = 'API on Container Apps with Azure SQL (Entra only) and Key Vault.'
+metadata name = 'Workload reference template'
+metadata description = 'API on Container Apps with PostgreSQL (Entra only), Key Vault and a health model.'
 
 // ---------- Parameters ----------
 
@@ -30,8 +32,8 @@ param runId string = ''
 
 param location string = resourceGroup().location
 
-@description('Container image for the API. Default: the pilot API in app/, built and pushed to GHCR by deploy-pilot, tagged with app/VERSION.')
-param apiImage string = 'ghcr.io/hosseinnassiri/pilot-api:${trim(loadTextContent('app/VERSION'))}'
+@description('Container image for the API. A workload with its own app/ uses ghcr.io/<owner>/<workload>-api:<app/VERSION>, built by deploy-workloads.')
+param apiImage string = 'mcr.microsoft.com/k8se/quickstart:latest'
 
 @description('Port the API container listens on.')
 param apiPort int = 8080
@@ -369,7 +371,8 @@ var healthEntities = concat(
     : []
 )
 
-module healthModel '../../infra/modules/health-model.bicep' = if (deployHealthModel) {
+// In workloads/<name>/main.bicep this path is '../../infra/modules/health-model.bicep'.
+module healthModel '../../modules/health-model.bicep' = if (deployHealthModel) {
   // After the resources it watches, so the first evaluation finds them.
   dependsOn: [api, kv, pg]
   params: {

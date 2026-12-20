@@ -20,7 +20,7 @@ uv run opsagent --help                                 # the agent reads local/.
 ## Talk to the agent
 
 ```bash
-uv run opsagent ask "Which resources does the pilot dev container app depend on?"
+uv run opsagent ask "Which resources does the shop dev container app depend on?"
 uv run opsagent chat                       # until you type exit
 uv run opsagent chat --thread <id>         # continue a conversation (kept in Postgres)
 ```
@@ -36,7 +36,7 @@ It prints a `note:` for anything not configured yet (for example no Foundry endp
 
 ```bash
 docker build -t opsagent-sandbox:local local/sandbox    # once, and after local/sandbox changes
-uv run opsagent change "Raise pilot's max replicas to 3 in dev and test"
+uv run opsagent change "Raise shop's max replicas to 3 in dev and test"
 ```
 
 A change run:

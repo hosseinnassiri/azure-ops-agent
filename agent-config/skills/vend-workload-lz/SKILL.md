@@ -33,10 +33,11 @@ Limits live in `policies/data/config.yaml` under `vending` and are checked by
 5. **App roles.** Default `['Key Vault Secrets User']`. Allowed: Key Vault Secrets User,
    Key Vault Crypto User, AcrPull, Monitoring Metrics Publisher, Storage Blob Data
    Contributor, Azure Service Bus Data Sender, Azure Service Bus Data Receiver. Anything else needs a human change (id-vend cannot grant it).
-6. **Cost guard.** Copy `deniedResourceTypes` from pilot's file exactly; you may add types,
+6. **Cost guard.** Copy `deniedResourceTypes` from `infra/templates/workload-reference/landing-zone.bicepparam`
+   exactly; you may add types,
    never remove one.
 7. Keep the `readEnvironmentVariable(...)` lines for location, owner, costCenter,
-   budgetContactEmails, budgetStartDate and githubSubjectPrefix as pilot has them: the
+   budgetContactEmails, budgetStartDate and githubSubjectPrefix as the reference has them: the
    pipeline supplies those values. If the request names an owner, set `owner` to that value.
 8. Run `bicep_validate` with the path `workloads/<name>/landing-zone.bicepparam`.
 9. Hand over to the verifier (the orchestrator does this; if you are the orchestrator, do
@@ -58,7 +59,7 @@ param environments = [
   { name: 'prd', budget: 2 }
 ]
 param appRoles = ['Key Vault Secrets User']
-param deniedResourceTypes = [ /* pilot's list, unchanged */ ]
+param deniedResourceTypes = [ /* the reference's list, unchanged */ ]
 param location = readEnvironmentVariable('OPSAGENT_LOCATION', 'canadacentral')
 param owner = readEnvironmentVariable('OPSAGENT_OWNER', 'TBD')
 param costCenter = readEnvironmentVariable('OPSAGENT_COST_CENTER', 'poc')
@@ -72,4 +73,4 @@ With a VNet in dev: `{ name: 'dev', budget: 3, addressPrefix: '10.100.0.0/24' }`
 After the landing zone exists, the workload's Bicep (`main.bicep` and `<env>.bicepparam` in
 the same folder) is a separate request for bicep_author; `deploy-workloads` deploys it with
 the vended identities. The workload template must use the vended app identity
-(`existing` `id-<name>-<env>`) like pilot does, not create its own.
+(`existing` `id-<name>-<env>`) like `infra/templates/workload-reference/main.bicep` does, not create its own.

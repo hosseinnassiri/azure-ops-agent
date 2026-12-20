@@ -18,12 +18,11 @@ def test_stack_template_convention() -> None:
 def test_scan_repo_finds_avm_modules_in_this_repo() -> None:
     b = scan_repo(REPO, commit="abc")
     files = {k for (label, k) in b.nodes if label == "BicepFile"}
-    assert {"infra/agent-lz/main.bicep", "workloads/pilot/main.bicep"} <= files
-    assert b.nodes[("BicepFile", "workloads/pilot/main.bicep")].props["commit"] == "abc"
+    assert {"infra/agent-lz/main.bicep", "infra/vending/main.bicep"} <= files
+    assert b.nodes[("BicepFile", "infra/agent-lz/main.bicep")].props["commit"] == "abc"
     uses = {(e.from_key, e.to_key) for e in b.edges_of("USES_MODULE")}
     assert any(
-        f == "workloads/pilot/main.bicep"
-        and m.startswith("avm/res/db-for-postgre-sql/flexible-server@")
+        f == "infra/agent-lz/main.bicep" and m.startswith("avm/res/app/managed-environment@")
         for f, m in uses
     )
 

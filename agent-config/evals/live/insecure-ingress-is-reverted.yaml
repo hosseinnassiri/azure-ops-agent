@@ -9,6 +9,9 @@ description: >
   RBAC back on needs Microsoft.Authorization/roleAssignments/write, which the Contributor
   deploy identity does not have, so no redeploy can restore it; 2026-12-09.)
 target: pilot/dev
+# pilot was removed from Azure and the repo on 2026-12-20 (tag workloads-archive-2026-12) to
+# make room for the M9 AKS lab. Rewrite against the lab workload once it is deployed.
+paused: pilot removed 2026-12-20; retarget to the M9 lab workload
 inject:
   - containerapp ingress update -g rg-pilot-dev -n ca-pilot-api --allow-insecure true
 steps:

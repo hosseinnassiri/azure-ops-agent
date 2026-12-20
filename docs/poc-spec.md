@@ -23,7 +23,7 @@ The POC proves three things inside one Azure subscription, where resource groups
 | CLI and local web chat, schedules while your machine is on, Azure Monitor alerts queued in Service Bus | Teams bot, private-only access |
 | Local first: the agent, Postgres, Neo4j CE and Langfuse run on your machine in Docker Compose. Azure holds the targets, the sandbox, Foundry, Key Vault and a Service Bus queue for alerts | Hosting the harness in Azure (next step after the POC), AKS, self-hosted LangSmith |
 
-Region: Canada Central. Pilot workload: **pilot** (named refapi until 2026-12-06), a reference API on Container Apps with PostgreSQL Flexible Server (Burstable B1ms, Entra ID auth only, dev only to save credit) and Key Vault, on public endpoints with Entra ID auth. Azure SQL was the first choice, but the POC subscription cannot create it in Canada Central. In the POC it gets a prd environment as well, so promotion is exercised end to end. The agent then vends a second, smaller workload from a plain-language request, to show vending works for something it has not seen before.
+Region: Canada Central. Pilot workload: **pilot** (named refapi until 2026-12-06), a reference API on Container Apps with PostgreSQL Flexible Server (Burstable B1ms, Entra ID auth only, dev only to save credit) and Key Vault, on public endpoints with Entra ID auth. Azure SQL was the first choice, but the POC subscription cannot create it in Canada Central. In the POC it gets a prd environment as well, so promotion is exercised end to end. The agent then vends a second, smaller workload from a plain-language request, to show vending works for something it has not seen before. pilot and the two workloads the agent built (refdata, docjobs) were removed on 2026-12-20 to make room for the M9 AKS lab; pilot's Bicep is kept as the reference template.
 
 ### Single-subscription layout and access
 
@@ -31,7 +31,7 @@ Region: Canada Central. Pilot workload: **pilot** (named refapi until 2026-12-06
 | --- | --- | --- |
 | Agent landing zone | rg-opsagent: Key Vault, Service Bus alert queue, Foundry (AI Services) with model deployments, Log Analytics. Deploy identities sit in rg-opsagent-identity | id-deploy-opsagent, the agent's own pipeline |
 | Sandbox | rg-sandbox | The agent itself: sp-opsagent-local (an app registration with a certificate) while it runs locally, id-opsagent-sbx once it moves to Azure. Contributor on this resource group only |
-| Workload environments | rg-pilot-dev, rg-pilot-test, rg-pilot-prd, plus one per environment of each vended workload | id-deploy-<workload>-<env>, through GitHub OIDC: Contributor on its own resource group |
+| Workload environments | one per environment of each vended workload (rg-<workload>-<env>) | id-deploy-<workload>-<env>, through GitHub OIDC: Contributor on its own resource group |
 | Vending | Creates the workload resource groups, identities, role assignments, budgets and cost guard policies, as one stack stk-lz-<workload> per workload | id-vend: Contributor on the subscription, plus Role Based Access Control Administrator with a condition and Resource Policy Contributor. Each vend waits for one approval |
 
 The agent's identity is Reader on the subscription and Contributor on rg-sandbox. It never deploys a workload directly. It opens PRs, and the pipeline identity for each environment deploys.
@@ -158,7 +158,7 @@ azure-ops-agent/
   agent-config/               # prompts, subagent defs, skills/*/SKILL.md, AGENTS.md, evals
   policies/                   # OPA Rego (opsagent.authz, .change, .vending), data, exceptions, tests
   infra/                      # bootstrap, governance, agent-lz, vending (Bicep, AVM)
-  workloads/                  # workload Bicep the agent owns: pilot/, one folder per vended workload
+  workloads/                  # workload Bicep the agent owns: one folder per vended workload
   local/                      # Docker Compose stack and the sandbox image
   scripts/                    # setup, doctor, bootstrap, Bicep checks, sandbox cleanup
   docs/                       # this spec, the architecture, backlog, open decisions, diagrams

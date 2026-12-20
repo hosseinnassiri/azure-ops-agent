@@ -12,7 +12,7 @@ readable mirrors and are refreshed from these files after a design change merges
 | [open-decisions.md](open-decisions.md) | Decisions still open, with the placeholders they affect |
 | [diagrams/](diagrams/) | Azure-icon diagrams (SVG) used by the architecture doc |
 
-Conventions: environments are `dev`, `test` and `prd`; the reference workload is `pilot`; region
+Conventions: environments are `dev`, `test` and `prd`; the reference workload template is `infra/templates/workload-reference` (pilot, refdata and docjobs were removed on 2026-12-20); region
 is Canada Central. The context, change lifecycle, roadmap and POC diagrams are Mermaid inside the
 Markdown, so edit them in place. The Azure-icon SVGs are drawn with the
 [official Azure architecture icons](https://learn.microsoft.com/azure/architecture/icons/); edit

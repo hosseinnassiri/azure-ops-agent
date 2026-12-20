@@ -450,6 +450,12 @@ Status 2026-12-19 (rollout done 2026-12-16, PRs 95 to 106):
   --no-pr` trial inside the image on the PC (fix runs in Azure cover the same path)
 
 ## M9 On-demand AKS cluster (January 2027)
+**2026-12-20: pilot, refdata and docjobs removed to make room** (decided by aramis). The new
+`decommission-workload` workflow deletes each one's stacks and landing zone; the folders are on
+the tag `workloads-archive-2026-12`, and pilot's Bicep stays as the agent's reference template
+in `infra/templates/workload-reference`. The live e2e scenarios and the change-request evals targeted pilot
+and are paused until the lab is deployed, then retargeted to it.
+
 Planned 2026-12-19, to start once the January credit resets. aramis wants a small AKS cluster
 to try things on. An always-on cluster does not fit the 50 a month credit (one node, its load
 balancer and public IP come to about 100 CAD a month at 730 hours), so this is an on-demand
@@ -479,8 +485,9 @@ in CAD for Canada Central, from the Azure retail prices API, before tax):
   budgets, tag audit and drift scan only look at `rg-<workload>-<env>`
 - The vending cost guard denies `microsoft.containerservice/managedclusters` and virtual
   machine scale sets in every landing zone (`denied_types_baseline` in
-  `policies/data/config.yaml`), and the sandbox denies them too. The landing zone envelope is
-  already at 39 of 40 (M6 multi-tier run)
+  `policies/data/config.yaml`), and the sandbox denies them too. The landing zone envelope was
+  at 39 of 40 after the M6 multi-tier run; removing pilot, refdata and docjobs (2026-12-20)
+  frees all of it
 
 Cost estimate for one node (to confirm in slice 1 against Cost Management):
 - Running: node 0.10 (Arm64) or 0.13 (x64), plus load balancer 0.036 and IP 0.007, so about
@@ -537,7 +544,7 @@ Slices:
   stopped (load balancer rules, IP, OS disk) and the start and stop times, then delete it.
   If the load balancer keeps billing, switch the idle mode to "delete the stack" before slice
   2 (see `docs/open-decisions.md`)
-- [ ] 2. Make room and allow it: free budget in the envelope (see open decisions), the
+- [ ] 2. Make room and allow it: budget in the envelope (freed 2026-12-20, see below), the
   `exceptions.yaml` entry for `rg-lab-dev`, `opsagent.design` and the `design-workload`
   skill learn the AKS rules above (no B-series system pool, Free tier, `auto_stop`, node
   resource group cost), and the AVM module `avm/res/container-service/managed-cluster`
