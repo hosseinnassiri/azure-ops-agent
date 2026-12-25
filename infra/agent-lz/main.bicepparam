@@ -39,6 +39,9 @@ param githubAppInstallationId = '192593715'
 // Monthly model-spend cap for the Azure jobs: 8 CAD while December is over budget (aramis,
 // 2026-12-19); back to 15 in January.
 param monthlyModelCost = '8'
+// Jobs paused 2026-12-25 to stop December spend (aramis); set false in January with
+// monthlyModelCost back to '15'. Pausing keeps the jobs; alert triage and drift checks stop.
+param jobsPaused = true
 // M10 slice 1 durable run state (Cosmos DB serverless, decided 2026-12-19). Off until January:
 // December's credit is spent. Turning it on deploys the account; docs/backlog.md M10.
 param agentState = false

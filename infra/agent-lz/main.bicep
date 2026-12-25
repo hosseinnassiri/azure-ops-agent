@@ -48,6 +48,9 @@ param agentState bool = false
 @description('Extra principals (object IDs) with Cosmos DB data access, for example sp-opsagent-local so `opsagent pause` on the PC reaches the jobs.')
 param cosmosDataPrincipalIds array = []
 
+@description('Pause the scheduled and event jobs without deleting them (cost saving): the cron jobs get a date that only comes on 29 February, and the event job waits for a million queued messages. Messages stay queued. Set back to false to resume.')
+param jobsPaused bool = false
+
 @description('Monthly model-spend cap (CAD) for the agent jobs, from the ledger on the state share. A run does not start once the month reached it.')
 param monthlyModelCost string = '15'
 
@@ -256,6 +259,8 @@ var stateMount = [{ volumeName: 'state', mountPath: '/state' }]
 // One job per catalog entry with a cron, so the Bicep can't drift from jobs.yaml.
 var catalog = loadYamlContent('../../agent-config/jobs.yaml').jobs
 var cronJobs = filter(catalog, j => contains(j, 'cron'))
+// Valid cron that fires only on 29 February (next 2028-02-29): how a Container Apps job is paused.
+var pausedCron = '0 0 29 2 *'
 
 module cronJob 'br/public:avm/res/app/job:0.7.2' = [
   for j in cronJobs: if (agentHosting) {
@@ -268,7 +273,7 @@ module cronJob 'br/public:avm/res/app/job:0.7.2' = [
       workloadProfileName: 'Consumption'
       managedIdentities: agentIdentity
       triggerType: 'Schedule'
-      scheduleTriggerConfig: { cronExpression: j.cron, parallelism: 1, replicaCompletionCount: 1 }
+      scheduleTriggerConfig: { cronExpression: jobsPaused ? pausedCron : j.cron, parallelism: 1, replicaCompletionCount: 1 }
       replicaTimeout: j.timeout_minutes * 60
       replicaRetryLimit: 0
       secrets: neo4jSecrets
@@ -313,7 +318,7 @@ module eventJob 'br/public:avm/res/app/job:0.7.2' = if (agentHosting) {
             metadata: {
               namespace: names.sb
               queueName: 'agent-triggers'
-              messageCount: '1'
+              messageCount: jobsPaused ? '1000000' : '1'
             }
           }
         ]
