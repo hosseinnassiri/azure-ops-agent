@@ -84,3 +84,21 @@ opsagent_exceptions:
         35 CAD a month); shared key access is needed for the SMB mounts.
       approvedBy: hosseinnassiri
       review_by: "2027-03-31"
+
+  # Landing-zone cost guard types (vending baseline, policies/data/config.yaml) that one
+  # workload may deploy. The baseline and the sandbox keep denying them everywhere else.
+  # Fields: type (lower case), resource_groups (names or globs, lower case), reason,
+  # approvedBy, review_by. A landing zone may drop the type from deniedResourceTypes only
+  # when every one of its environment resource groups is listed.
+  cost_guard:
+    - type: microsoft.containerservice/managedclusters
+      resource_groups: [rg-lab-dev]
+      # Added 2026-12-25 for M9 (on-demand AKS lab, docs/backlog.md), chosen by hosseinnassiri
+      # in the project thread. Scale sets are not lifted: the node pool's scale set lives in
+      # the AKS node resource group, which the landing zone policy does not cover.
+      reason: >-
+        Small dev-only AKS lab (Free tier, one node, stopped every night). Cost is capped by
+        the lab dev budget and by auto-stop; the cluster has a fixed monthly cost only while
+        its public IP exists.
+      approvedBy: hosseinnassiri
+      review_by: "2027-03-31"

@@ -545,7 +545,7 @@ Slices:
   If the load balancer keeps billing, switch the idle mode to "delete the stack" before slice
   2 (see `docs/open-decisions.md`)
 - [ ] 2. Make room and allow it: budget in the envelope (freed 2026-12-20, see below), the
-  `exceptions.yaml` entry for `rg-lab-dev`, `opsagent.design` and the `design-workload`
+  `exceptions.yaml` entry for `rg-lab-dev` (`cost_guard`, added 2026-12-25, managed clusters only), `opsagent.design` and the `design-workload`
   skill learn the AKS rules above (no B-series system pool, Free tier, `auto_stop`, node
   resource group cost), and the AVM module `avm/res/container-service/managed-cluster`
   pinned to an exact version in the design catalog

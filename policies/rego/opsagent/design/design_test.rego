@@ -317,3 +317,16 @@ test_no_alerts_no_alert_cost if {
 		not contains(m, "alert(s) at")
 	}
 }
+
+test_denied_type_allowed_by_cost_guard_exception if {
+	d := json.patch(object.union(good, {"workload": "lab", "environments": [{"name": "dev", "budget": 10}]}), [
+		{"op": "replace", "path": "/components/0/type", "value": "Microsoft.ContainerService/managedClusters"},
+		{"op": "replace", "path": "/components/0/module", "value": "br/public:avm/res/container-service/managed-cluster"},
+	])
+	not has_cost_guard_msg(d)
+}
+
+has_cost_guard_msg(d) if {
+	some msg in denies(d) with input.path as "workloads/lab/design/design.yaml"
+	contains(msg, "cost guard denies")
+}
