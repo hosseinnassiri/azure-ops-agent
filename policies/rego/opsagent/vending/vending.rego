@@ -150,5 +150,22 @@ deny contains msg if {
 	denied := {lower(t) | some t in object.get(lz, "deniedResourceTypes", [])}
 	some t in cfg.denied_types_baseline
 	not lower(t) in denied
+	not cost_guard_excepted(lower(t))
 	msg := sprintf("deniedResourceTypes must keep the cost guard baseline: '%s' is missing", [t])
+}
+
+# data/exceptions.yaml: cost_guard. The type may leave deniedResourceTypes only when every
+# environment's resource group of this landing zone is covered by one entry.
+cost_guard_excepted(t) if {
+	count(envs) > 0
+	every e in envs {
+		cost_guard_allowed(t, sprintf("rg-%s-%s", [name, e.name]))
+	}
+}
+
+cost_guard_allowed(t, rg) if {
+	some x in data.opsagent_exceptions.cost_guard
+	lower(x.type) == t
+	some pattern in x.resource_groups
+	glob.match(lower(pattern), [], rg)
 }

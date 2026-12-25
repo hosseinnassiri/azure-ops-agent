@@ -96,3 +96,29 @@ test_prefix_overlap_other_lz if has(denies({"environments": [{"name": "dev", "bu
 test_role_not_allowed if has(denies({"appRoles": ["Owner"]}), "'Owner' is not on the vending list")
 
 test_cost_guard_baseline if has(denies({"deniedResourceTypes": ["microsoft.compute/virtualmachines"]}), "cost guard baseline")
+
+without_aks := [t | some t in baseline; t != "microsoft.containerservice/managedclusters"]
+
+test_cost_guard_exception_covers_lab if {
+	msgs := vending.deny with input as {"path": "workloads/lab/landing-zone.bicepparam", "parameters": lz({
+		"workloadName": "lab",
+		"environments": [{"name": "dev", "budget": 10}],
+		"deniedResourceTypes": without_aks,
+	})}
+		with data.opsagent_landing_zones as {}
+	not has(msgs, "cost guard baseline")
+}
+
+test_cost_guard_exception_not_for_other_workload if {
+	has(denies({"deniedResourceTypes": without_aks}), "managedclusters")
+}
+
+test_cost_guard_exception_needs_every_environment if {
+	msgs := vending.deny with input as {"path": "workloads/lab/landing-zone.bicepparam", "parameters": lz({
+		"workloadName": "lab",
+		"environments": [{"name": "dev", "budget": 3}, {"name": "test", "budget": 2}],
+		"deniedResourceTypes": without_aks,
+	})}
+		with data.opsagent_landing_zones as {}
+	has(msgs, "managedclusters")
+}

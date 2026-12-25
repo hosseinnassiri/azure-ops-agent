@@ -180,6 +180,8 @@ deny contains msg if {
 deny contains msg if {
 	some c in components
 	ctype(c) in {lower(t) | some t in vend.denied_types_baseline}
+	some e in comp_envs(c)
+	not cost_guard_allowed(ctype(c), sprintf("rg-%s-%s", [name, e]))
 	msg := sprintf("component '%s' uses %s, which the landing zone cost guard denies", [c.name, ctype(c)])
 }
 
@@ -406,4 +408,12 @@ warn contains msg if {
 	"prd" in env_names
 	not has_value(object.get(d, "requirements", {}), "availability_target")
 	msg := "requirements.availability_target is not set for a design with prd"
+}
+
+# data/exceptions.yaml: cost_guard lifts a baseline type for named resource groups.
+cost_guard_allowed(t, rg) if {
+	some x in data.opsagent_exceptions.cost_guard
+	lower(x.type) == t
+	some pattern in x.resource_groups
+	glob.match(lower(pattern), [], rg)
 }
