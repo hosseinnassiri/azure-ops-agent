@@ -538,7 +538,9 @@ Decisions in this plan (change them in review):
   cap
 
 Slices:
-- [ ] 1. Measure before building (about 2 CAD): deploy one throwaway Free tier cluster with
+- [ ] 1. Measure before building (about 2 CAD; script ready 2026-12-26:
+  `scripts/dev/aks-stopped-cost-test.sh create|report|delete`, run it once the January credit
+  is in): deploy one throwaway Free tier cluster with
   one Standard_D2pls_v6 node from the PC (owner-run, not by the agent), stop it, and read the
   node resource group and Cost Management after 24 hours stopped. Record what bills while
   stopped (load balancer rules, IP, OS disk) and the start and stop times, then delete it.
@@ -550,7 +552,9 @@ Slices:
   resource group cost), and the AVM module `avm/res/container-service/managed-cluster`
   pinned to an exact version in the design catalog
 - [ ] 3. Schedule and pipeline: dev schedule stops tagged clusters nightly and starts one on
-  request; `deploy-rg-stack` start-and-restore; drift scan skip for a stopped cluster;
+  request (`db-schedule` does both since 2026-12-26: the 01:00 UTC stop covers `autoStop` AKS
+  clusters, the start is a manual run with `action: start` and `cluster`; not run against a
+  real cluster yet); `deploy-rg-stack` start-and-restore; drift scan skip for a stopped cluster;
   budget filter on the node resource group in vending
 - [ ] 4. Agent run: `opsagent design "a small AKS cluster for experiments, dev only, run on
   demand"` gives a design PR that passes `opsagent.design`; after merge, `opsagent build lab`
