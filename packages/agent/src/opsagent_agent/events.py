@@ -16,6 +16,9 @@ Two sources write to the queue (``infra/governance``, module ``events``):
 A portal edit writes several events in a few seconds, so changes are debounced per target:
 one ``drift-check`` once a target has been quiet for a few minutes.
 
+- **Commands.** A person's ``/fix``, ``/pause`` or ``/resume`` in an issue or PR comment
+  reaches the queue through the GitHub webhook receiver (opsagent_api.github_hooks) as
+  ``{"trigger": "command", ...}``. The ``command`` job asks OPA whether that login may.
 - **Wakeups.** ``schedule_wakeup`` (opsagent_agent.wakeups) puts ``{"trigger": "wakeup",
   "wake_id": ...}`` on the queue as a scheduled message. It starts the ``wakeup`` job, a
   read-only run on the conversation that asked. The message carries only the id: what the
@@ -31,6 +34,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, Literal, cast
 
+from opsagent_agent.commands import Command, from_message
 from opsagent_agent.feedback import ScanTarget
 
 WORKLOAD_RG = re.compile(
@@ -51,7 +55,7 @@ IGNORED_OPERATIONS = (
     "microsoft.insights/activitylogalerts/",
 )
 
-Kind = Literal["change", "alert", "wakeup", "ignored"]
+Kind = Literal["change", "alert", "wakeup", "command", "ignored"]
 
 
 @dataclass(frozen=True)
@@ -60,6 +64,7 @@ class TriggerEvent:
     target: ScanTarget | None = None
     detail: str = ""
     wake_id: str = ""
+    command: Command | None = None
 
 
 def _target(resource_id: str) -> ScanTarget | None:
@@ -115,6 +120,11 @@ def parse_message(  # noqa: PLR0911
         if WAKE_ID.fullmatch(wake_id):
             return TriggerEvent("wakeup", detail=f"wakeup {wake_id}", wake_id=wake_id)
         return TriggerEvent("ignored", detail="wakeup without a valid id")
+    if msg.get("trigger") == "command":
+        cmd = from_message(msg)
+        if cmd is None:
+            return TriggerEvent("ignored", detail="command that is not well formed")
+        return TriggerEvent("command", detail=f"/{cmd.command} by {cmd.actor}", command=cmd)
     if msg.get("trigger") == "alert" and isinstance(msg.get("payload"), Mapping):
         return _alert(cast(Mapping[str, Any], msg["payload"]))
     if msg.get("eventType") in CHANGE_EVENTS:

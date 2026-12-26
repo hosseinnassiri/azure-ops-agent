@@ -24,6 +24,7 @@
   ``jobs serve --drain``).
 """
 
+import json
 import os
 import subprocess
 import sys
@@ -50,7 +51,7 @@ jobs_app = typer.Typer(help="Scheduled jobs, run by hand or by the scheduler.")
 
 REPO_VARIABLES = ("OPSAGENT_OWNER", "OPSAGENT_COST_CENTER", "OPSAGENT_LOCATION")
 TRIAGE_HEADING = "### Ops Agent triage"
-JOBS = ("drift-nightly", "drift-check", "alert-triage", "heartbeat", "wakeup")
+JOBS = ("drift-nightly", "drift-check", "alert-triage", "heartbeat", "wakeup", "command")
 
 
 def _repo_variables(tracker: Any) -> None:
@@ -365,6 +366,70 @@ def _heartbeat(root: Path) -> int:
     return failed
 
 
+def _command(root: Path, message: str) -> int:
+    """A person's command from an issue or PR comment: OPA decides (people.yaml), then it is
+    done or answered on the issue. Returns 0 (a refusal is an answer, not a failure)."""
+    from opsagent_agent.commands import DONE, decide, from_message  # noqa: PLC0415
+    from opsagent_tools.feedback import IssueTracker  # noqa: PLC0415
+
+    cmd = from_message(json.loads(message))
+    if cmd is None:
+        typer.secho("command message is not well formed; ignored", fg=typer.colors.YELLOW)
+        return 0
+    tracker = IssueTracker(root)
+    head = f"### Ops Agent: `/{cmd.command}` from @{cmd.actor}"
+    allowed, reasons = decide(root, cmd)
+    typer.echo(f"command /{cmd.command} by {cmd.actor} on {cmd.thread_key}: allowed={allowed}")
+    if not allowed:
+        tracker.comment(cmd.number, f"{head}\n\nNot done: {'; '.join(reasons) or 'refused'}.")
+    elif cmd.command not in DONE:
+        tracker.comment(cmd.number, f"{head}\n\nThis command is not available yet.")
+    else:
+        _do_command(root, tracker, cmd, head)
+    return 0
+
+
+def _do_command(root: Path, tracker: Any, cmd: Any, head: str) -> None:
+    """An allowed /fix, /pause or /resume."""
+    from opsagent_agent.state import CONTROL, PauseFlag, pause_text  # noqa: PLC0415
+
+    _, docs = state_docs(root)
+    flag = PauseFlag(docs[CONTROL])
+    if cmd.command == "pause":
+        flag.pause(cmd.args or f"/pause from @{cmd.actor}", f"@{cmd.actor}")
+        tracker.comment(cmd.number, f"{head}\n\nPaused. `/resume` or `opsagent resume` undoes it.")
+    elif cmd.command == "resume":
+        was = flag.state(fresh=True)
+        flag.resume(f"@{cmd.actor}")
+        tracker.comment(cmd.number, f"{head}\n\n{'Resumed.' if was else 'It was not paused.'}")
+    elif paused := flag.state(fresh=True):
+        tracker.comment(cmd.number, f"{head}\n\nNot started. {pause_text(paused)}")
+    elif cmd.kind != "issue":
+        tracker.comment(cmd.number, f"{head}\n\n`/fix` works on a finding issue, not on a PR.")
+    else:
+        _fix(root, cmd.number, no_input=True, no_pr=False)  # comments the outcome itself
+
+
+def _dispatch(
+    root: Path,
+    name: str,
+    *,
+    max_fixes: int | None,
+    only: Sequence[Any],
+    wake: str | None,
+    msg: str | None,
+) -> int:
+    if name == "alert-triage":
+        return _alert_triage(root, max_fixes)
+    if name == "wakeup":
+        return _wakeup(root, str(wake))
+    if name == "heartbeat":
+        return _heartbeat(root)
+    if name == "command":
+        return _command(root, str(msg))
+    return _drift(root, max_fixes, only if name == "drift-check" else ())
+
+
 def _refuse_when_paused(root: Path, name: str) -> None:
     """Jobs (scans included, which call no model) do not start while `opsagent pause` is
     set. An unreachable state store does not block them: the runs check again."""
@@ -391,13 +456,18 @@ def run_job(
     wake: Annotated[
         str | None, typer.Option("--wake", help="wakeup: the id of the wakeup to run.")
     ] = None,
+    msg: Annotated[
+        str | None, typer.Option("--msg", help="command: the queue message (JSON).")
+    ] = None,
 ) -> None:
     """Run a job now. drift-nightly: scan every workload environment, then fix runs for
     auto-fix findings. drift-check --target <wl>/<env>: the same for one environment (what a
     resource change event starts). alert-triage: fired alerts become issues, each gets a
     triage comment, and a fix run when the cause is in the workload's Bicep (dev and test).
     wakeup --wake <id>: a read-only follow-up run the agent asked for. heartbeat: hourly check
-    in code for what needs attention; it starts a run only for an overdue wakeup."""
+    in code for what needs attention; it starts a run only for an overdue wakeup.
+    command --msg <json>: a /fix, /pause or /resume from a GitHub comment (the event job passes
+    the queue message); OPA checks the login against people.yaml first."""
     if name not in JOBS:
         fail(ValueError(f"unknown job {name!r} (known: {', '.join(JOBS)})"))
     only = _targets(target)
@@ -405,18 +475,14 @@ def run_job(
         fail(ValueError("drift-check needs --target <workload>/<env>"))
     if name == "wakeup" and not wake:
         fail(ValueError("wakeup needs --wake <id>"))
+    if name == "command" and not msg:
+        fail(ValueError("command needs --msg <queue message>"))
     root = Path(os.getcwd())
-    _refuse_when_paused(root, name)
+    if name != "command":  # /resume has to work while paused; the command checks itself
+        _refuse_when_paused(root, name)
     typer.echo(f"job {name} started {datetime.now(UTC):%Y-%m-%d %H:%M:%S} UTC")
     try:
-        if name == "alert-triage":
-            failed = _alert_triage(root, max_fixes)
-        elif name == "wakeup":
-            failed = _wakeup(root, str(wake))
-        elif name == "heartbeat":
-            failed = _heartbeat(root)
-        else:
-            failed = _drift(root, max_fixes, only if name == "drift-check" else ())
+        failed = _dispatch(root, name, max_fixes=max_fixes, only=only, wake=wake, msg=msg)
     except Exception as exc:
         if change_failed(exc) or isinstance(exc, RuntimeError):
             fail(exc)
@@ -474,6 +540,7 @@ class EventRouter:
             change_job = self.by_event.get("resource-change")
             alert_job = self.by_event.get("alert")
             wake_job = self.by_event.get("wakeup")
+            command_job = self.by_event.get("command")
             if ev.kind == "change" and change_job is not None and ev.target is not None:
                 self.log(f"event change{where}: {ev.detail}")
                 self.debounce.add(ev.target, now)
@@ -483,6 +550,11 @@ class EventRouter:
             elif ev.kind == "wakeup" and wake_job is not None:
                 self.log(f"event {ev.detail}")
                 self.sched.request(wake_job.name, ["--wake", ev.wake_id])
+            elif ev.kind == "command" and command_job is not None and ev.command is not None:
+                from opsagent_agent.commands import envelope  # noqa: PLC0415
+
+                self.log(f"event {ev.detail} on {ev.command.thread_key}")
+                self.sched.request(command_job.name, ["--msg", envelope(ev.command)])
             else:
                 self.log(f"event ignored{where}: {ev.detail}")
 

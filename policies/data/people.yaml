@@ -1,0 +1,11 @@
+# Who may tell the agent what (M10). Edited by humans only; CODEOWNERS covers this file.
+# The key is the GitHub login (compared in lower case). Roles, from most to least:
+#   owner      every command, including /pause and /resume
+#   requester  /fix, /explain and /stop
+#   viewer     /explain
+# A login that is not listed has no role: its commands are refused. The agent itself still
+# runs as id-opsagent in Azure; the role limits who may start what, it does not widen the agent.
+opsagent_people:
+  people:
+    hosseinnassiri:
+      roles: [owner]

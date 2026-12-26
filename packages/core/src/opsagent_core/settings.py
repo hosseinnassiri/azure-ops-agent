@@ -117,6 +117,8 @@ class Settings(BaseSettings):
     """Retries per model call on 429 and 5xx (the client backs off and honors retry-after).
     The design evals hit gpt-5.4's tokens-per-minute limit in every case; the default 2
     retries let one 429 end a 25-minute run."""
+    github_webhook_secret: SecretStr | None = None
+    """Secret of the GitHub App webhook (opsagent_api.github_hooks checks the signature)."""
     servicebus_namespace: str | None = None
     servicebus_queue: str = "agent-triggers"
     keyvault_uri: HttpUrl | None = None

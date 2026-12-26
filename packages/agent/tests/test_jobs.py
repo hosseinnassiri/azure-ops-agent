@@ -21,6 +21,7 @@ def test_catalog_parses_and_names_known_jobs() -> None:
         "alert-triage",
         "wakeup",
         "heartbeat",
+        "command",
     }
     assert jobs["drift-nightly"].catch_up
     cron = jobs["alert-triage"].cron
