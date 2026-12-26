@@ -4,7 +4,7 @@ import sys
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 import httpx
 import pytest
@@ -363,3 +363,49 @@ def test_e2e_skips_paused_scenarios(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     assert result.exit_code == 1
     assert "x: skipped, paused (lab not deployed)" in result.output
     assert "every chosen scenario is paused" in result.output
+
+
+class _FakeTracker:
+    comments: ClassVar[list[tuple[int, str]]] = []
+
+    def __init__(self, _root: Path) -> None:
+        pass
+
+    def comment(self, number: int, text: str) -> None:
+        self.comments.append((number, text))
+
+
+def _deny(_root: Path, _cmd: Any) -> tuple[bool, list[str]]:
+    return False, ["stranger has no role"]
+
+
+def _allow(_root: Path, _cmd: Any) -> tuple[bool, list[str]]:
+    return True, []
+
+
+def _command_msg(cmd: str, actor: str = "stranger") -> str:
+    return json.dumps(
+        {"trigger": "command", "command": cmd, "actor": actor, "number": 9, "kind": "issue"}
+    )
+
+
+def test_a_refused_command_is_answered_on_the_issue(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _FakeTracker.comments = []
+    monkeypatch.setattr("opsagent_tools.feedback.IssueTracker", _FakeTracker)
+    monkeypatch.setattr("opsagent_agent.commands.decide", _deny)
+    assert feedback._command(tmp_path, _command_msg("fix")) == 0  # pyright: ignore[reportPrivateUsage]
+    [(number, text)] = _FakeTracker.comments
+    assert number == 9
+    assert "Not done: stranger has no role" in text
+
+
+def test_a_command_that_is_not_built_yet_says_so(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _FakeTracker.comments = []
+    monkeypatch.setattr("opsagent_tools.feedback.IssueTracker", _FakeTracker)
+    monkeypatch.setattr("opsagent_agent.commands.decide", _allow)
+    feedback._command(tmp_path, _command_msg("stop", "aramis"))  # pyright: ignore[reportPrivateUsage]
+    assert "not available yet" in _FakeTracker.comments[0][1]

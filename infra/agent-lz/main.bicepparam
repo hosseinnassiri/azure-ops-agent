@@ -45,6 +45,9 @@ param jobsPaused = true
 // M10 slice 1 durable run state (Cosmos DB serverless, decided 2026-12-19). Off until January:
 // December's credit is spent. Turning it on deploys the account; docs/backlog.md M10.
 param agentState = false
+// M10 slice 3b webhook receiver. Needs the Key Vault secret github-webhook-secret
+// (scripts/agent-azure-secrets.sh) and the opsagent-hooks package set to public.
+param agentHooks = false
 
 param tags = {
   owner: readEnvironmentVariable('OPSAGENT_OWNER', 'TBD') // OPEN: POC team
