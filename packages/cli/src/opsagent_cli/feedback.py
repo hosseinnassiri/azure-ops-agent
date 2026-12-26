@@ -404,10 +404,35 @@ def _do_command(root: Path, tracker: Any, cmd: Any, head: str) -> None:
         tracker.comment(cmd.number, f"{head}\n\n{'Resumed.' if was else 'It was not paused.'}")
     elif paused := flag.state(fresh=True):
         tracker.comment(cmd.number, f"{head}\n\nNot started. {pause_text(paused)}")
+    elif cmd.command == "explain":
+        tracker.comment(cmd.number, f"{head}\n\n{_explain(root, tracker, cmd)}")
     elif cmd.kind != "issue":
         tracker.comment(cmd.number, f"{head}\n\n`/fix` works on a finding issue, not on a PR.")
     else:
         _fix(root, cmd.number, no_input=True, no_pr=False)  # comments the outcome itself
+
+
+def _explain(root: Path, tracker: Any, cmd: Any) -> str:
+    """Read-only run that explains the issue or PR; the answer goes in the comment."""
+    from opsagent_agent.commands import explain_request  # noqa: PLC0415
+    from opsagent_agent.runtime import open_runtime  # noqa: PLC0415
+    from opsagent_cli.agent import run_turn  # noqa: PLC0415
+
+    issue = tracker.get(cmd.number)
+    settings = load_settings(root)
+    run_id = new_run_id()
+    with open_runtime(settings, root) as rt:
+        answer = run_turn(
+            rt,
+            explain_request(cmd.number, cmd.kind, issue.title, issue.body),
+            cmd.thread_key,
+            settings,
+            True,
+            run_id=run_id,
+            trigger="command",
+            park=True,
+        )
+    return f"{answer.strip()}\n\n_Run `{run_id}`._"
 
 
 def _dispatch(

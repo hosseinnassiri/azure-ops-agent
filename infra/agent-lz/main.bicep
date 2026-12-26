@@ -45,6 +45,12 @@ param githubAppInstallationId string = ''
 @description('Durable run state in Azure (M10 slice 1): a serverless Cosmos DB for NoSQL account for checkpoints, the store, the thread registry, run records and the pause flag. Needs agentHosting.')
 param agentState bool = false
 
+@description('GitHub webhook receiver ca-opsagent-hooks (M10 slice 3b): a scale-to-zero Container App that checks the webhook signature and queues /commands. Needs agentHosting and the Key Vault secret github-webhook-secret (scripts/agent-azure-secrets.sh).')
+param agentHooks bool = false
+
+@description('Receiver image. deploy-agent-lz pins the sha tag, like the agent image.')
+param hooksImage string = 'ghcr.io/hosseinnassiri/opsagent-hooks:main'
+
 @description('Extra principals (object IDs) with Cosmos DB data access, for example sp-opsagent-local so `opsagent pause` on the PC reaches the jobs.')
 param cosmosDataPrincipalIds array = []
 
@@ -64,9 +70,11 @@ var names = {
   st: 'stopsagent${suffix}'
   cae: 'cae-opsagent'
   neo4j: 'ca-neo4j'
+  hooks: 'ca-opsagent-hooks'
   cosmos: 'cosmos-opsagent-${suffix}'
 }
 var withState = agentHosting && agentState
+var withHooks = agentHosting && agentHooks
 
 // ---------- Monitoring ----------
 
@@ -437,6 +445,51 @@ module neo4j 'br/public:avm/res/app/container-app:0.23.1' = if (agentHosting) {
   }
 }
 
+// ---------- GitHub webhook receiver (M10 slice 3b) ----------
+// Scale to zero, so it costs nothing while no one comments. It only verifies the HMAC signature
+// and sends a message to agent-triggers (id-opsagent is Data Owner on the queue); OPA decides
+// later, in the command job, whether that login may give the command. Public ingress is
+// needed because GitHub calls it from outside; unsigned calls get 401.
+module hooks 'br/public:avm/res/app/container-app:0.23.1' = if (withHooks) {
+  params: {
+    name: names.hooks
+    location: location
+    tags: allTags
+    environmentResourceId: cae!.outputs.resourceId
+    workloadProfileName: 'Consumption'
+    managedIdentities: agentIdentity
+    ingressExternal: true
+    ingressTargetPort: 8000
+    ingressAllowInsecure: false
+    scaleSettings: {
+      minReplicas: 0
+      maxReplicas: 1
+      rules: [{ name: 'http', http: { metadata: { concurrentRequests: '20' } } }]
+    }
+    secrets: [
+      {
+        name: 'github-webhook-secret'
+        keyVaultUrl: '${kv.outputs.uri}secrets/github-webhook-secret'
+        identity: agentId.id
+      }
+    ]
+    containers: [
+      {
+        name: 'hooks'
+        image: hooksImage
+        env: [
+          { name: 'AZURE_CLIENT_ID', value: agentId!.properties.clientId }
+          { name: 'OPSAGENT_SERVICEBUS_NAMESPACE', value: '${names.sb}.servicebus.windows.net' }
+          { name: 'OPSAGENT_SERVICEBUS_QUEUE', value: 'agent-triggers' }
+          { name: 'OPSAGENT_GITHUB_WEBHOOK_SECRET', secretRef: 'github-webhook-secret' }
+        ]
+        resources: { cpu: json('0.25'), memory: '0.5Gi' }
+        probes: [{ type: 'Liveness', httpGet: { path: '/healthz', port: 8000 } }]
+      }
+    ]
+  }
+}
+
 // ---------- Durable run state (M10 slice 1) ----------
 
 // Serverless: billed per request unit and GB, no fixed monthly cost. Entra-only data access
@@ -488,5 +541,6 @@ output foundryEndpoint string = foundry.outputs.endpoint
 output foundryOpenAiEndpoint string = 'https://${names.foundry}.openai.azure.com/'
 output logAnalyticsWorkspaceId string = law.outputs.logAnalyticsWorkspaceId
 output logAnalyticsResourceId string = law.outputs.resourceId
+output webhookUrl string = withHooks ? 'https://${hooks!.outputs.fqdn}/webhooks/github' : ''
 output cosmosEndpoint string = withState ? cosmos!.outputs.endpoint : ''
 output agentJobs array = agentHosting ? map(cronJobs, j => take('caj-opsagent-${j.name}', 32)) : []
