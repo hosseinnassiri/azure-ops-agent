@@ -2,9 +2,13 @@ name: db-schedule
 
 # Stops dev databases at night and on weekends, and starts them on weekday mornings
 # (decided 2026-12-10: new workloads keep PostgreSQL in dev only, stopped at night, to fit the
-# 40 a month landing zone envelope). Acts only on PostgreSQL Flexible Servers tagged
-# autoStop=true in rg-<workload>-dev, as that environment's deploy identity (Contributor on
-# its resource group). A stopped server still pays for storage; Azure starts a server again
+# 40 a month landing zone envelope). Acts only on PostgreSQL Flexible Servers and AKS clusters
+# tagged autoStop=true in rg-<workload>-dev, as that environment's deploy identity (Contributor
+# on its resource group).
+#
+# AKS clusters (M9) are only ever stopped by the schedule, never started by it: the morning
+# start skips them. To use one, run this workflow by hand with action start and the cluster
+# name; the next 01:00 UTC stop run stops it again, so a forgotten cluster costs one night. A stopped server still pays for storage; Azure starts a server again
 # after 7 days stopped, and the next stop run stops it.
 #
 # Times are UTC: stop 01:00 Tue-Sat (20:00 Eastern on weekdays), start 12:00 Mon-Fri
@@ -21,6 +25,10 @@ on:
         type: choice
         options: [stop, start]
         required: true
+      cluster:
+        description: AKS cluster to start (action start only; the morning cron never starts clusters)
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -88,3 +96,25 @@ jobs:
             az postgres flexible-server "$ACTION" -g "$RG" -n "$s" --no-wait
           done
           echo "$ACTION: ${servers[*]} in $RG" >> "$GITHUB_STEP_SUMMARY"
+      - name: ${{ needs.detect.outputs.action }} tagged AKS clusters
+        env:
+          ACTION: ${{ needs.detect.outputs.action }}
+          CLUSTER: ${{ inputs.cluster }}
+          RG: rg-${{ matrix.workload }}-dev
+        run: |
+          # Stop: every tagged cluster. Start: only the one named by hand, never from the cron.
+          if [[ $ACTION == start && -z $CLUSTER ]]; then echo "no cluster named, not starting any"; exit 0; fi
+          mapfile -t clusters < <(az aks list --resource-group "$RG" \
+            --query "[?tags.autoStop=='true'].name" -o tsv)
+          if ((${#clusters[@]} == 0)); then echo "no autoStop clusters in $RG"; exit 0; fi
+          done_list=()
+          for c in "${clusters[@]}"; do
+            [[ $ACTION == start && $c != "$CLUSTER" ]] && continue
+            state=$(az aks show -g "$RG" -n "$c" --query powerState.code -o tsv)
+            want=$([[ $ACTION == stop ]] && echo Stopped || echo Running)
+            if [[ $state == "$want" ]]; then echo "$c already $state"; continue; fi
+            echo "$ACTION $c ($state)"
+            az aks "$ACTION" -g "$RG" -n "$c" --no-wait
+            done_list+=("$c")
+          done
+          echo "$ACTION: ${done_list[*]:-nothing} (AKS) in $RG" >> "$GITHUB_STEP_SUMMARY"
