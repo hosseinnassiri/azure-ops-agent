@@ -754,7 +754,12 @@ Slices (each a PR, each green on CI including the `agent` gate with new scenario
   at rollout) the send fails, the document stays and the heartbeat starts it up to an hour
   late. Wake runs are read-only runs on the same thread; waking a change run to carry on
   is slice 3. Live check in January: schedule one with `opsagent ask`, then see it run
-- [ ] 3. GitHub surface: webhook on `opsagent-bot` (aramis sets the URL and secret), the
+- [ ] 3. GitHub surface (3a built offline 2026-12-26: `people.yaml` and `opsagent.commands`,
+  the signature-checking receiver in `opsagent_api.github_hooks`, the `command` job with `/fix`,
+  `/pause` and `/resume`, refusals commented on the issue. Still to do, 3b: the receiver
+  container image and `ca-opsagent-hooks` in Bicep, the webhook URL and secret on
+  `opsagent-bot` (aramis), `/approve` and `/reject` for a parked prd step, `/explain` and
+  `/stop`, outcomes on run records, failed-delivery redelivery). Whole slice: webhook on `opsagent-bot` (aramis sets the URL and secret), the
   receiver app, `people.yaml` and the actor in authz, issue and PR commands, `/approve` for
   prd, outcomes recorded on run records, failed-delivery redelivery. Done when `/fix` on a
   finding issue and `/approve` on a paused prd step work with the PC off, and the same

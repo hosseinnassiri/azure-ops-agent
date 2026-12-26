@@ -14,6 +14,8 @@
 #   resource-change  a change made outside the pipeline in rg-<workload>-<env> (Event Grid);
 #                    the job gets --target <workload>/<env>, after 3 quiet minutes
 #   alert            an Azure Monitor alert fired on a workload resource group
+#   command          a /fix, /pause or /resume a person wrote in an issue or PR comment
+#                    (GitHub webhook receiver -> queue); the job gets --msg <json>
 #   wakeup           a follow-up the agent scheduled for itself (schedule_wakeup); the job
 #                    gets --wake <id> and runs read-only on the conversation that asked
 # timeout_minutes: the run is stopped after this (Container Apps: replicaTimeout).
@@ -60,3 +62,11 @@ jobs:
       Looks in code, with no model call, at what needs attention: wakeups whose queue message
       was lost or came while the agent was paused, and approvals nobody answered for a day.
       Starts a model run only for an overdue wakeup (at most 3 an hour).
+
+  - name: command
+    event: command
+    timeout_minutes: 60
+    description: >-
+      A /fix, /pause or /resume from an issue or PR comment. OPA checks the login against
+      people.yaml first; a login without the role gets a refusal comment and nothing runs.
+      /pause and /resume work while the agent is paused; a /fix does not start then.
