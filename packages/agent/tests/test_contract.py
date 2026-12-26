@@ -31,6 +31,7 @@ from opsagent_tools import (
     make_design_tools,
     make_graph_tools,
     make_learn_mcp_tools,
+    make_wakeup_tool,
 )
 from opsagent_tools.design_mcp import AZURE_MCP_TOOLS, LEARN_MCP_TOOLS
 
@@ -82,6 +83,7 @@ def _production_tools() -> list[Any]:
         + make_design_tools(lambda _c, _t: ExecuteResponse(output="{}"), ctx)
         + make_azure_mcp_tools(_listing("azure-mcp", [n for n in AZURE_MCP_TOOLS if "azmcp_" in n]))
         + make_learn_mcp_tools(_listing("https://learn", LEARN_MCP_TOOLS))
+        + [make_wakeup_tool(lambda _r: "ok")]
     )
 
 

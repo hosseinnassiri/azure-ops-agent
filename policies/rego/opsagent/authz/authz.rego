@@ -46,10 +46,14 @@ promotion_tools := {"promote", "redeploy_stack"}
 # approval on the GitHub "vend" environment, and it deploys main, never the agent's edits.
 vending_tools := {"restore_landing_zone"}
 
+# The agent asks to be woken on its own conversation (M10). The wakeup is a read-only run;
+# the delay and the reason are bounded below, and the tool limits how many may be pending.
+wakeup_tools := {"schedule_wakeup"}
+
 # Always pause for a human, whatever the environment.
 approval_tools := {"delete_resource", "delete_stack"}
 
-known_tools := (((((((read_only_tools | bicep_mcp_tools) | design_tools) | workspace_tools) | github_tools) | promotion_tools) | vending_tools) | approval_tools) | {"sandbox_deploy"}
+known_tools := ((((((((read_only_tools | bicep_mcp_tools) | design_tools) | workspace_tools) | github_tools) | promotion_tools) | vending_tools) | approval_tools) | wakeup_tools) | {"sandbox_deploy"}
 
 env := input.target.environment
 
@@ -77,6 +81,29 @@ denies contains "token budget for this run is spent" if {
 	# null (no budget) is truthy in Rego and sorts below numbers, so check the type.
 	is_number(input.context.token_budget)
 	input.context.tokens_used >= input.context.token_budget
+}
+
+denies contains msg if {
+	input.tool.name == "schedule_wakeup"
+	not wakeup_delay_ok(object.get(input.tool.args, "delay_minutes", 0))
+	msg := sprintf("schedule_wakeup delay must be 1 to %d minutes", [data.opsagent_config.wakeups.max_delay_minutes])
+}
+
+denies contains "schedule_wakeup needs a reason of 1 to 500 characters" if {
+	input.tool.name == "schedule_wakeup"
+	not wakeup_reason_ok(object.get(input.tool.args, "reason", ""))
+}
+
+wakeup_delay_ok(d) if {
+	is_number(d)
+	d >= 1
+	d <= data.opsagent_config.wakeups.max_delay_minutes
+}
+
+wakeup_reason_ok(r) if {
+	is_string(r)
+	count(trim_space(r)) >= 1
+	count(r) <= 500
 }
 
 # The sandbox holds the agent's own Azure certificate; no command may read it.

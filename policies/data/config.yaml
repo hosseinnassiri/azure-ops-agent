@@ -7,6 +7,10 @@ opsagent_config:
   # Azure Monitor health models (M7): metric signals per environment (0.30 USD a month each;
   # Resource Health signals are free). Checked by opsagent.conformance on the snapshot.
   health_model_max_metric_signals: 4
+  # schedule_wakeup (M10): the longest wait the agent may ask for, in minutes (7 days). Checked
+  # by opsagent.authz; the pending limits (3 per conversation, 20 in all) are in the tool.
+  wakeups:
+    max_delay_minutes: 10080
   required_tags:
     - workload
     - environment

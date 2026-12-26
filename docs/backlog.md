@@ -745,9 +745,15 @@ Slices (each a PR, each green on CI including the `agent` gate with new scenario
   parked approval continues the next day. Parking covers `opsagent ask` runs; a change or fix
   run still rejects at its approval, because resuming it also needs its worktree and
   sandbox back (slice 3, with `/approve`)
-- [ ] 2. Wakeups: the wake envelope and router in the event job, `schedule_wakeup` with its
+- [x] 2. Wakeups: the wake envelope and router in the event job, `schedule_wakeup` with its
   OPA limits, the hourly heartbeat job in `jobs.yaml`. Done when a fix run schedules "check
-  the deploy in 30 minutes" and a new run on the same thread does it
+  the deploy in 30 minutes" and a new run on the same thread does it. Built offline
+  (2026-12-26): a wakeup is a document in the `wakeups` container plus a Service Bus
+  scheduled message that carries only its id. The document is the source of truth, so if
+  Basic tier turns out not to accept scheduled messages (not confirmed in the docs; check
+  at rollout) the send fails, the document stays and the heartbeat starts it up to an hour
+  late. Wake runs are read-only runs on the same thread; waking a change run to carry on
+  is slice 3. Live check in January: schedule one with `opsagent ask`, then see it run
 - [ ] 3. GitHub surface: webhook on `opsagent-bot` (aramis sets the URL and secret), the
   receiver app, `people.yaml` and the actor in authz, issue and PR commands, `/approve` for
   prd, outcomes recorded on run records, failed-delivery redelivery. Done when `/fix` on a
