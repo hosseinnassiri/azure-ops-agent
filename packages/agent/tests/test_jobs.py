@@ -15,7 +15,13 @@ def t(day: int, hour: int, minute: int, second: int = 0) -> datetime:
 
 def test_catalog_parses_and_names_known_jobs() -> None:
     jobs = {j.name: j for j in load_jobs(REPO / CATALOG)}
-    assert set(jobs) == {"drift-nightly", "drift-check", "alert-triage"}
+    assert set(jobs) == {
+        "drift-nightly",
+        "drift-check",
+        "alert-triage",
+        "wakeup",
+        "heartbeat",
+    }
     assert jobs["drift-nightly"].catch_up
     cron = jobs["alert-triage"].cron
     assert cron is not None

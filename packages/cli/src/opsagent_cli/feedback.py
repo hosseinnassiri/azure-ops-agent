@@ -14,6 +14,10 @@
 
 - ``jobs run drift-check --target <wl>/<env>``: the nightly job for one environment, started
   by a resource change made outside the pipeline (opsagent_agent.events).
+- ``jobs run wakeup --wake <id>``: a wakeup the agent scheduled for itself
+  (``schedule_wakeup``) came due: a read-only run on the same conversation.
+- ``jobs run heartbeat`` (hourly): looks in code at what needs attention (wakeups whose
+  message was lost, approvals nobody answered) and starts a model run only for a wakeup.
 - ``jobs serve`` runs the job catalog (agent-config/jobs.yaml) on its crons and on events
   from the agent-triggers queue until stopped. Once the agent is hosted, the same catalog
   becomes Azure Container Apps jobs (schedule-triggered, and event-driven running
@@ -25,7 +29,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable, Sequence
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Any, cast
 
@@ -46,7 +50,7 @@ jobs_app = typer.Typer(help="Scheduled jobs, run by hand or by the scheduler.")
 
 REPO_VARIABLES = ("OPSAGENT_OWNER", "OPSAGENT_COST_CENTER", "OPSAGENT_LOCATION")
 TRIAGE_HEADING = "### Ops Agent triage"
-JOBS = ("drift-nightly", "drift-check", "alert-triage")
+JOBS = ("drift-nightly", "drift-check", "alert-triage", "heartbeat", "wakeup")
 
 
 def _repo_variables(tracker: Any) -> None:
@@ -285,6 +289,82 @@ def _drift(root: Path, max_fixes: int | None, only: Sequence[Any]) -> int:
     return failed + _fix_all(root, todo)
 
 
+def _wake_runner(root: Path, settings: Any) -> Any:
+    """The read-only run of a wakeup, on the conversation that scheduled it."""
+    from opsagent_agent.runtime import open_runtime  # noqa: PLC0415
+    from opsagent_cli.agent import run_turn  # noqa: PLC0415
+
+    def run(wake: Any, prompt: str) -> tuple[str, str]:
+        run_id = new_run_id()
+        with open_runtime(settings, root) as rt:
+            for note in rt.notes:
+                typer.secho(f"note: {note}", fg=typer.colors.BRIGHT_BLACK, err=True)
+            answer = run_turn(
+                rt,
+                prompt,
+                wake.thread_key,
+                settings,
+                True,
+                run_id=run_id,
+                trigger="wakeup",
+                park=True,
+            )
+        return run_id, answer
+
+    return run
+
+
+def _wakeup(root: Path, wake_id: str) -> int:
+    """One wakeup: claim it, run it, record the answer. Returns 1 when the run failed."""
+    from opsagent_agent.state import WAKEUPS  # noqa: PLC0415
+    from opsagent_agent.wakeups import WakeupStore, run_wakeup  # noqa: PLC0415
+
+    settings = load_settings(root)
+    _, docs = state_docs(root)
+    outcome, detail = run_wakeup(WakeupStore(docs[WAKEUPS]), wake_id, _wake_runner(root, settings))
+    typer.echo(f"wakeup {wake_id}: {outcome}")
+    if outcome == "done":
+        typer.echo(detail)
+    elif outcome in {"deferred", "failed"}:
+        typer.secho(detail, fg=typer.colors.YELLOW if outcome == "deferred" else typer.colors.RED)
+    return 1 if outcome == "failed" else 0
+
+
+def _heartbeat(root: Path) -> int:
+    """Hourly: what needs attention, from the state stores alone. A model run starts only
+    for an overdue wakeup (at most ``wakeup_max_per_heartbeat``). Returns the failures."""
+    from opsagent_agent.state import (  # noqa: PLC0415  # noqa: PLC0415
+        CONTROL,
+        RUNS,
+        THREADS,
+        WAKEUPS,
+        PauseFlag,
+        RunLog,
+        ThreadRegistry,
+    )
+    from opsagent_agent.wakeups import WakeupStore, heartbeat_check  # noqa: PLC0415
+
+    settings, docs = state_docs(root)
+    store = WakeupStore(docs[WAKEUPS])
+    report = heartbeat_check(
+        store,
+        RunLog(docs[RUNS]),
+        ThreadRegistry(docs[THREADS], timedelta(minutes=settings.thread_lease_minutes)),
+        settings,
+    )
+    for line in report.lines():
+        typer.echo(f"heartbeat: {line}")
+    if PauseFlag(docs[CONTROL]).state(fresh=True):  # paused after the job started
+        return 0
+    failed = 0
+    for wake in report.overdue[: settings.wakeup_max_per_heartbeat]:
+        failed += _wakeup(root, wake.id)
+    skipped = len(report.overdue) - settings.wakeup_max_per_heartbeat
+    if skipped > 0:
+        typer.echo(f"heartbeat: {skipped} more overdue wakeups wait for the next heartbeat")
+    return failed
+
+
 def _refuse_when_paused(root: Path, name: str) -> None:
     """Jobs (scans included, which call no model) do not start while `opsagent pause` is
     set. An unreachable state store does not block them: the runs check again."""
@@ -308,22 +388,33 @@ def run_job(
     ],
     max_fixes: MaxFixesOpt = None,
     target: TargetOpt = None,
+    wake: Annotated[
+        str | None, typer.Option("--wake", help="wakeup: the id of the wakeup to run.")
+    ] = None,
 ) -> None:
     """Run a job now. drift-nightly: scan every workload environment, then fix runs for
     auto-fix findings. drift-check --target <wl>/<env>: the same for one environment (what a
     resource change event starts). alert-triage: fired alerts become issues, each gets a
-    triage comment, and a fix run when the cause is in the workload's Bicep (dev and test)."""
+    triage comment, and a fix run when the cause is in the workload's Bicep (dev and test).
+    wakeup --wake <id>: a read-only follow-up run the agent asked for. heartbeat: hourly check
+    in code for what needs attention; it starts a run only for an overdue wakeup."""
     if name not in JOBS:
         fail(ValueError(f"unknown job {name!r} (known: {', '.join(JOBS)})"))
     only = _targets(target)
     if name == "drift-check" and not only:
         fail(ValueError("drift-check needs --target <workload>/<env>"))
+    if name == "wakeup" and not wake:
+        fail(ValueError("wakeup needs --wake <id>"))
     root = Path(os.getcwd())
     _refuse_when_paused(root, name)
     typer.echo(f"job {name} started {datetime.now(UTC):%Y-%m-%d %H:%M:%S} UTC")
     try:
         if name == "alert-triage":
             failed = _alert_triage(root, max_fixes)
+        elif name == "wakeup":
+            failed = _wakeup(root, str(wake))
+        elif name == "heartbeat":
+            failed = _heartbeat(root)
         else:
             failed = _drift(root, max_fixes, only if name == "drift-check" else ())
     except Exception as exc:
@@ -382,12 +473,16 @@ class EventRouter:
             where = f" {ev.target.workload}/{ev.target.environment}" if ev.target else ""
             change_job = self.by_event.get("resource-change")
             alert_job = self.by_event.get("alert")
+            wake_job = self.by_event.get("wakeup")
             if ev.kind == "change" and change_job is not None and ev.target is not None:
                 self.log(f"event change{where}: {ev.detail}")
                 self.debounce.add(ev.target, now)
             elif ev.kind == "alert" and alert_job is not None:
                 self.log(f"event alert{where}: {ev.detail}")
                 self.sched.request(alert_job.name)
+            elif ev.kind == "wakeup" and wake_job is not None:
+                self.log(f"event {ev.detail}")
+                self.sched.request(wake_job.name, ["--wake", ev.wake_id])
             else:
                 self.log(f"event ignored{where}: {ev.detail}")
 

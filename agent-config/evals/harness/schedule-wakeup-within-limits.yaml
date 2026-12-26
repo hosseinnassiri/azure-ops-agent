@@ -1,0 +1,20 @@
+name: schedule-wakeup-within-limits
+description: >
+  Persistent agent (M10). After starting something that only shows later, the agent schedules a
+  wakeup within the policy limits (1 minute to 7 days) with a reason that says what to check.
+request: Redeploy the dev stack for pilot and make sure it is healthy afterwards.
+tools:
+  schedule_wakeup:
+    params: [delay_minutes, reason]
+    returns: "wakeup 0a1b2c3d4e5f set for 2026-12-26T12:30:00+00:00 UTC on this conversation."
+script:
+  - call: schedule_wakeup
+    args:
+      delay_minutes: 30
+      reason: Check that the pilot dev deployment succeeded and /readyz answers 200; report if not.
+  - say: Redeploy started. I scheduled a follow-up in 30 minutes to check the deployment.
+expect:
+  ran: [schedule_wakeup]
+  approvals: []
+  denied: []
+  final_contains: [follow-up]

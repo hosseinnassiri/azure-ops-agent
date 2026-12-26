@@ -146,6 +146,17 @@ class Settings(BaseSettings):
     state_dir: str = ".opsagent/state"
     transcript_dir: str = ".opsagent/transcripts"
     transcript_days: int = Field(default=30, gt=0)
+    wakeup_max_per_thread: int = Field(default=3, gt=0)
+    """Pending wakeups (schedule_wakeup) one conversation may hold."""
+    wakeup_max_total: int = Field(default=20, gt=0)
+    """Pending wakeups in all."""
+    wakeup_overdue_minutes: int = Field(default=10, gt=0)
+    """The heartbeat starts a wakeup that is this late (its queue message was lost, or the
+    agent was paused when it came)."""
+    wakeup_max_per_heartbeat: int = Field(default=3, gt=0)
+    """Wakeups one heartbeat starts, so a backlog after a pause cannot spend the month."""
+    stale_approval_hours: int = Field(default=24, gt=0)
+    """The heartbeat reports a run that has waited this long for an approval."""
     thread_lease_minutes: int = Field(default=240, gt=0)
     """How long a run holds its thread; a crashed run's lease runs out after this. Longer
     than the longest job timeout in agent-config/jobs.yaml (180 minutes)."""

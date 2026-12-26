@@ -107,7 +107,9 @@ def test_runtime_reports_what_is_off(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("opsagent_agent.models._token_provider", lambda: lambda: "tok")
     settings = _bare(foundry_endpoint="https://ais-opsagent.openai.azure.com/")
     with open_runtime(settings, REPO) as rt:
-        assert rt.tools == []
+        assert [t.name for t in rt.tools] == [
+            "schedule_wakeup"
+        ]  # the only tool with nothing set up
         assert any("POSTGRES_URI" in n for n in rt.notes)
         assert any("NEO4J_PASSWORD" in n for n in rt.notes)
         assert any("AZURE_SUBSCRIPTION_ID" in n for n in rt.notes)

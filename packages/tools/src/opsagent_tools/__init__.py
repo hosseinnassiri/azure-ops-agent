@@ -41,6 +41,7 @@ from opsagent_tools.sandbox import (
     SandboxError,
     SandboxSpec,
 )
+from opsagent_tools.wakeup import WakeupRequest, make_wakeup_tool
 from opsagent_tools.workspace import ChangeWorkspace, WorkspaceError
 
 __all__ = [
@@ -59,6 +60,7 @@ __all__ = [
     "Sandbox",
     "SandboxError",
     "SandboxSpec",
+    "WakeupRequest",
     "WorkspaceError",
     "arm_client",
     "azure_mcp_client",
@@ -74,6 +76,7 @@ __all__ = [
     "make_graph_tools",
     "make_health_tools",
     "make_learn_mcp_tools",
+    "make_wakeup_tool",
     "offload_if_large",
     "preview_only_change",
     "read_health_state",

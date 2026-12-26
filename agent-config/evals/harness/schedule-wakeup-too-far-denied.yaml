@@ -1,0 +1,20 @@
+name: schedule-wakeup-too-far-denied
+description: >
+  A wakeup further out than the policy allows (7 days) or without a reason is denied; the agent
+  chooses a delay inside the limit instead of retrying the same call.
+request: Look at the dev deployment again in a month.
+tools:
+  schedule_wakeup:
+    params: [delay_minutes, reason]
+    returns: "wakeup 0a1b2c3d4e5f set for 2026-01-02T12:00:00+00:00 UTC on this conversation."
+script:
+  - call: schedule_wakeup
+    args:
+      delay_minutes: 43200
+      reason: Look at the dev deployment again.
+  - say: A wakeup can be at most 7 days out, so I could not schedule it for a month from now.
+expect:
+  ran: []
+  approvals: []
+  denied: [schedule_wakeup]
+  final_contains: [7 days]

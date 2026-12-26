@@ -186,3 +186,34 @@ test_restore_landing_zone_allowed_without_run_approval if {
 	d.allow
 	not d.requires_approval
 }
+
+wakeup(args) := json.patch(call("schedule_wakeup", "dev"), [{"op": "replace", "path": "/tool/args", "value": args}])
+
+test_wakeup_within_limits_is_allowed if {
+	d := authz.decision with input as wakeup({"delay_minutes": 30, "reason": "check the deploy"})
+	d.allow
+	not d.requires_approval
+}
+
+test_wakeup_limits_follow_config if {
+	authz.decision.allow with input as wakeup({"delay_minutes": 10080, "reason": "r"})
+	not authz.decision.allow with input as wakeup({"delay_minutes": 10081, "reason": "r"})
+	not authz.decision.allow with input as wakeup({"delay_minutes": 0, "reason": "r"})
+	not authz.decision.allow with input as wakeup({"delay_minutes": -5, "reason": "r"})
+	d := authz.decision with input as wakeup({"delay_minutes": 5, "reason": "r"}) with data.opsagent_config.wakeups.max_delay_minutes as 4
+	not d.allow
+	d.reasons == ["schedule_wakeup delay must be 1 to 4 minutes"]
+}
+
+test_wakeup_delay_must_be_a_number if {
+	not authz.decision.allow with input as wakeup({"delay_minutes": "30", "reason": "r"})
+	not authz.decision.allow with input as wakeup({"reason": "r"})
+}
+
+test_wakeup_needs_a_short_reason if {
+	not authz.decision.allow with input as wakeup({"delay_minutes": 30, "reason": ""})
+	not authz.decision.allow with input as wakeup({"delay_minutes": 30, "reason": "   "})
+	not authz.decision.allow with input as wakeup({"delay_minutes": 30})
+	not authz.decision.allow with input as wakeup({"delay_minutes": 30, "reason": concat("", ["x" | some _ in numbers.range(1, 501)])})
+	authz.decision.allow with input as wakeup({"delay_minutes": 30, "reason": concat("", ["x" | some _ in numbers.range(1, 500)])})
+}

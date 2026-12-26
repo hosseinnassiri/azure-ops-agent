@@ -105,9 +105,9 @@ class Cron:
         return None
 
 
-EVENTS = ("resource-change", "alert")
+EVENTS = ("resource-change", "alert", "wakeup")
 """Event kinds a job can run on (opsagent_agent.events): a change made outside the pipeline
-in a workload resource group, or a fired Azure Monitor alert."""
+in a workload resource group, a fired Azure Monitor alert, or a wakeup the agent scheduled."""
 
 
 @dataclass(frozen=True)

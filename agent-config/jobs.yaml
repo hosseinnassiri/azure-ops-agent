@@ -14,6 +14,8 @@
 #   resource-change  a change made outside the pipeline in rg-<workload>-<env> (Event Grid);
 #                    the job gets --target <workload>/<env>, after 3 quiet minutes
 #   alert            an Azure Monitor alert fired on a workload resource group
+#   wakeup           a follow-up the agent scheduled for itself (schedule_wakeup); the job
+#                    gets --wake <id> and runs read-only on the conversation that asked
 # timeout_minutes: the run is stopped after this (Container Apps: replicaTimeout).
 # catch_up: when the PC was off at the scheduled time, run once when `jobs serve` starts.
 # A job's command is `opsagent jobs run <name>`.
@@ -42,3 +44,19 @@ jobs:
       Fired Azure Monitor alerts on workload resource groups become issues; each gets a
       read-only triage comment, and a fix run when the cause is in the workload's Bicep.
       Starts when an alert fires; the hourly run catches alerts whose event was lost.
+
+  - name: wakeup
+    event: wakeup
+    timeout_minutes: 60
+    description: >-
+      A follow-up the agent asked for with schedule_wakeup (for example "check the deploy in
+      30 minutes"): a read-only run on the same conversation, started by a scheduled queue
+      message. The answer lands in the run record and the job log.
+
+  - name: heartbeat
+    cron: "30 * * * *"
+    timeout_minutes: 30
+    description: >-
+      Looks in code, with no model call, at what needs attention: wakeups whose queue message
+      was lost or came while the agent was paused, and approvals nobody answered for a day.
+      Starts a model run only for an overdue wakeup (at most 3 an hour).

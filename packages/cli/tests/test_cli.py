@@ -179,6 +179,21 @@ def test_event_router_debounces_changes_and_requests_alert_triage(tmp_path: Path
     assert any("ignored" in line for line in lines)
 
 
+def test_event_router_starts_the_wakeup_job_with_the_id(tmp_path: Path) -> None:
+    jobs = [Job("wakeup", event="wakeup")]
+    sched = Scheduler(jobs, tmp_path / "state.json", tmp_path / "logs", _no_launch)
+    router = feedback.EventRouter(jobs, sched, lambda _line: None)
+    router.route(['{"trigger": "wakeup", "wake_id": "0a1b2c3d4e5f"}'], datetime.now(UTC))
+    assert sched.requested == [("wakeup", ("--wake", "0a1b2c3d4e5f"))]
+
+
+def test_wakeup_job_needs_an_id(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.chdir(tmp_path)
+    result = runner.invoke(main.app, ["jobs", "run", "wakeup"])
+    assert result.exit_code != 0
+    assert "--wake" in result.output
+
+
 def test_build_steps_follow_what_is_on_main() -> None:
     from opsagent_cli.build import BuildStep, build_request, build_step  # noqa: PLC0415
 

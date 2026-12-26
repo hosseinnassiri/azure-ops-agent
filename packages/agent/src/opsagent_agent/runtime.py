@@ -28,6 +28,7 @@ from opsagent_agent.models import FoundryEmbedder, foundry_model_factory
 from opsagent_agent.orchestrator import create_orchestrator
 from opsagent_agent.state import PauseMiddleware, RunState, open_state
 from opsagent_agent.tracing import make_tracer
+from opsagent_agent.wakeups import open_scheduler
 from opsagent_core import Settings
 from opsagent_core.interfaces import Tracer
 from opsagent_graph.store import Neo4jGraph, open_driver
@@ -55,6 +56,7 @@ from opsagent_tools import (
     make_graph_tools,
     make_health_tools,
     make_learn_mcp_tools,
+    make_wakeup_tool,
     teardown_sandbox,
 )
 
@@ -291,6 +293,8 @@ def open_runtime(
         state = open_state(settings, root, stack)
         notes += state.notes
         tools = _graph_tools(settings, stack, notes) + _azure_tools(settings, notes)
+        if state.wakeups is not None:
+            tools.append(make_wakeup_tool(open_scheduler(settings, state.wakeups)))
         if change is not None:
             sandbox = change.sandbox
 
