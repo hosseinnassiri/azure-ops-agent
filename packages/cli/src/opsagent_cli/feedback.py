@@ -51,7 +51,15 @@ jobs_app = typer.Typer(help="Scheduled jobs, run by hand or by the scheduler.")
 
 REPO_VARIABLES = ("OPSAGENT_OWNER", "OPSAGENT_COST_CENTER", "OPSAGENT_LOCATION")
 TRIAGE_HEADING = "### Ops Agent triage"
-JOBS = ("drift-nightly", "drift-check", "alert-triage", "heartbeat", "wakeup", "command")
+JOBS = (
+    "drift-nightly",
+    "drift-check",
+    "alert-triage",
+    "heartbeat",
+    "wakeup",
+    "command",
+    "goal-review",
+)
 
 
 def _repo_variables(tracker: Any) -> None:
@@ -497,6 +505,10 @@ def _dispatch(
         return _heartbeat(root)
     if name == "command":
         return _command(root, str(msg))
+    if name == "goal-review":
+        from opsagent_cli.goals import run_review  # noqa: PLC0415
+
+        return run_review(root)
     return _drift(root, max_fixes, only if name == "drift-check" else ())
 
 
@@ -536,6 +548,8 @@ def run_job(
     triage comment, and a fix run when the cause is in the workload's Bicep (dev and test).
     wakeup --wake <id>: a read-only follow-up run the agent asked for. heartbeat: hourly check
     in code for what needs attention; it starts a run only for an overdue wakeup.
+    goal-review: daily; measures the goals, rewrites the "Goal status" issue and reviews what is
+    off target (read-only model runs, at most two).
     command --msg <json>: a /fix, /pause or /resume from a GitHub comment (the event job passes
     the queue message); OPA checks the login against people.yaml first."""
     if name not in JOBS:

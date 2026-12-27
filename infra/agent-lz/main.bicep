@@ -522,6 +522,7 @@ module cosmos 'br/public:avm/res/document-db/database-account:0.21.2' = if (with
           { name: 'runs', paths: ['/id'], defaultTtl: 7776000 } // run records: 90 days
           { name: 'control', paths: ['/id'] }
           { name: 'wakeups', paths: ['/id'], defaultTtl: 1209600 } // wakeups the agent set: 14 days
+          { name: 'goals', paths: ['/id'], defaultTtl: 31536000 } // goal measurements and state: 1 year
           { name: 'checkpoints', paths: ['/partition_key'] }
           { name: 'store', paths: ['/prefix'] }
         ]

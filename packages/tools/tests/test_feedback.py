@@ -467,3 +467,14 @@ def test_alert_fix_request_can_restore_a_live_setting() -> None:
     text = fix_request(Issue(21, "t", issue_body(f, "r"), []), "PGHOST changed live")
     assert "differs from main" in text
     assert "redeploy_stack with workload pilot, environment dev" in text
+
+
+def test_status_issue_is_created_once_then_rewritten() -> None:
+    gh = FakeGitHub([])
+    tracker = IssueTracker(Path("."), runner=gh)
+    first = tracker.status_issue("Goal status", "goal-status", "v1")
+    assert [i["title"] for i in gh.issues] == ["Goal status"]
+    again = tracker.status_issue("Goal status", "goal-status", "v2")
+    assert again.number == first.number
+    assert len(gh.issues) == 1
+    assert gh.issues[0]["body"] == "v2"
