@@ -409,3 +409,101 @@ def test_a_command_that_is_not_built_yet_says_so(
     monkeypatch.setattr("opsagent_agent.commands.decide", _allow)
     feedback._command(tmp_path, _command_msg("stop", "aramis"))  # pyright: ignore[reportPrivateUsage]
     assert "not available yet" in _FakeTracker.comments[0][1]
+
+
+def _allow_any(*_args: Any, **_kwargs: Any) -> tuple[bool, list[str]]:
+    return True, []
+
+
+def _state_docs_for(docs: dict[str, Any], tmp_path: Path) -> Any:
+    from opsagent_agent.state import FileDocs  # noqa: PLC0415
+
+    def state_docs(_root: Path) -> tuple[None, dict[str, Any]]:
+        return None, {**docs, "control": FileDocs(tmp_path / "c")}
+
+    return state_docs
+
+
+def _approval_run(thread: str = "run-7", env: str | None = "prd") -> dict[str, Any]:
+    return {
+        "id": "r",
+        "thread_id": thread,
+        "status": "waiting",
+        "issue": 9,
+        "kind": "change",
+        "started_at": "2026-12-27T00:00:00+00:00",
+        "approval": {"tool": "redeploy_stack", "environment": env},
+    }
+
+
+def _approve_setup(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    from opsagent_agent.state import RUNS, FileDocs  # noqa: PLC0415
+
+    _FakeTracker.comments = []
+    docs = {RUNS: FileDocs(tmp_path / "runs")}
+    docs[RUNS].upsert(_approval_run())
+    monkeypatch.setattr("opsagent_tools.feedback.IssueTracker", _FakeTracker)
+    monkeypatch.setattr(feedback, "state_docs", _state_docs_for(docs, tmp_path))
+
+
+def test_approve_checks_the_environment_of_the_waiting_approval(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _approve_setup(monkeypatch, tmp_path)
+    seen: list[str | None] = []
+
+    def decide(_root: Path, _cmd: Any, environment: str | None = None) -> tuple[bool, list[str]]:
+        seen.append(environment)
+        return False, ["lead may not /approve an approval for prd"]
+
+    monkeypatch.setattr("opsagent_agent.commands.decide", decide)
+    assert feedback._command(tmp_path, _command_msg("approve", "lead")) == 0  # pyright: ignore[reportPrivateUsage]
+    assert seen == ["prd"]
+    assert "Not done: lead may not /approve" in _FakeTracker.comments[0][1]
+
+
+def test_an_allowed_approval_resumes_the_parked_run(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from opsagent_cli.agent import ChangeOutcome  # noqa: PLC0415
+
+    _approve_setup(monkeypatch, tmp_path)
+    monkeypatch.setattr("opsagent_agent.commands.decide", _allow_any)
+    calls: list[tuple[str, tuple[bool, str] | None]] = []
+
+    def resume(_root: Path, thread: str, *, decision: tuple[bool, str] | None) -> ChangeOutcome:
+        calls.append((thread, decision))
+        return ChangeOutcome(run_id=thread, answer="Redeploy started.", dispatched=["prd"])
+
+    monkeypatch.setattr("opsagent_cli.agent.resume_run", resume)
+    assert feedback._command(tmp_path, _command_msg("approve", "aramis")) == 0  # pyright: ignore[reportPrivateUsage]
+    assert calls == [("run-7", (True, "approved by @aramis"))]
+    text = _FakeTracker.comments[0][1]
+    assert "Approved for prd" in text
+    assert "Redeploy of prd started" in text
+
+
+def test_reject_passes_the_reason_and_a_failed_resume_is_reported(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _approve_setup(monkeypatch, tmp_path)
+    monkeypatch.setattr("opsagent_agent.commands.decide", _allow_any)
+
+    def boom(_root: Path, _thread: str, *, decision: tuple[bool, str] | None) -> None:
+        raise RuntimeError("worktree missing")
+
+    monkeypatch.setattr("opsagent_cli.agent.resume_run", boom)
+    msg = json.loads(_command_msg("reject", "aramis"))
+    msg["args"] = "wrong stack"
+    assert feedback._command(tmp_path, json.dumps(msg)) == 1  # pyright: ignore[reportPrivateUsage]
+    assert "could not go on: worktree missing" in _FakeTracker.comments[0][1]
+
+
+def test_approve_with_nothing_waiting_says_so(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _approve_setup(monkeypatch, tmp_path)
+    msg = json.loads(_command_msg("approve", "aramis"))
+    msg["number"] = 99
+    feedback._command(tmp_path, json.dumps(msg))  # pyright: ignore[reportPrivateUsage]
+    assert "No run is waiting" in _FakeTracker.comments[0][1]

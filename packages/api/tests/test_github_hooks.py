@@ -67,6 +67,13 @@ def test_a_signed_command_is_queued(client: TestClient, sent: list[str]) -> None
     }
 
 
+@pytest.mark.parametrize("command", ["approve", "reject"])
+def test_approval_commands_are_queued(client: TestClient, sent: list[str], command: str) -> None:
+    body = _comment(f"/{command} not now")
+    _post(client, body, _sign(body))
+    assert json.loads(sent[0])["command"] == command
+
+
 def test_a_pr_comment_is_a_pr_thread(client: TestClient, sent: list[str]) -> None:
     body = _comment("/explain", pr=True)
     _post(client, body, _sign(body))

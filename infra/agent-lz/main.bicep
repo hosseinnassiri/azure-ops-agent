@@ -257,6 +257,8 @@ var stateEnv = withState
       { name: 'OPSAGENT_STATE_BACKEND', value: 'cosmos' }
       { name: 'OPSAGENT_COSMOS_ENDPOINT', value: cosmos!.outputs.endpoint }
       { name: 'OPSAGENT_COSMOS_DATABASE', value: 'opsagent' }
+      // A job that reaches an approval (prd redeploy, a delete) leaves it waiting for /approve.
+      { name: 'OPSAGENT_PARK_APPROVALS', value: 'true' }
     ]
   : []
 var agentEnv = concat(baseAgentEnv, stateEnv)

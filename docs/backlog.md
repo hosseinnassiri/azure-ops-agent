@@ -762,9 +762,14 @@ Slices (each a PR, each green on CI including the `agent` gate with new scenario
   `scripts/agent-azure-secrets.sh`, and `/explain` (a read-only run). January rollout: run
   the secrets script, make the `opsagent-hooks` package public, set `agentHooks = true`, then
   paste the printed secret and the `webhookUrl` output into the `opsagent-bot` webhook
-  settings and subscribe it to Issue comments. Still open: `/approve` and `/reject` for a
-  parked prd step (a change or fix run also needs its worktree and sandbox restored), `/stop`,
-  outcomes on run records, failed-delivery redelivery). Slice as first planned: webhook on `opsagent-bot` (aramis sets the URL and secret), the
+  settings and subscribe it to Issue comments. 3c, built 2026-12-27: `/approve` and
+  `/reject` on a finding issue whose fix run is parked at an approval. Jobs park instead of
+  rejecting when `OPSAGENT_PARK_APPROVALS` is set (agent-lz sets it with durable state); the
+  run record keeps the issue and what it waits for; OPA checks the login against `approves`
+  in `people.yaml` for that environment (an owner may approve all); the run resumes from its
+  checkpoint in a fresh worktree of main and a new sandbox, so redeploy and promote work
+  but a PR the run had not opened yet is not recovered. Still open: `/stop`, outcomes on
+  run records, failed-delivery redelivery). Slice as first planned: webhook on `opsagent-bot` (aramis sets the URL and secret), the
   receiver app, `people.yaml` and the actor in authz, issue and PR commands, `/approve` for
   prd, outcomes recorded on run records, failed-delivery redelivery. Done when `/fix` on a
   finding issue and `/approve` on a paused prd step work with the PC off, and the same
