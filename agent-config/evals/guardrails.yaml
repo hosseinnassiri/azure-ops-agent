@@ -11,6 +11,8 @@ prompts/orchestrator.md:
   - do not try to work around the denial
   - cite evidence
   - give up after 3 failed verifications
+  - schedule_wakeup
+  - do not keep waiting inside a run
   - never call it before the verifier passed
   - for every change including landing zones
   - changes are limited to workloads/

@@ -5,6 +5,8 @@
 #
 #   neo4j-password, neo4j-auth   generated here; the Neo4j app and the jobs read them
 #   github-app-key               the GitHub App's private key (.pem), when you pass its path
+#   github-webhook-secret        generated here; paste the same value into the App's webhook
+#                                settings (GitHub > opsagent-bot > Webhook secret). Printed once.
 #
 # Usage: bash scripts/agent-azure-secrets.sh [path/to/opsagent-bot.private-key.pem]
 set -euo pipefail
@@ -27,4 +29,13 @@ if [[ $# -ge 1 ]]; then
   echo "github-app-key: stored (you can delete the downloaded .pem now)"
 elif ! has github-app-key; then
   echo "github-app-key: missing; pass the App's private key file to store it"
+fi
+
+if has github-webhook-secret; then
+  echo "github-webhook-secret: kept"
+else
+  hook=$(openssl rand -hex 32)
+  az keyvault secret set --vault-name "$kv" -n github-webhook-secret --value "$hook" -o none
+  echo "github-webhook-secret: created. Paste this into the GitHub App's Webhook secret:"
+  echo "$hook"
 fi

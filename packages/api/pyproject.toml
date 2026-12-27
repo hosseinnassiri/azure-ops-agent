@@ -3,7 +3,13 @@ name = "opsagent-api"
 version = "0.1.0"
 description = "FastAPI app: chat, runs, webhooks and approvals."
 requires-python = ">=3.12,<3.14"
-dependencies = ["opsagent-core", "fastapi>=0.115", "uvicorn[standard]>=0.32"]
+dependencies = [
+    "opsagent-core",
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.32",
+    "azure-servicebus>=7.15.0",
+    "azure-identity>=1.19.0",
+]
 
 [project.scripts]
 opsagent-api = "opsagent_api.main:run"

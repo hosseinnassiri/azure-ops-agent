@@ -28,7 +28,7 @@ from contextlib import ExitStack, contextmanager
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, Protocol, cast
+from typing import TYPE_CHECKING, Any, Protocol, cast
 
 from langchain.agents.middleware import AgentMiddleware, ModelRequest, ModelResponse
 from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
@@ -37,9 +37,12 @@ from langgraph.types import Command
 
 from opsagent_core import Settings
 
+if TYPE_CHECKING:
+    from opsagent_agent.wakeups import WakeupStore
+
 log = logging.getLogger(__name__)
 
-THREADS, RUNS, CONTROL = "threads", "runs", "control"
+THREADS, RUNS, CONTROL, WAKEUPS = "threads", "runs", "control", "wakeups"
 CHECKPOINTS, STORE = "checkpoints", "store"
 PAUSE_ID = "pause"
 PAUSED_PREFIX = "paused"
@@ -475,6 +478,7 @@ class RunState:
     transcripts: Transcripts
     backend: str
     notes: list[str] = field(default_factory=list[str])
+    wakeups: "WakeupStore | None" = None
 
 
 def checkpoint_backend(settings: Settings) -> str:
@@ -499,7 +503,7 @@ def cosmos_client(settings: Settings, credential: Any | None = None) -> Any:
 
 def open_docs(settings: Settings, root: Path, client: Any | None = None) -> dict[str, DocStore]:
     """Registry, run and control containers: Cosmos when an endpoint is set, else files."""
-    names = (THREADS, RUNS, CONTROL)
+    names = (THREADS, RUNS, CONTROL, WAKEUPS)
     if settings.cosmos_endpoint is None:
         base = root / settings.state_dir
         return {n: FileDocs(base / n) for n in names}
@@ -577,6 +581,8 @@ def open_state(
         notes.append(
             "runs are kept in memory: set OPSAGENT_POSTGRES_URI or OPSAGENT_STATE_BACKEND=cosmos"
         )
+    from opsagent_agent.wakeups import WakeupStore  # noqa: PLC0415
+
     return RunState(
         checkpointer=checkpointer,
         store=store,
@@ -586,6 +592,7 @@ def open_state(
         transcripts=Transcripts(root / settings.transcript_dir, settings.transcript_days),
         backend=backend,
         notes=notes,
+        wakeups=WakeupStore(docs[WAKEUPS]),
     )
 
 

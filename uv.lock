@@ -1594,6 +1594,8 @@ name = "opsagent-api"
 version = "0.1.0"
 source = { editable = "packages/api" }
 dependencies = [
+    { name = "azure-identity" },
+    { name = "azure-servicebus" },
     { name = "fastapi" },
     { name = "opsagent-core" },
     { name = "uvicorn", extra = ["standard"] },
@@ -1601,6 +1603,8 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
+    { name = "azure-identity", specifier = ">=1.19.0" },
+    { name = "azure-servicebus", specifier = ">=7.15.0" },
     { name = "fastapi", specifier = ">=0.115" },
     { name = "opsagent-core", editable = "packages/core" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.32" },

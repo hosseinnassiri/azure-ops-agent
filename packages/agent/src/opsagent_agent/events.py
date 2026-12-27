@@ -16,6 +16,14 @@ Two sources write to the queue (``infra/governance``, module ``events``):
 A portal edit writes several events in a few seconds, so changes are debounced per target:
 one ``drift-check`` once a target has been quiet for a few minutes.
 
+- **Commands.** A person's ``/fix``, ``/pause`` or ``/resume`` in an issue or PR comment
+  reaches the queue through the GitHub webhook receiver (opsagent_api.github_hooks) as
+  ``{"trigger": "command", ...}``. The ``command`` job asks OPA whether that login may.
+- **Wakeups.** ``schedule_wakeup`` (opsagent_agent.wakeups) puts ``{"trigger": "wakeup",
+  "wake_id": ...}`` on the queue as a scheduled message. It starts the ``wakeup`` job, a
+  read-only run on the conversation that asked. The message carries only the id: what the
+  agent wrote stays in the wakeup document.
+
 Nothing here trusts the message beyond routing: the job that runs reads Azure itself.
 """
 
@@ -26,6 +34,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, Literal, cast
 
+from opsagent_agent.commands import Command, from_message
 from opsagent_agent.feedback import ScanTarget
 
 WORKLOAD_RG = re.compile(
@@ -35,6 +44,7 @@ CHANGE_EVENTS = (
     "Microsoft.Resources.ResourceWriteSuccess",
     "Microsoft.Resources.ResourceDeleteSuccess",
 )
+WAKE_ID = re.compile(r"[0-9a-f]{12}")
 PIPELINE_IDENTITY = re.compile(r"/userassignedidentities/(id-deploy-[a-z0-9-]+|id-vend)$", re.I)
 # Writes that are not changes to a workload's resources: deployments and stacks (the
 # pipeline's bookkeeping), and alert state the agent itself or Azure Monitor changes.
@@ -45,7 +55,7 @@ IGNORED_OPERATIONS = (
     "microsoft.insights/activitylogalerts/",
 )
 
-Kind = Literal["change", "alert", "ignored"]
+Kind = Literal["change", "alert", "wakeup", "command", "ignored"]
 
 
 @dataclass(frozen=True)
@@ -53,6 +63,8 @@ class TriggerEvent:
     kind: Kind
     target: ScanTarget | None = None
     detail: str = ""
+    wake_id: str = ""
+    command: Command | None = None
 
 
 def _target(resource_id: str) -> ScanTarget | None:
@@ -90,7 +102,9 @@ def _alert(payload: Mapping[str, Any]) -> TriggerEvent:
     return TriggerEvent("ignored", detail=f"{rule}: not on a workload resource group")
 
 
-def parse_message(body: str | bytes | Mapping[str, Any]) -> TriggerEvent:
+def parse_message(  # noqa: PLR0911
+    body: str | bytes | Mapping[str, Any],
+) -> TriggerEvent:
     """Route one queue message. Anything unknown or malformed is ignored, never raised."""
     try:
         raw: Any = json.loads(body) if isinstance(body, str | bytes) else body
@@ -101,6 +115,16 @@ def parse_message(body: str | bytes | Mapping[str, Any]) -> TriggerEvent:
     if not isinstance(raw, Mapping):
         return TriggerEvent("ignored", detail="not an object")
     msg = cast(Mapping[str, Any], raw)
+    if msg.get("trigger") == "wakeup":
+        wake_id = str(msg.get("wake_id") or "")
+        if WAKE_ID.fullmatch(wake_id):
+            return TriggerEvent("wakeup", detail=f"wakeup {wake_id}", wake_id=wake_id)
+        return TriggerEvent("ignored", detail="wakeup without a valid id")
+    if msg.get("trigger") == "command":
+        cmd = from_message(msg)
+        if cmd is None:
+            return TriggerEvent("ignored", detail="command that is not well formed")
+        return TriggerEvent("command", detail=f"/{cmd.command} by {cmd.actor}", command=cmd)
     if msg.get("trigger") == "alert" and isinstance(msg.get("payload"), Mapping):
         return _alert(cast(Mapping[str, Any], msg["payload"]))
     if msg.get("eventType") in CHANGE_EVENTS:
