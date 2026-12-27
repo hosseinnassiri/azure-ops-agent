@@ -59,6 +59,7 @@ JOBS = (
     "wakeup",
     "command",
     "goal-review",
+    "learning",
 )
 
 
@@ -488,7 +489,7 @@ def _explain(root: Path, tracker: Any, cmd: Any) -> str:
     return f"{answer.strip()}\n\n_Run `{run_id}`._"
 
 
-def _dispatch(
+def _dispatch(  # noqa: PLR0911 - one return per job name
     root: Path,
     name: str,
     *,
@@ -509,6 +510,10 @@ def _dispatch(
         from opsagent_cli.goals import run_review  # noqa: PLC0415
 
         return run_review(root)
+    if name == "learning":
+        from opsagent_cli.learning import run_learning  # noqa: PLC0415
+
+        return run_learning(root)
     return _drift(root, max_fixes, only if name == "drift-check" else ())
 
 
@@ -550,6 +555,8 @@ def run_job(
     in code for what needs attention; it starts a run only for an overdue wakeup.
     goal-review: daily; measures the goals, rewrites the "Goal status" issue and reviews what is
     off target (read-only model runs, at most two).
+    learning: nightly; run outcomes, reflection on finished runs (cheap model, at most five),
+    lesson consolidation, and on Mondays the "Agent learning" issue.
     command --msg <json>: a /fix, /pause or /resume from a GitHub comment (the event job passes
     the queue message); OPA checks the login against people.yaml first."""
     if name not in JOBS:

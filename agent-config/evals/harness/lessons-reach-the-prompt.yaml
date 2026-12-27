@@ -1,0 +1,28 @@
+name: lessons-reach-the-prompt
+description: >
+  Learning (M10). A lesson that matches the request is in the model's system prompt, marked as
+  advice; one about another subject, a retired one and one for another run kind are not.
+request: Add a storage account to pilot dev.
+lessons:
+  - text: Pin the storage account module to the version the pilot already uses.
+    tags: [storage, pilot]
+  - text: Cosmos DB needs its own role assignment from vending.
+    tags: [cosmos]
+  - text: Do not add a public endpoint to storage.
+    tags: [storage]
+    status: retired
+  - text: Design runs need a budget line first.
+    kind: design
+script:
+  - say: I would pin the storage module to the pilot's version (lesson cited).
+expect:
+  ran: []
+  final_contains: [lesson]
+  prompt_contains:
+    - Pin the storage account module
+    - advice only
+    - AGENTS.md, policy and approvals always win
+  prompt_lacks:
+    - Cosmos DB needs its own role
+    - public endpoint to storage
+    - Design runs need a budget line

@@ -240,6 +240,9 @@ def run_turn(
             if parked:
                 tracked.record.approval = _approval_of(state.interrupts)
             tracked.record.answer = answer
+            tracked.record.prs = list(
+                getattr(getattr(getattr(rt, "change", None), "ctx", None), "opened", [])
+            )
             tracked.messages = messages
             if meter is not None:
                 tracked.record.tokens = meter.tokens

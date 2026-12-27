@@ -788,10 +788,23 @@ Slices (each a PR, each green on CI including the `agent` gate with new scenario
   issue is not pinned (the REST API cannot), alert thresholds are not in the protected paths
   (they live in each workload's Bicep), and `opsagent.goals` is not a separate Rego package
   because the rules sit in `opsagent.authz` and the config
-- [ ] 5. Learning: reflection at run end, lesson retrieval middleware, the nightly dreaming
-  job, the weekly `agent-learning` PR with harness scenarios, the background cap. Done when a
-  PR that aramis closed unmerged produces a lesson that the next similar run cites, and the
-  first weekly PR passes the agent gate
+- [x] 5. Learning (built offline 2026-12-27; live from January): the nightly `learning` job
+  (03:15 UTC, `opsagent learn run`) attaches the outcome (merged, closed unmerged, open) to
+  runs that opened pull requests, reflects on finished runs that changed something, failed or
+  were rejected (one cheap model call each, at most `learning.max_reflections` = 5 a night, in
+  `policies/data/config.yaml`), merges near-duplicate lessons, retires lessons nobody cited
+  for 90 days and keeps at most 50. `LessonMiddleware` puts the lessons that match the
+  request (tags, run kind, how often cited) into the system prompt as advice and counts each
+  citation once per run. A lesson that tells the agent to skip an approval, a policy or a check,
+  contains a link or is over 300 characters is dropped before it is stored. On Mondays the job
+  rewrites the "Agent learning" issue: lessons cited in three or more runs and the pull requests
+  closed unmerged. Lessons live in the `lessons` Cosmos container, not in Neo4j as the
+  architecture first sketched: tag matching needs no embeddings and works with the graph
+  asleep. Harness scenario: `lessons-reach-the-prompt`. Not done: reflection runs nightly, not
+  at the end of each run, to keep the cap simple; the weekly proposal is an issue, not yet a
+  pull request that edits a skill or prompt with new harness scenarios (a person turns a
+  candidate into a rule); no vector search; the "closed unmerged PR produces a lesson the next
+  similar run cites" check needs real runs, so it waits for January
 - [ ] 6. Chat: thread, run and stream endpoints in `packages/api`, Container App with Entra
   sign-in, cross-surface thread links, a minimal web page. Done when a thread started on an
   issue continues in the browser and the reply appears on the issue

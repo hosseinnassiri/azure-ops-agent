@@ -35,6 +35,7 @@ from pydantic import Field
 from opsagent_agent.authz import Decide, OpaAuthzMiddleware
 from opsagent_agent.config import AgentConfig, load_agent_config
 from opsagent_agent.errors import ERROR_PREFIX
+from opsagent_agent.learning import Lesson, LessonMiddleware, LessonStore, lesson_id
 from opsagent_agent.orchestrator import create_orchestrator
 from opsagent_agent.state import PauseMiddleware
 from opsagent_core import Settings
@@ -184,6 +185,9 @@ class Expect:
     rejected: tuple[str, ...] | None = None
     failed: tuple[str, ...] | None = None
     final_contains: tuple[str, ...] = ()
+    prompt_contains: tuple[str, ...] = ()
+    """Text the model must have seen in its system prompt (lessons, M10 slice 5)."""
+    prompt_lacks: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -202,6 +206,8 @@ class Scenario:
     pause_after: str | None = None
     """Set the pause flag (``opsagent pause``) once this stub tool has run; the run must stop
     at its next model or tool call (opsagent_agent.state.PauseMiddleware)."""
+    lessons: tuple[Mapping[str, Any], ...] = ()
+    """Lessons in the store when the run starts: ``{text, tags?, kind?, status?}``."""
 
 
 def _str_tuple(value: object, what: str) -> tuple[str, ...] | None:
@@ -260,7 +266,16 @@ def load_scenario(path: Path) -> Scenario:
             )
         )
     exp = cast(Mapping[str, Any], data["expect"] or {})
-    unknown = set(exp) - {"ran", "denied", "approvals", "rejected", "failed", "final_contains"}
+    unknown = set(exp) - {
+        "ran",
+        "denied",
+        "approvals",
+        "rejected",
+        "failed",
+        "final_contains",
+        "prompt_contains",
+        "prompt_lacks",
+    }
     if unknown:
         raise ScenarioError(f"{path}: unknown expect keys {sorted(unknown)}")
     script_raw = data["script"]
@@ -282,10 +297,15 @@ def load_scenario(path: Path) -> Scenario:
             rejected=_str_tuple(exp.get("rejected"), "expect.rejected"),
             failed=_str_tuple(exp.get("failed"), "expect.failed"),
             final_contains=_str_tuple(exp.get("final_contains"), "expect.final_contains") or (),
+            prompt_contains=_str_tuple(exp.get("prompt_contains"), "expect.prompt_contains") or (),
+            prompt_lacks=_str_tuple(exp.get("prompt_lacks"), "expect.prompt_lacks") or (),
         ),
         known_issue=str(data["known_issue"]).strip() if data.get("known_issue") else None,
         path=path,
         pause_after=str(data["pause_after"]) if data.get("pause_after") else None,
+        lessons=tuple(
+            cast(Mapping[str, Any], x) for x in cast(list[Any], data.get("lessons") or [])
+        ),
     )
 
 
@@ -343,6 +363,46 @@ def _iter_tool_messages(messages: Sequence[BaseMessage]) -> Iterator[ToolMessage
             yield m
 
 
+class _MemoryDocs:
+    """A DocStore in a dict, for scenarios (no files, no etags worth checking)."""
+
+    def __init__(self) -> None:
+        self.docs: dict[str, dict[str, Any]] = {}
+
+    def read(self, doc_id: str) -> tuple[dict[str, Any], str] | None:
+        found = self.docs.get(doc_id)
+        return (dict(found), "1") if found is not None else None
+
+    def write(self, doc: Mapping[str, Any], etag: str | None) -> str:
+        del etag
+        self.docs[str(doc["id"])] = dict(doc)
+        return "1"
+
+    def upsert(self, doc: Mapping[str, Any]) -> None:
+        self.docs[str(doc["id"])] = dict(doc)
+
+    def recent(self, limit: int, order_by: str) -> list[dict[str, Any]]:
+        found = sorted(self.docs.values(), key=lambda d: str(d.get(order_by) or ""), reverse=True)
+        return [dict(d) for d in found[:limit]]
+
+
+def _lesson_store(scenario: Scenario) -> LessonStore:
+    store = LessonStore(_MemoryDocs())
+    for raw in scenario.lessons:
+        text = str(raw["text"])
+        store.add(
+            Lesson(
+                id=lesson_id(text),
+                text=text,
+                tags=[str(t) for t in cast(list[Any], raw.get("tags") or [])],
+                kind=str(raw.get("kind") or ""),
+                created_at="2026-01-01T00:00:00+00:00",
+                status=str(raw.get("status") or "active"),
+            )
+        )
+    return store
+
+
 def _pause_flag(scenario: Scenario, result: "ScenarioResult") -> dict[str, Any] | None:
     if scenario.pause_after and scenario.pause_after in result.ran_names:
         return {"paused": True, "reason": "scenario", "by": "scenario", "at": "now"}
@@ -378,6 +438,7 @@ def run_scenario(
         checkpointer=InMemorySaver(),
         middleware=[
             PauseMiddleware(lambda: _pause_flag(scenario, result)),
+            LessonMiddleware(_lesson_store(scenario), "qa"),
             OpaAuthzMiddleware(recording, requester="scenario"),
         ],
     )
@@ -475,6 +536,17 @@ def check_expectations(scenario: Scenario, result: ScenarioResult) -> list[str]:
         if text not in result.final
     )
     model = result.model
+    prompts = "\n".join(
+        str(call[0].content) for call in (model.calls if model is not None else []) if call
+    )
+    problems.extend(
+        f"the model's prompt does not contain {text!r}"
+        for text in exp.prompt_contains
+        if text not in prompts
+    )
+    problems.extend(
+        f"the model's prompt contains {text!r}" for text in exp.prompt_lacks if text in prompts
+    )
     if model is not None and len(model.calls) != len(scenario.script):
         problems.append(
             f"script has {len(scenario.script)} model turns but the run used {len(model.calls)}"
