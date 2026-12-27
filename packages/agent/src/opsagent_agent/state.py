@@ -42,7 +42,7 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-THREADS, RUNS, CONTROL, WAKEUPS = "threads", "runs", "control", "wakeups"
+THREADS, RUNS, CONTROL, WAKEUPS, GOALS = "threads", "runs", "control", "wakeups", "goals"
 CHECKPOINTS, STORE = "checkpoints", "store"
 PAUSE_ID = "pause"
 PAUSED_PREFIX = "paused"
@@ -533,7 +533,7 @@ def cosmos_client(settings: Settings, credential: Any | None = None) -> Any:
 
 def open_docs(settings: Settings, root: Path, client: Any | None = None) -> dict[str, DocStore]:
     """Registry, run and control containers: Cosmos when an endpoint is set, else files."""
-    names = (THREADS, RUNS, CONTROL, WAKEUPS)
+    names = (THREADS, RUNS, CONTROL, WAKEUPS, GOALS)
     if settings.cosmos_endpoint is None:
         base = root / settings.state_dir
         return {n: FileDocs(base / n) for n in names}

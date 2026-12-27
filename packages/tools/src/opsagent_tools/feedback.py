@@ -378,6 +378,8 @@ class Issue:
     body: str
     labels: list[str]
     url: str = ""
+    created_at: str = ""
+    """ISO time GitHub created the issue (goals measure how long findings stay open)."""
 
     @property
     def finding(self) -> Finding | None:
@@ -430,6 +432,7 @@ class IssueTracker:
             body=str(raw.get("body") or ""),
             labels=[str(label.get("name")) for label in labels],
             url=str(raw.get("html_url", "")),
+            created_at=str(raw.get("created_at") or ""),
         )
 
     def _findings(self, state: str) -> list[Mapping[str, Any]]:
@@ -505,6 +508,20 @@ class IssueTracker:
             "POST",
             body={"labels": labels},
         )
+
+    def status_issue(self, title: str, label: str, body: str) -> Issue:
+        """The one open issue with ``label`` (created when missing), body rewritten each time:
+        the dashboard a person reads (the "Goal status" issue)."""
+        raw = cast(
+            list[Mapping[str, Any]],
+            self.api(f"repos/{{owner}}/{{repo}}/issues?state=open&labels={label}&per_page=5"),
+        )
+        found = [i for i in raw if "pull_request" not in i]
+        if found:
+            issue = self._issue(found[0])
+            self.update(issue.number, title=title, body=body)
+            return issue
+        return self.create(title, body, [label])
 
     def close(self, number: int, text: str) -> None:
         self.comment(number, text)

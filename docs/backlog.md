@@ -774,10 +774,20 @@ Slices (each a PR, each green on CI including the `agent` gate with new scenario
   prd, outcomes recorded on run records, failed-delivery redelivery. Done when `/fix` on a
   finding issue and `/approve` on a paused prd step work with the PC off, and the same
   commands from a login without the role are refused
-- [ ] 4. Goals: `goals.yaml`, `opsagent goals measure`, the goal review job and goal threads,
-  `opsagent.goals`, the pinned "Goal status" issue. Done when a goal off target for a day
-  leads to an action or a `needs-human` label, and an attempt to close a finding issue by hand
-  is refused
+- [x] 4. Goals (built offline 2026-12-27; live from January): `agent-config/goals.yaml` (five
+  goals), `opsagent goals list|measure|review`, the daily `goal-review` job (08:30 UTC, an hour
+  after drift-nightly), the "Goal status" issue rewritten each day, goal threads `goal:<id>`
+  for read-only model reviews (at most two a day), and `needs-human` after three reviews
+  without progress. Numbers come from GitHub issues and Resource Graph through code. Drift age,
+  policy compliance and alert triage are measured; budgets (Cost Management, which 429s) and
+  AVM freshness report "not measured" until a source is wired. Defences outside the prompt:
+  `opsagent.authz` denies `gh issue ...`, `gh api .../issues` and `gh label` from the sandbox
+  shell, the agent has no tool that closes or edits an issue, its PRs are limited to
+  `workloads/`, and a PR that changes `goals.protected_paths` in `policies/data/config.yaml`
+  (budgets in a landing zone) never auto-merges and gets `changes-the-target`. Not done: the
+  issue is not pinned (the REST API cannot), alert thresholds are not in the protected paths
+  (they live in each workload's Bicep), and `opsagent.goals` is not a separate Rego package
+  because the rules sit in `opsagent.authz` and the config
 - [ ] 5. Learning: reflection at run end, lesson retrieval middleware, the nightly dreaming
   job, the weekly `agent-learning` PR with harness scenarios, the background cap. Done when a
   PR that aramis closed unmerged produces a lesson that the next similar run cites, and the

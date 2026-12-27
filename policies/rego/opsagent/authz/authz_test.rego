@@ -217,3 +217,24 @@ test_wakeup_needs_a_short_reason if {
 	not authz.decision.allow with input as wakeup({"delay_minutes": 30, "reason": concat("", ["x" | some _ in numbers.range(1, 501)])})
 	authz.decision.allow with input as wakeup({"delay_minutes": 30, "reason": concat("", ["x" | some _ in numbers.range(1, 500)])})
 }
+
+issue_rule := "execute may not change GitHub issues; findings close when the scan stops finding them"
+
+test_shell_may_not_change_issues if {
+	every cmd in [
+		"gh issue close 41",
+		"gh  issue   edit 41 --add-label x",
+		"GH ISSUE REOPEN 3",
+		"gh api repos/o/r/issues/41 -X PATCH -f state=closed",
+		"gh label create goal",
+	] {
+		d := authz.decision with input as exec_call(cmd)
+		not d.allow
+		issue_rule in d.reasons
+	}
+}
+
+test_ordinary_shell_commands_are_not_caught_by_the_issue_rule if {
+	d := authz.decision with input as exec_call("ls /workspace && git status")
+	d.allow
+}

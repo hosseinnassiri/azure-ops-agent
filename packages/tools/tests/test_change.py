@@ -858,3 +858,36 @@ def test_design_dry_run_keeps_the_body_for_the_cli(repo: Path) -> None:
     assert out["dry_run"] is True
     assert ctx.dry_run_body is not None
     assert ctx.dry_run_body.startswith("# shop: design\n\n## Request")
+
+
+def test_changes_target_matches_protected_globs() -> None:
+    from opsagent_tools.change import changes_target  # noqa: PLC0415
+
+    protected = ("workloads/*/landing-zone.bicepparam",)
+    assert changes_target(["workloads/pilot/landing-zone.bicepparam"], protected)
+    assert changes_target(["Workloads/Pilot/Landing-Zone.bicepparam"], protected)
+    assert not changes_target(["workloads/pilot/dev.bicepparam"], protected)
+    assert not changes_target(["workloads/pilot/landing-zone.bicepparam"], ())
+
+
+@needs_git
+def test_a_pr_that_moves_a_target_never_auto_merges_and_is_labelled(repo: Path) -> None:
+    gh = FakeGh()
+    ws = ChangeWorkspace(repo, "r8", runner=gh)
+    ws.create()
+    _git(ws.path, "config", "user.email", "t@example.com")
+    _git(ws.path, "config", "user.name", "t")
+    (ws.path / "workloads" / "pilot" / "landing-zone.bicepparam").write_text("param budget = 99\n")
+    ctx = ChangeContext(
+        run_id="r8",
+        workspace=ws,
+        protected_paths=("workloads/*/landing-zone.bicepparam",),
+    )
+    ctx.sandbox_passed.append("workloads/pilot/landing-zone.bicepparam")
+    args = {**PR_ARGS, "paths": ["workloads/pilot/landing-zone.bicepparam"]}
+    out = json.loads(_tools(FakeExec("{}"), ctx)["open_pull_request"].invoke(args))
+    assert out["auto_merge"] == "off"
+    create = next(c for c in gh.calls if c[1:3] == ["pr", "create"])
+    assert "changes-the-target" in create
+    assert "agent-change" in create
+    assert not any(c[1:3] == ["pr", "merge"] for c in gh.calls)

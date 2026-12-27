@@ -24,6 +24,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 from opsagent_agent import create_orchestrator, load_agent_config
 from opsagent_agent.state import (
     CONTROL,
+    GOALS,
     RUNS,
     THREADS,
     WAKEUPS,
@@ -365,7 +366,7 @@ def test_open_docs_uses_cosmos_containers_when_an_endpoint_is_set(tmp_path: Path
     settings = _settings(cosmos_endpoint="https://cosmos-opsagent.documents.azure.com:443/")
     docs = open_docs(settings, tmp_path, fake)
     assert fake.database == "opsagent"
-    assert set(fake.containers) == {THREADS, RUNS, CONTROL, WAKEUPS}
+    assert set(fake.containers) == {THREADS, RUNS, CONTROL, WAKEUPS, GOALS}
     PauseFlag(docs[CONTROL]).pause("x", "y")
     assert fake.containers[CONTROL].items["pause"]["paused"] is True
     assert not (tmp_path / ".opsagent").exists()

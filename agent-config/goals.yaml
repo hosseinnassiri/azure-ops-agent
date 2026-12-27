@@ -1,0 +1,49 @@
+# Goals (M10): what the agent works toward over days. Measured by code from the source systems
+# (GitHub, Resource Graph), never from anything the agent wrote: `opsagent goals measure`.
+# A person edits this file in a reviewed PR; the agent's own pull requests cannot touch it
+# (agent_pr_paths is workloads/ only). The daily goal-review job measures every goal, hands an
+# off-target goal to a read-only review run, and after `max_reviews_without_progress` reviews
+# without progress labels the "Goal status" issue needs-human instead of trying harder.
+#
+#   metric.kind  what is counted (see opsagent_agent.goals): finding_age_hours, noncompliant,
+#                untriaged_alerts, cost, avm_freshness
+#   target       op (<= or ==) and value the metric must meet
+#   may          what the agent may do toward it (read by the review prompt): fix-run,
+#                open-issue, schedule-wakeup, escalate. It never closes a finding issue.
+goals:
+  - id: drift-age
+    title: No drift finding stays open longer than 24 hours in dev and test
+    owner: aramis
+    metric: {kind: finding_age_hours, environments: [dev, test], finding_kinds: [drift]}
+    target: {op: "<=", value: 24, unit: hours (oldest open finding)}
+    may: [fix-run, open-issue, schedule-wakeup, escalate]
+
+  - id: policy-compliance
+    title: No non-compliant policy state on workload resource groups
+    owner: aramis
+    metric: {kind: noncompliant}
+    target: {op: "==", value: 0, unit: resources}
+    may: [fix-run, open-issue, escalate]
+
+  - id: alert-triage
+    title: Every fired alert is triaged within 30 minutes
+    owner: aramis
+    metric: {kind: untriaged_alerts, minutes: 30}
+    target: {op: "==", value: 0, unit: alerts waiting longer than 30 minutes}
+    may: [schedule-wakeup, escalate]
+
+  # The next two have no measuring source yet: they are reported as "not measured" and never
+  # count as met or missed. Wire a source in opsagent_agent.goals before relying on them.
+  - id: budgets
+    title: Every environment is under its budget and the subscription forecast is under 50 CAD
+    owner: aramis
+    metric: {kind: cost}
+    target: {op: "<=", value: 50, unit: CAD forecast}
+    may: [open-issue, escalate]
+
+  - id: avm-freshness
+    title: AVM modules are at most one minor version behind
+    owner: aramis
+    metric: {kind: avm_freshness}
+    target: {op: "==", value: 0, unit: modules more than one minor behind}
+    may: [open-issue, escalate]

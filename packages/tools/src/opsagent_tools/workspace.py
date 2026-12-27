@@ -121,7 +121,13 @@ class ChangeWorkspace:
         return self.git("rev-parse", "HEAD").strip()
 
     def open_pull_request(
-        self, title: str, body: str, *, auto_merge: bool, label: str = "agent-change"
+        self,
+        title: str,
+        body: str,
+        *,
+        auto_merge: bool,
+        label: str = "agent-change",
+        extra_labels: Sequence[str] = (),
     ) -> PullRequest:
         url = (
             self.gh(
@@ -133,8 +139,7 @@ class ChangeWorkspace:
                 self.branch,
                 "--title",
                 title,
-                "--label",
-                label,
+                *[arg for name in (label, *extra_labels) for arg in ("--label", name)],
                 "--body-file",
                 "-",
                 stdin=body,
