@@ -24,6 +24,7 @@ from langchain_core.tools import BaseTool
 from opsagent_agent.authz import OpaAuthzMiddleware
 from opsagent_agent.budget import TokenBudgetMiddleware, TokenMeter, open_meter
 from opsagent_agent.config import load_agent_config
+from opsagent_agent.learning import LessonMiddleware
 from opsagent_agent.models import FoundryEmbedder, foundry_model_factory
 from opsagent_agent.orchestrator import create_orchestrator
 from opsagent_agent.state import PauseMiddleware, RunState, open_state
@@ -336,7 +337,12 @@ def open_runtime(
             tool_registry={t.name: t for t in tools},
             checkpointer=state.checkpointer,
             store=state.store,
-            middleware=[PauseMiddleware(state.pause), TokenBudgetMiddleware(meter), authz],
+            middleware=[
+                PauseMiddleware(state.pause),
+                TokenBudgetMiddleware(meter),
+                *([LessonMiddleware(state.lessons, kind)] if state.lessons is not None else []),
+                authz,
+            ],
             backend=change.sandbox if change is not None else None,
             skills=[SKILLS] if change is not None else None,
         )

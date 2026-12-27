@@ -38,11 +38,19 @@ from langgraph.types import Command
 from opsagent_core import Settings
 
 if TYPE_CHECKING:
+    from opsagent_agent.learning import LessonStore
     from opsagent_agent.wakeups import WakeupStore
 
 log = logging.getLogger(__name__)
 
-THREADS, RUNS, CONTROL, WAKEUPS, GOALS = "threads", "runs", "control", "wakeups", "goals"
+THREADS, RUNS, CONTROL, WAKEUPS, GOALS, LESSONS = (
+    "threads",
+    "runs",
+    "control",
+    "wakeups",
+    "goals",
+    "lessons",
+)
 CHECKPOINTS, STORE = "checkpoints", "store"
 PAUSE_ID = "pause"
 PAUSED_PREFIX = "paused"
@@ -303,6 +311,12 @@ class RunRecord:
     """The finding issue a fix run works on: ``/approve`` on the issue finds the run by it."""
     approval: dict[str, Any] | None = None
     """What a parked run waits for: tool, environment, args, reasons."""
+    prs: list[str] = field(default_factory=list[str])
+    """Pull requests the run opened; the nightly learning job reads their outcome."""
+    outcome: str | None = None
+    """merged, closed-unmerged or open, for a run that opened a pull request (learning)."""
+    reflected_at: str | None = None
+    """Set once the learning job has reflected on this run."""
 
 
 class RunLog:
@@ -509,6 +523,7 @@ class RunState:
     backend: str
     notes: list[str] = field(default_factory=list[str])
     wakeups: "WakeupStore | None" = None
+    lessons: "LessonStore | None" = None
 
 
 def checkpoint_backend(settings: Settings) -> str:
@@ -533,7 +548,7 @@ def cosmos_client(settings: Settings, credential: Any | None = None) -> Any:
 
 def open_docs(settings: Settings, root: Path, client: Any | None = None) -> dict[str, DocStore]:
     """Registry, run and control containers: Cosmos when an endpoint is set, else files."""
-    names = (THREADS, RUNS, CONTROL, WAKEUPS, GOALS)
+    names = (THREADS, RUNS, CONTROL, WAKEUPS, GOALS, LESSONS)
     if settings.cosmos_endpoint is None:
         base = root / settings.state_dir
         return {n: FileDocs(base / n) for n in names}
@@ -611,6 +626,7 @@ def open_state(
         notes.append(
             "runs are kept in memory: set OPSAGENT_POSTGRES_URI or OPSAGENT_STATE_BACKEND=cosmos"
         )
+    from opsagent_agent.learning import LessonStore  # noqa: PLC0415
     from opsagent_agent.wakeups import WakeupStore  # noqa: PLC0415
 
     return RunState(
@@ -623,6 +639,7 @@ def open_state(
         backend=backend,
         notes=notes,
         wakeups=WakeupStore(docs[WAKEUPS]),
+        lessons=LessonStore(docs[LESSONS]),
     )
 
 

@@ -21,6 +21,12 @@ opsagent_config:
     max_reviews_without_progress: 3
     # Model reviews per goal-review job (each is a read-only run: tokens only).
     max_model_reviews: 2
+  # Learning job (M10 slice 5): the background cap on model use and how long lessons live.
+  learning:
+    max_reflections: 5
+    retire_after_days: 90
+    max_active_lessons: 50
+    digest_weekday: 0
   required_tags:
     - workload
     - environment
