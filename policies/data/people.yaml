@@ -3,6 +3,8 @@
 #   owner      every command, including /pause and /resume
 #   requester  /fix, /explain and /stop
 #   viewer     /explain
+# `approves` lists the environments whose approvals (/approve, /reject) a person may answer;
+# an owner may answer all of them. Approval rights do not come with the other roles.
 # A login that is not listed has no role: its commands are refused. The agent itself still
 # runs as id-opsagent in Azure; the role limits who may start what, it does not widen the agent.
 opsagent_people:

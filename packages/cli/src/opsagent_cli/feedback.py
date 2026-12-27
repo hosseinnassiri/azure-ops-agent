@@ -378,6 +378,8 @@ def _command(root: Path, message: str) -> int:
         return 0
     tracker = IssueTracker(root)
     head = f"### Ops Agent: `/{cmd.command}` from @{cmd.actor}"
+    if cmd.command in {"approve", "reject"}:
+        return _answer_approval(root, tracker, cmd, head)
     allowed, reasons = decide(root, cmd)
     typer.echo(f"command /{cmd.command} by {cmd.actor} on {cmd.thread_key}: allowed={allowed}")
     if not allowed:
@@ -386,6 +388,49 @@ def _command(root: Path, message: str) -> int:
         tracker.comment(cmd.number, f"{head}\n\nThis command is not available yet.")
     else:
         _do_command(root, tracker, cmd, head)
+    return 0
+
+
+def _answer_approval(root: Path, tracker: Any, cmd: Any, head: str) -> int:
+    """``/approve`` or ``/reject`` on a finding issue whose fix run is parked at an approval:
+    OPA checks the login's rights for that environment, then the run goes on (or stops) with
+    the answer. Returns 1 when resuming failed."""
+    from opsagent_agent.commands import decide  # noqa: PLC0415
+    from opsagent_agent.state import CONTROL, RUNS, PauseFlag, RunLog, pause_text  # noqa: PLC0415
+    from opsagent_cli.agent import resume_run  # noqa: PLC0415
+
+    _, docs = state_docs(root)
+    waiting = RunLog(docs[RUNS]).waiting(issue=cmd.number)
+    if waiting is None:
+        tracker.comment(cmd.number, f"{head}\n\nNo run is waiting for an approval on this issue.")
+        return 0
+    approval = cast(dict[str, Any], waiting.get("approval") or {})
+    environment = str(approval.get("environment") or "") or None
+    allowed, reasons = decide(root, cmd, environment)
+    typer.echo(
+        f"command /{cmd.command} by {cmd.actor} on {cmd.thread_key}: "
+        f"environment={environment} allowed={allowed}"
+    )
+    if not allowed:
+        tracker.comment(cmd.number, f"{head}\n\nNot done: {'; '.join(reasons) or 'refused'}.")
+        return 0
+    paused = PauseFlag(docs[CONTROL]).state(fresh=True)
+    if paused:
+        tracker.comment(cmd.number, f"{head}\n\nNot done. {pause_text(paused)}")
+        return 0
+    approve = cmd.command == "approve"
+    reason = cmd.args or f"{'approved' if approve else 'rejected'} by @{cmd.actor}"
+    try:
+        out = resume_run(root, str(waiting["thread_id"]), decision=(approve, reason))
+    except Exception as exc:
+        tracker.comment(cmd.number, f"{head}\n\nThe run could not go on: {str(exc)[:300]}")
+        typer.secho(f"error: resume failed: {exc}", fg=typer.colors.RED)
+        return 1
+    lines = [head, "", f"{'Approved' if approve else 'Rejected'} for {environment or 'this run'}."]
+    lines += ["", out.answer.strip()]
+    lines += [f"\nPull request: {u}" for u in out.opened]
+    lines += [f"\nRedeploy of {env} started from main." for env in out.dispatched]
+    tracker.comment(cmd.number, "\n".join(lines))
     return 0
 
 

@@ -160,3 +160,88 @@ def test_park_needs_durable_state(tmp_path: Path) -> None:
     out = agent.run_turn(rt, "promote pilot", "t", settings, no_input=True, park=True)
     assert "runs continue" not in out  # rejected, as without --park
     assert approved == []
+
+
+def _park(
+    rt: FakeRuntime, settings: Settings, thread: str = "run-1", issue: int | None = 42
+) -> None:
+    rt.state.runs.save  # noqa: B018 - the record below is what a parked fix run leaves
+    out = agent.run_turn(rt, "promote pilot", thread, settings, no_input=True, park=True)
+    assert "/approve" in out
+    rec = rt.state.runs.recent(thread_id=thread)[0]
+    rec["issue"] = issue
+    rt.state.runs.docs.upsert(rec)
+
+
+def test_a_parked_run_records_what_it_waits_for(tmp_path: Path) -> None:
+    approved.clear()
+    rt = FakeRuntime(tmp_path, _graph())
+    settings = Settings(_env_file=None)  # pyright: ignore[reportCallIssue]
+    _park(rt, settings)
+    waiting = rt.state.runs.waiting(issue=42)
+    assert waiting is not None
+    assert waiting["approval"]["tool"] == "promote"
+    assert waiting["approval"]["args"] == {"environment": "prd"}
+    assert rt.state.runs.waiting(issue=7) is None
+
+
+def test_a_decision_answers_without_asking(tmp_path: Path) -> None:
+    approved.clear()
+    rt = FakeRuntime(tmp_path, _graph())
+    settings = Settings(_env_file=None)  # pyright: ignore[reportCallIssue]
+    _park(rt, settings)
+    done = agent.run_turn(
+        rt, None, "run-1", settings, no_input=True, trigger="approval", decision=(True, "ok")
+    )
+    assert "Promoted pilot to prd" in done
+    assert approved == ["prd"]
+    assert rt.state.runs.waiting(issue=42) is None  # answered: nothing waits any more
+
+
+def test_a_rejection_stops_the_action(tmp_path: Path) -> None:
+    approved.clear()
+    rt = FakeRuntime(tmp_path, _graph())
+    settings = Settings(_env_file=None)  # pyright: ignore[reportCallIssue]
+    _park(rt, settings)
+    agent.run_turn(rt, None, "run-1", settings, no_input=True, decision=(False, "not now"))
+    assert approved == []
+
+
+def _fixed(settings: Settings) -> Any:
+    def load(_root: Path) -> Settings:
+        return settings
+
+    return load
+
+
+def test_resume_run_finds_the_parked_run_and_answers_it(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from contextlib import contextmanager  # noqa: PLC0415
+
+    approved.clear()
+    rt = FakeRuntime(tmp_path, _graph())
+    rt.notes = []  # pyright: ignore[reportAttributeAccessIssue]
+    settings = Settings(_env_file=None)  # pyright: ignore[reportCallIssue]
+    _park(rt, settings)
+
+    @contextmanager
+    def open_runtime(*_a: object, **_k: object):
+        yield rt
+
+    monkeypatch.setattr("opsagent_agent.runtime.open_runtime", open_runtime)
+    monkeypatch.setattr(agent, "load_settings", _fixed(settings))
+    out = agent.resume_run(tmp_path, "run-1", decision=(True, "ok"))
+    assert "Promoted pilot to prd" in out.answer
+    assert approved == ["prd"]
+    with pytest.raises(agent.SetupError, match="not waiting"):
+        agent.resume_run(tmp_path, "run-1", decision=(True, "again"))  # answered already
+
+
+def test_park_approvals_setting_parks_without_the_flag(tmp_path: Path) -> None:
+    approved.clear()
+    rt = FakeRuntime(tmp_path, _graph())
+    settings = Settings(_env_file=None, park_approvals=True)  # pyright: ignore[reportCallIssue]
+    out = agent.run_turn(rt, "promote pilot", "t9", settings, no_input=True)
+    assert "/approve" in out
+    assert approved == []

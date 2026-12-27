@@ -159,6 +159,9 @@ class Settings(BaseSettings):
     """Wakeups one heartbeat starts, so a backlog after a pause cannot spend the month."""
     stale_approval_hours: int = Field(default=24, gt=0)
     """The heartbeat reports a run that has waited this long for an approval."""
+    park_approvals: bool = False
+    """Jobs leave an approval waiting (and free the container) instead of rejecting it, so
+    ``/approve`` on the issue can resume the run later. Set in Azure with durable state."""
     thread_lease_minutes: int = Field(default=240, gt=0)
     """How long a run holds its thread; a crashed run's lease runs out after this. Longer
     than the longest job timeout in agent-config/jobs.yaml (180 minutes)."""
