@@ -70,3 +70,22 @@ jobs:
       A /fix, /pause or /resume from an issue or PR comment. OPA checks the login against
       people.yaml first; a login without the role gets a refusal comment and nothing runs.
       /pause and /resume work while the agent is paused; a /fix does not start then.
+
+  - name: goal-review
+    cron: "30 8 * * *"
+    timeout_minutes: 30
+    description: >-
+      Daily, an hour after drift-nightly: measures every goal in goals.yaml from GitHub and
+      Resource Graph (code, no model), updates each goal's state and rewrites the "Goal
+      status" issue. A goal that is off target gets one read-only review run (at most two a
+      day). After three reviews without progress the issue is labelled needs-human.
+
+  - name: learning
+    cron: "15 3 * * *"
+    timeout_minutes: 30
+    description: >-
+      Nightly: attaches the outcome (merged, closed unmerged) to runs that opened pull
+      requests, reflects on finished runs that changed something, failed or were rejected (one
+      cheap model call each, at most five a night), merges duplicate lessons and retires the
+      ones nobody cites. On Mondays it rewrites the "Agent learning" issue with the lessons a
+      person could turn into a skill or AGENTS.md rule. It never edits prompts or code.

@@ -114,6 +114,16 @@ denies contains "execute may not read the sandbox's credentials" if {
 	contains(cmd, needle)
 }
 
+# Goals (M10): a finding issue closes when a later scan no longer finds the problem, or when
+# a person closes it. The agent may not close, edit, label or comment on issues from the
+# sandbox shell to make a goal's number look better.
+denies contains "execute may not change GitHub issues; findings close when the scan stops finding them" if {
+	input.tool.name in {"execute", "sandbox_exec"}
+	cmd := lower(object.get(input.tool.args, "command", ""))
+	some pattern in {`gh\s+issue\s+(close|edit|reopen|delete|transfer|lock|unlock|pin|unpin)`, `gh\s+api\b.*\bissues`, `gh\s+label\b`}
+	regex.match(pattern, cmd)
+}
+
 # Bicep MCP tools read files in the sandbox too: only the run's worktree, never the
 # certificate or anything else in the container. Relative paths are taken from /workspace.
 denies contains "Bicep MCP tools may only read files under /workspace" if {

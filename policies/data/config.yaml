@@ -11,6 +11,22 @@ opsagent_config:
   # by opsagent.authz; the pending limits (3 per conversation, 20 in all) are in the tool.
   wakeups:
     max_delay_minutes: 10080
+  # Goals (M10): a pull request that changes one of these paths never auto-merges and is
+  # labelled changes-the-target (opsagent_tools.change). The agent's PRs are limited to
+  # workloads/ already; this catches budgets in a landing zone, the one target it could move.
+  goals:
+    protected_paths:
+      - workloads/*/landing-zone.bicepparam
+    # Reviews of an off-target goal that show no progress before it is handed to a person.
+    max_reviews_without_progress: 3
+    # Model reviews per goal-review job (each is a read-only run: tokens only).
+    max_model_reviews: 2
+  # Learning job (M10 slice 5): the background cap on model use and how long lessons live.
+  learning:
+    max_reflections: 5
+    retire_after_days: 90
+    max_active_lessons: 50
+    digest_weekday: 0
   required_tags:
     - workload
     - environment

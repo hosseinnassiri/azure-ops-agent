@@ -257,6 +257,8 @@ var stateEnv = withState
       { name: 'OPSAGENT_STATE_BACKEND', value: 'cosmos' }
       { name: 'OPSAGENT_COSMOS_ENDPOINT', value: cosmos!.outputs.endpoint }
       { name: 'OPSAGENT_COSMOS_DATABASE', value: 'opsagent' }
+      // A job that reaches an approval (prd redeploy, a delete) leaves it waiting for /approve.
+      { name: 'OPSAGENT_PARK_APPROVALS', value: 'true' }
     ]
   : []
 var agentEnv = concat(baseAgentEnv, stateEnv)
@@ -520,6 +522,8 @@ module cosmos 'br/public:avm/res/document-db/database-account:0.21.2' = if (with
           { name: 'runs', paths: ['/id'], defaultTtl: 7776000 } // run records: 90 days
           { name: 'control', paths: ['/id'] }
           { name: 'wakeups', paths: ['/id'], defaultTtl: 1209600 } // wakeups the agent set: 14 days
+          { name: 'goals', paths: ['/id'], defaultTtl: 31536000 } // goal measurements and state: 1 year
+          { name: 'lessons', paths: ['/id'] } // lessons and reflection markers; no TTL, the dream job retires them
           { name: 'checkpoints', paths: ['/partition_key'] }
           { name: 'store', paths: ['/prefix'] }
         ]

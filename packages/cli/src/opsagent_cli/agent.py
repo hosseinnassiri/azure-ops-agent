@@ -14,7 +14,7 @@ import json
 import os
 import secrets
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import nullcontext
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -81,14 +81,15 @@ def _ask_approval(value: Mapping[str, Any], no_input: bool) -> tuple[bool, str]:
     return ok, reason
 
 
-def answer_for(value: Any, no_input: bool) -> Any:
-    """Resume value for one interrupt: OPA approvals and deepagents' always-ask tools."""
+def answer_for(value: Any, no_input: bool, decision: tuple[bool, str] | None = None) -> Any:
+    """Resume value for one interrupt: OPA approvals and deepagents' always-ask tools.
+    ``decision`` (approved, reason) answers without asking: ``/approve`` and ``/reject``."""
     data = cast(Mapping[str, Any], value if isinstance(value, Mapping) else {"request": value})
-    ok, reason = _ask_approval(data, no_input)
+    ok, reason = decision if decision is not None else _ask_approval(data, no_input)
     if "action_requests" in data:  # deepagents HumanInTheLoopMiddleware
         n = len(cast(list[Any], data["action_requests"]))
-        decision = {"type": "approve"} if ok else {"type": "reject", "message": reason}
-        return {"decisions": [decision] * n}
+        verdict = {"type": "approve"} if ok else {"type": "reject", "message": reason}
+        return {"decisions": [verdict] * n}
     return {"decision": "approve"} if ok else {"decision": "reject", "reason": reason}
 
 
@@ -123,6 +124,7 @@ def _tracking(rt: Any, settings: Settings, run_id: str, thread_id: str, trigger:
         trigger=trigger,
         requester=settings.requester,
         kind=_kind(getattr(rt, "change", None)),
+        issue=getattr(getattr(getattr(rt, "change", None), "ctx", None), "issue", None),
     )
 
 
@@ -159,7 +161,13 @@ def _drive(
         payload = Command(resume={i.id: answer_for(i.value, no_input) for i in state.interrupts})
 
 
-def _first_payload(rt: Any, text: str | None, config: Mapping[str, Any], no_input: bool) -> Any:
+def _first_payload(
+    rt: Any,
+    text: str | None,
+    config: Mapping[str, Any],
+    no_input: bool,
+    decision: tuple[bool, str] | None = None,
+) -> Any:
     if text is not None:
         return {"messages": [{"role": "user", "content": text}]}
     from langgraph.types import Command  # noqa: PLC0415
@@ -168,7 +176,19 @@ def _first_payload(rt: Any, text: str | None, config: Mapping[str, Any], no_inpu
     if not pending:
         thread = config["configurable"]["thread_id"]
         raise SetupError(f"thread {thread} is not waiting for an approval")
-    return Command(resume={i.id: answer_for(i.value, no_input) for i in pending})
+    return Command(resume={i.id: answer_for(i.value, no_input, decision) for i in pending})
+
+
+def _approval_of(interrupts: Sequence[Any]) -> dict[str, Any] | None:
+    """What a parked run waits for, in a form the run record can hold."""
+    for i in interrupts:
+        value = getattr(i, "value", None)
+        if isinstance(value, Mapping):
+            data = cast(Mapping[str, Any], value)
+            return {
+                k: data.get(k) for k in ("tool", "environment", "args", "reasons") if k in data
+            } or {"request": "approval"}
+    return None
 
 
 def run_turn(
@@ -181,10 +201,12 @@ def run_turn(
     run_id: str | None = None,
     trigger: str = "chat",
     park: bool = False,
+    decision: tuple[bool, str] | None = None,
 ) -> str:
     """One turn on ``thread_id``. ``text`` None answers the approvals the thread is waiting
-    on (``opsagent runs continue``). ``park`` (with ``no_input``) leaves approvals waiting
-    instead of rejecting them, when the run state is durable."""
+    on (``opsagent runs continue``, or ``decision`` for ``/approve`` and ``/reject``). ``park``
+    (with ``no_input``) leaves approvals waiting instead of rejecting them, when the run state
+    is durable (or ``park_approvals`` is set: the jobs in Azure)."""
     run_id = run_id or str(uuid.uuid4())
     change_session = getattr(rt, "change", None)
     config: dict[str, Any] = {
@@ -201,21 +223,26 @@ def run_turn(
         meter.run_id, meter.trigger = run_id, trigger
         if change_session is None:
             meter.start_turn()
-    park = park and no_input and _can_park(rt)
+    park = (park or settings.park_approvals) and no_input and _can_park(rt)
     with _tracking(rt, settings, run_id, thread_id, trigger) as tracked:
-        payload = _first_payload(rt, text, config, no_input)
+        payload = _first_payload(rt, text, config, no_input, decision)
         state, parked = _drive(rt, payload, config, no_input, park)
         messages = cast(list[Any], state.values.get("messages") or [])
         last: Any = messages[-1] if messages else None
         answer = str(getattr(last, "text", "") or last.content) if last is not None else ""
         if parked:
             answer = (
-                f"{answer}\n\nWaiting for approval. Continue with: "
-                f"opsagent runs continue {thread_id}"
+                f"{answer}\n\nWaiting for approval. Comment `/approve` or `/reject` on the "
+                f"issue, or continue with: opsagent runs continue {thread_id}"
             ).strip()
         if tracked is not None:
             tracked.record.status = "waiting" if parked else "done"
+            if parked:
+                tracked.record.approval = _approval_of(state.interrupts)
             tracked.record.answer = answer
+            tracked.record.prs = list(
+                getattr(getattr(getattr(rt, "change", None), "ctx", None), "opened", [])
+            )
             tracked.messages = messages
             if meter is not None:
                 tracked.record.tokens = meter.tokens
@@ -388,6 +415,57 @@ def run_change(
         if design:
             outcome.design_checks = dict(session.ctx.design_checks)
             outcome.design_files = _design_files(session.ctx.workspace.path)
+    return outcome
+
+
+def resume_run(root: Path, thread: str, *, decision: tuple[bool, str] | None) -> "ChangeOutcome":
+    """Answer the approval a parked run waits for and let it go on (M10 slice 3c). With
+    ``decision`` (approved, reason) nobody is asked: ``/approve`` and ``/reject``; without it
+    the approval is asked on the terminal (``opsagent runs continue``). A parked change or
+    fix run is resumed in a fresh worktree of main and a new sandbox: its history comes from
+    the checkpoint, and the tools it still needs (redeploy, promote) work from main."""
+    settings, docs = state_docs(root)
+    from opsagent_agent.state import RUNS, RunLog  # noqa: PLC0415
+
+    rec = RunLog(docs[RUNS]).waiting(thread_id=thread)
+    if rec is None:
+        raise SetupError(f"thread {thread} is not waiting for an approval")
+    kind = str(rec.get("kind") or "qa")
+    if kind == "design":
+        raise SetupError("a parked design run cannot be resumed; run the design again")
+    settings = load_settings(root)
+    no_input = decision is not None
+    from opsagent_agent.runtime import open_change_session, open_runtime  # noqa: PLC0415
+
+    outcome = ChangeOutcome(run_id=thread, answer="")
+
+    def go(rt: Any) -> str:
+        for note in rt.notes:
+            typer.secho(f"note: {note}", fg=typer.colors.BRIGHT_BLACK, err=True)
+        return run_turn(
+            rt,
+            None,
+            thread,
+            settings,
+            no_input,
+            run_id=thread,
+            trigger="approval",
+            park=no_input,
+            decision=decision,
+        )
+
+    if kind != "change":
+        with open_runtime(settings, root) as rt:
+            outcome.answer = go(rt)
+        return outcome
+    with (
+        open_change_session(settings, root, thread, issue=rec.get("issue")) as session,
+        open_runtime(settings, root, change=session) as rt,
+    ):
+        outcome.teardown = session.ctx.teardown_notes
+        outcome.answer = go(rt)
+        outcome.opened = list(session.ctx.opened)
+        outcome.dispatched = list(session.ctx.dispatched)
     return outcome
 
 
@@ -581,12 +659,11 @@ def continue_run(
     """Answer the approvals a parked run (`--park`) is waiting on, then let it finish."""
     root = Path(os.getcwd())
     try:
-        settings, cm = _open(root)
-        with cm as rt:
-            for note in rt.notes:
-                typer.secho(f"note: {note}", fg=typer.colors.BRIGHT_BLACK, err=True)
-            typer.echo(run_turn(rt, None, thread, settings, no_input=False, trigger="continue"))
+        out = resume_run(root, thread, decision=None)
     except Exception as exc:
-        if _setup_error(exc):
+        if change_failed(exc):
             fail(exc)
         raise
+    typer.echo(out.answer)
+    for url in out.opened:
+        typer.secho(f"pull request: {url}", fg=typer.colors.GREEN, err=True)

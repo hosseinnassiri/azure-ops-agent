@@ -454,7 +454,7 @@ Each workload environment gets an [Azure Monitor health model](https://learn.mic
 4. **Review:** those changes land as PRs in the `agent-config` repo. A change merges only if a human approves and the eval suite does not get worse.
 5. **Recall:** at the start of a run, the agent fetches similar past episodes and relevant lessons from Neo4j by vector and graph search.
 
-In the POC (M10, planned), traces of Azure runs are the JSON transcripts on the state share rather than LangSmith; delayed outcomes from GitHub (PR merged unchanged, merged after edits, closed unmerged, finding reopened, reactions on bot comments) are attached to each run record; and a nightly consolidation job merges duplicate lessons and retires contradicted ones before the weekly proposal PR.
+In the POC (M10, built offline, switched on in January), lessons sit in the `lessons` Cosmos container and are matched by tag and run kind rather than by embedding; a nightly job reflects on finished runs (cheap model, at most five a night) and a Monday issue lists the lessons worth turning into a skill or rule by pull request. Traces of Azure runs are the JSON transcripts on the state share rather than LangSmith; delayed outcomes from GitHub (PR merged unchanged, merged after edits, closed unmerged, finding reopened, reactions on bot comments) are attached to each run record; and a nightly consolidation job merges duplicate lessons and retires contradicted ones before the weekly proposal PR.
 
 Memory the agent writes for itself (preferences, lessons) applies right away. Anything that changes behaviour for everyone (skills, prompts) goes through review.
 

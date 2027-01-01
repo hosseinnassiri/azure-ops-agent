@@ -13,7 +13,7 @@ import re
 from collections.abc import Callable, Mapping
 from typing import Any, cast
 
-COMMANDS = ("fix", "explain", "stop", "pause", "resume")
+COMMANDS = ("fix", "explain", "approve", "reject", "stop", "pause", "resume")
 """The same list as opsagent_agent.commands.COMMANDS (the API image does not carry the agent)."""
 
 _COMMAND_LINE = re.compile(r"^/([a-z][a-z-]*)(?:[ \t]+(.*))?$")

@@ -38,11 +38,19 @@ from langgraph.types import Command
 from opsagent_core import Settings
 
 if TYPE_CHECKING:
+    from opsagent_agent.learning import LessonStore
     from opsagent_agent.wakeups import WakeupStore
 
 log = logging.getLogger(__name__)
 
-THREADS, RUNS, CONTROL, WAKEUPS = "threads", "runs", "control", "wakeups"
+THREADS, RUNS, CONTROL, WAKEUPS, GOALS, LESSONS = (
+    "threads",
+    "runs",
+    "control",
+    "wakeups",
+    "goals",
+    "lessons",
+)
 CHECKPOINTS, STORE = "checkpoints", "store"
 PAUSE_ID = "pause"
 PAUSED_PREFIX = "paused"
@@ -299,6 +307,16 @@ class RunRecord:
     answer: str = ""
     error: str | None = None
     transcript: str | None = None
+    issue: int | None = None
+    """The finding issue a fix run works on: ``/approve`` on the issue finds the run by it."""
+    approval: dict[str, Any] | None = None
+    """What a parked run waits for: tool, environment, args, reasons."""
+    prs: list[str] = field(default_factory=list[str])
+    """Pull requests the run opened; the nightly learning job reads their outcome."""
+    outcome: str | None = None
+    """merged, closed-unmerged or open, for a run that opened a pull request (learning)."""
+    reflected_at: str | None = None
+    """Set once the learning job has reflected on this run."""
 
 
 class RunLog:
@@ -307,6 +325,32 @@ class RunLog:
 
     def save(self, record: RunRecord) -> None:
         self.docs.upsert(asdict(record))
+
+    def waiting(
+        self, issue: int | None = None, thread_id: str | None = None
+    ) -> dict[str, Any] | None:
+        """The run parked at an approval, found by finding issue or by thread. None when the
+        newest run of that thread is not waiting any more (the approval was answered)."""
+        recs = self.docs.recent(500, "started_at")
+        if issue is not None:
+            thread_id = next((str(r["thread_id"]) for r in recs if r.get("issue") == issue), None)
+        if thread_id is None:
+            return None
+        mine = [r for r in recs if r.get("thread_id") == thread_id]
+        parked = next((r for r in mine if r.get("status") == "waiting"), None)
+        if parked is None:
+            return None
+        # Answered when a later run on the thread ended after it (times have second
+        # resolution, so a run started in the same second counts as later).
+        for r in mine:
+            if (
+                r.get("status") != "waiting"
+                and r["id"] != parked["id"]
+                and str(r.get("started_at")) >= str(parked.get("started_at"))
+                and str(r.get("ended_at") or "") >= str(parked.get("ended_at") or "")
+            ):
+                return None
+        return parked
 
     def recent(self, limit: int = 20, thread_id: str | None = None) -> list[dict[str, Any]]:
         docs = self.docs.recent(limit if thread_id is None else 500, "started_at")
@@ -479,6 +523,7 @@ class RunState:
     backend: str
     notes: list[str] = field(default_factory=list[str])
     wakeups: "WakeupStore | None" = None
+    lessons: "LessonStore | None" = None
 
 
 def checkpoint_backend(settings: Settings) -> str:
@@ -503,7 +548,7 @@ def cosmos_client(settings: Settings, credential: Any | None = None) -> Any:
 
 def open_docs(settings: Settings, root: Path, client: Any | None = None) -> dict[str, DocStore]:
     """Registry, run and control containers: Cosmos when an endpoint is set, else files."""
-    names = (THREADS, RUNS, CONTROL, WAKEUPS)
+    names = (THREADS, RUNS, CONTROL, WAKEUPS, GOALS, LESSONS)
     if settings.cosmos_endpoint is None:
         base = root / settings.state_dir
         return {n: FileDocs(base / n) for n in names}
@@ -581,6 +626,7 @@ def open_state(
         notes.append(
             "runs are kept in memory: set OPSAGENT_POSTGRES_URI or OPSAGENT_STATE_BACKEND=cosmos"
         )
+    from opsagent_agent.learning import LessonStore  # noqa: PLC0415
     from opsagent_agent.wakeups import WakeupStore  # noqa: PLC0415
 
     return RunState(
@@ -593,6 +639,7 @@ def open_state(
         backend=backend,
         notes=notes,
         wakeups=WakeupStore(docs[WAKEUPS]),
+        lessons=LessonStore(docs[LESSONS]),
     )
 
 
@@ -611,6 +658,7 @@ def track_run(
     trigger: str,
     requester: str,
     kind: str,
+    issue: int | None = None,
 ) -> Generator[TrackedRun]:
     """Lease the thread, record the run, and on exit write its outcome and transcript.
     The caller sets ``record.status`` (done or waiting), ``answer`` and ``messages``."""
@@ -623,6 +671,7 @@ def track_run(
         requester=requester,
         kind=kind,
         started_at=_iso(_now()),
+        issue=issue,
     )
     tracked = TrackedRun(record)
     _safe(state.runs.save, record)

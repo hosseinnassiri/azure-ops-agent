@@ -22,10 +22,11 @@ Each sandbox tool runs a script baked into the sandbox image (``local/sandbox/bi
 cannot change how it is checked.
 """
 
+import fnmatch
 import json
 import re
 import shlex
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
@@ -104,6 +105,23 @@ deploy-vending creates the resource groups, identities, roles, budgets and polic
 stk-lz-{workload}, after one human approval, and posts its post-deploy check here."""
 
 
+TARGET_LABEL = "changes-the-target"
+
+
+def changes_target(paths: Sequence[str], protected: Sequence[str]) -> bool:
+    """True when a changed path matches a protected glob: the agent may not move the goalposts
+    (a budget, a limit) and merge it on its own."""
+    return any(fnmatch.fnmatchcase(p.lower(), g.lower()) for p in paths for g in protected)
+
+
+def _pr_options(ctx: "ChangeContext", paths: Sequence[str]) -> dict[str, Any]:
+    moves_target = changes_target(paths, ctx.protected_paths)
+    return {
+        "auto_merge": ctx.auto_merge and not moves_target,
+        "extra_labels": (TARGET_LABEL,) if moves_target else (),
+    }
+
+
 @dataclass
 class ChangeContext:
     """Per-run values the tools need but the model does not choose."""
@@ -131,6 +149,9 @@ class ChangeContext:
     restore_landing_zone)."""
     design: bool = False
     """A design run (M6): the design tools instead of the change tools."""
+    protected_paths: tuple[str, ...] = ()
+    """Globs from policies/data/config.yaml (goals.protected_paths): a PR that changes one of
+    them (budgets and the like) never auto-merges and is labelled ``changes-the-target``."""
     dry_run_body: str | None = None
     """The pull request body a dry run rendered instead of opening it (printed by the CLI)."""
     design_checks: dict[str, Any] = field(default_factory=dict[str, Any])
@@ -347,7 +368,7 @@ def make_change_tools(execute: Exec, ctx: ChangeContext) -> list[BaseTool]:
             return json.dumps({"dry_run": True, "title": title, "paths": actual, "body": body})
         try:
             sha = ws.commit_and_push(title)
-            pr = ws.open_pull_request(title, body, auto_merge=ctx.auto_merge)
+            pr = ws.open_pull_request(title, body, **_pr_options(ctx, actual))
         except WorkspaceError as exc:
             return json.dumps({"error": str(exc)})
         ctx.opened.append(pr.url)

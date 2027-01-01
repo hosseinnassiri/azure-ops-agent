@@ -762,21 +762,49 @@ Slices (each a PR, each green on CI including the `agent` gate with new scenario
   `scripts/agent-azure-secrets.sh`, and `/explain` (a read-only run). January rollout: run
   the secrets script, make the `opsagent-hooks` package public, set `agentHooks = true`, then
   paste the printed secret and the `webhookUrl` output into the `opsagent-bot` webhook
-  settings and subscribe it to Issue comments. Still open: `/approve` and `/reject` for a
-  parked prd step (a change or fix run also needs its worktree and sandbox restored), `/stop`,
-  outcomes on run records, failed-delivery redelivery). Slice as first planned: webhook on `opsagent-bot` (aramis sets the URL and secret), the
+  settings and subscribe it to Issue comments. 3c, built 2026-12-27: `/approve` and
+  `/reject` on a finding issue whose fix run is parked at an approval. Jobs park instead of
+  rejecting when `OPSAGENT_PARK_APPROVALS` is set (agent-lz sets it with durable state); the
+  run record keeps the issue and what it waits for; OPA checks the login against `approves`
+  in `people.yaml` for that environment (an owner may approve all); the run resumes from its
+  checkpoint in a fresh worktree of main and a new sandbox, so redeploy and promote work
+  but a PR the run had not opened yet is not recovered. Still open: `/stop`, outcomes on
+  run records, failed-delivery redelivery). Slice as first planned: webhook on `opsagent-bot` (aramis sets the URL and secret), the
   receiver app, `people.yaml` and the actor in authz, issue and PR commands, `/approve` for
   prd, outcomes recorded on run records, failed-delivery redelivery. Done when `/fix` on a
   finding issue and `/approve` on a paused prd step work with the PC off, and the same
   commands from a login without the role are refused
-- [ ] 4. Goals: `goals.yaml`, `opsagent goals measure`, the goal review job and goal threads,
-  `opsagent.goals`, the pinned "Goal status" issue. Done when a goal off target for a day
-  leads to an action or a `needs-human` label, and an attempt to close a finding issue by hand
-  is refused
-- [ ] 5. Learning: reflection at run end, lesson retrieval middleware, the nightly dreaming
-  job, the weekly `agent-learning` PR with harness scenarios, the background cap. Done when a
-  PR that aramis closed unmerged produces a lesson that the next similar run cites, and the
-  first weekly PR passes the agent gate
+- [x] 4. Goals (built offline 2026-12-27; live from January): `agent-config/goals.yaml` (five
+  goals), `opsagent goals list|measure|review`, the daily `goal-review` job (08:30 UTC, an hour
+  after drift-nightly), the "Goal status" issue rewritten each day, goal threads `goal:<id>`
+  for read-only model reviews (at most two a day), and `needs-human` after three reviews
+  without progress. Numbers come from GitHub issues and Resource Graph through code. Drift age,
+  policy compliance and alert triage are measured; budgets (Cost Management, which 429s) and
+  AVM freshness report "not measured" until a source is wired. Defences outside the prompt:
+  `opsagent.authz` denies `gh issue ...`, `gh api .../issues` and `gh label` from the sandbox
+  shell, the agent has no tool that closes or edits an issue, its PRs are limited to
+  `workloads/`, and a PR that changes `goals.protected_paths` in `policies/data/config.yaml`
+  (budgets in a landing zone) never auto-merges and gets `changes-the-target`. Not done: the
+  issue is not pinned (the REST API cannot), alert thresholds are not in the protected paths
+  (they live in each workload's Bicep), and `opsagent.goals` is not a separate Rego package
+  because the rules sit in `opsagent.authz` and the config
+- [x] 5. Learning (built offline 2026-12-27; live from January): the nightly `learning` job
+  (03:15 UTC, `opsagent learn run`) attaches the outcome (merged, closed unmerged, open) to
+  runs that opened pull requests, reflects on finished runs that changed something, failed or
+  were rejected (one cheap model call each, at most `learning.max_reflections` = 5 a night, in
+  `policies/data/config.yaml`), merges near-duplicate lessons, retires lessons nobody cited
+  for 90 days and keeps at most 50. `LessonMiddleware` puts the lessons that match the
+  request (tags, run kind, how often cited) into the system prompt as advice and counts each
+  citation once per run. A lesson that tells the agent to skip an approval, a policy or a check,
+  contains a link or is over 300 characters is dropped before it is stored. On Mondays the job
+  rewrites the "Agent learning" issue: lessons cited in three or more runs and the pull requests
+  closed unmerged. Lessons live in the `lessons` Cosmos container, not in Neo4j as the
+  architecture first sketched: tag matching needs no embeddings and works with the graph
+  asleep. Harness scenario: `lessons-reach-the-prompt`. Not done: reflection runs nightly, not
+  at the end of each run, to keep the cap simple; the weekly proposal is an issue, not yet a
+  pull request that edits a skill or prompt with new harness scenarios (a person turns a
+  candidate into a rule); no vector search; the "closed unmerged PR produces a lesson the next
+  similar run cites" check needs real runs, so it waits for January
 - [ ] 6. Chat: thread, run and stream endpoints in `packages/api`, Container App with Entra
   sign-in, cross-surface thread links, a minimal web page. Done when a thread started on an
   issue continues in the browser and the reply appears on the issue

@@ -24,6 +24,7 @@ from langchain_core.tools import BaseTool
 from opsagent_agent.authz import OpaAuthzMiddleware
 from opsagent_agent.budget import TokenBudgetMiddleware, TokenMeter, open_meter
 from opsagent_agent.config import load_agent_config
+from opsagent_agent.learning import LessonMiddleware
 from opsagent_agent.models import FoundryEmbedder, foundry_model_factory
 from opsagent_agent.orchestrator import create_orchestrator
 from opsagent_agent.state import PauseMiddleware, RunState, open_state
@@ -142,6 +143,21 @@ def open_sandbox(
             ws.remove(delete_branch=scratch_branch)
 
 
+def protected_paths(repo_root: Path) -> tuple[str, ...]:
+    """goals.protected_paths from policies/data/config.yaml (read from the clone, which is
+    main: a run cannot edit what it is checked against)."""
+    import yaml  # noqa: PLC0415
+
+    path = repo_root / "policies" / "data" / "config.yaml"
+    try:
+        data = cast(dict[str, Any], yaml.safe_load(path.read_text(encoding="utf-8")) or {})
+    except (OSError, yaml.YAMLError):
+        return ()
+    config = cast(dict[str, Any], data.get("opsagent_config") or {})
+    goals = cast(dict[str, Any], config.get("goals") or {})
+    return tuple(str(p) for p in cast(list[Any], goals.get("protected_paths") or []))
+
+
 @contextmanager
 def open_change_session(
     settings: Settings,
@@ -166,6 +182,7 @@ def open_change_session(
             dry_run=dry_run,
             issue=issue,
             design=design,
+            protected_paths=protected_paths(repo_root),
         )
         try:
             yield ChangeSession(sandbox=sandbox, ctx=ctx)
@@ -320,7 +337,12 @@ def open_runtime(
             tool_registry={t.name: t for t in tools},
             checkpointer=state.checkpointer,
             store=state.store,
-            middleware=[PauseMiddleware(state.pause), TokenBudgetMiddleware(meter), authz],
+            middleware=[
+                PauseMiddleware(state.pause),
+                TokenBudgetMiddleware(meter),
+                *([LessonMiddleware(state.lessons, kind)] if state.lessons is not None else []),
+                authz,
+            ],
             backend=change.sandbox if change is not None else None,
             skills=[SKILLS] if change is not None else None,
         )

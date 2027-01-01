@@ -15,9 +15,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
 
-COMMANDS = ("fix", "explain", "stop", "pause", "resume")
+COMMANDS = ("fix", "explain", "approve", "reject", "stop", "pause", "resume")
 """Commands the policy knows. ``DONE`` below are the ones the event job carries out now."""
-DONE = ("fix", "explain", "pause", "resume")
+DONE = ("fix", "explain", "approve", "reject", "pause", "resume")
 
 _COMMAND_LINE = re.compile(r"^/([a-z][a-z-]*)(?:[ \t]+(.*))?$")
 _LOGIN = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})")
@@ -107,8 +107,9 @@ def from_message(msg: Mapping[str, Any]) -> Command | None:
     )
 
 
-def decide(repo_root: Path, cmd: Command) -> tuple[bool, list[str]]:
-    """Ask OPA whether the actor may give the command. Fails closed: if ``opa`` cannot run,
+def decide(repo_root: Path, cmd: Command, environment: str | None = None) -> tuple[bool, list[str]]:
+    """Ask OPA whether the actor may give the command; ``environment`` is the one the pending
+    approval is for (``/approve`` and ``/reject``). Fails closed: if ``opa`` cannot run,
     the answer is no, with the reason."""
     query = "data.opsagent.commands.decision"
     opa = shutil.which("opa")
@@ -127,7 +128,9 @@ def decide(repo_root: Path, cmd: Command) -> tuple[bool, list[str]]:
                 "--stdin-input",
                 query,
             ],
-            input=json.dumps({"actor": cmd.actor, "command": cmd.command}),
+            input=json.dumps(
+                {"actor": cmd.actor, "command": cmd.command, "environment": environment}
+            ),
             capture_output=True,
             text=True,
             encoding="utf-8",
